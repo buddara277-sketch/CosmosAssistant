@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cosmos PC Bridge</title>
+<style>
+:root{color-scheme:dark;font-family:Segoe UI,Arial,sans-serif;background:#101827;color:#e8f0ff}
+*{box-sizing:border-box}body{margin:0;padding:28px;max-width:980px;margin-inline:auto}
+h1{font-size:28px;margin:0 0 8px}.muted{color:#9eafc9}.panel{background:#19263a;border:1px solid #30445f;border-radius:14px;padding:18px;margin:18px 0}
+input,button{font:inherit;border-radius:9px;padding:11px;border:1px solid #405675;background:#101b2c;color:#eef5ff}
+input{width:100%;margin:7px 0 12px}button{cursor:pointer;background:#2459a6;border:0;margin:4px 5px 4px 0}button:hover{background:#3473ca}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row input{flex:1;min-width:220px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0c1421;padding:14px;border-radius:10px;max-height:420px;overflow:auto}
+.status{padding:10px;border-radius:8px;background:#0c1421;color:#a9c8ff}
+.small{font-size:13px}.warning{color:#ffd58b}
+</style>
+</head>
+<body>
+<h1>☄ Cosmos PC Bridge</h1>
+<p class="muted">Локальный доступ к файлам компьютера · прототип 0.1 · только чтение</p>
+<section class="panel">
+<label for="token">Локальный токен доступа</label>
+<input id="token" type="password" autocomplete="off" placeholder="Вставь токен из окна PowerShell">
+<div class="row"><button id="connect">Подключиться</button><button id="drives">Показать диски</button><button id="folder1">Найти папку «1»</button></div>
+<p class="small warning">Токен хранится только в памяти этой вкладки и не отправляется за пределы localhost.</p>
+<div id="status" class="status">Не подключено</div>
+</section>
+<section class="panel">
+<h2>Поиск файлов</h2>
+<div class="row"><input id="query" placeholder="Например: резюме, сопроводительное, .pdf"><button id="search">Искать</button></div>
+</section>
+<section class="panel">
+<h2>Открыть папку</h2>
+<div class="row"><input id="path" placeholder="Например: C:\Users\User1\Desktop"><button id="list">Показать содержимое</button></div>
+</section>
+<section class="panel">
+<h2>Результат</h2><pre id="output">Здесь появятся результаты.</pre>
+</section>
+<script>
+let accessToken="";
+const $=id=>document.getElementById(id);
+function show(value){$("output").textContent=typeof value==="string"?value:JSON.stringify(value,null,2)}
+async function api(route){
+ const response=await fetch(route,{headers:{Authorization:"Bearer "+accessToken}});
+ const data=await response.json();
+ if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+ return data;
+}
+async function run(route){
+ try{if(!accessToken)throw new Error("Сначала введи токен и подключись.");
+ const data=await api(route);show(data);$("status").textContent="Подключено · запрос выполнен";}
+ catch(e){$("status").textContent="Ошибка: "+e.message;show(e.message);}
+}
+$("connect").onclick=async()=>{
+ accessToken=$("token").value.trim();
+ await run("/api/status");
+};
+$("drives").onclick=()=>run("/api/drives");
+$("folder1").onclick=()=>run("/api/search-folders?name=1");
+$("search").onclick=()=>run("/api/search-files?q="+encodeURIComponent($("query").value.trim()));
+$("list").onclick=()=>run("/api/list?path="+encodeURIComponent($("path").value.trim()));
+</script>
+</body></html>
