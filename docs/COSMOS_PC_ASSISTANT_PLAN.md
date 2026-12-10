@@ -14,7 +14,7 @@ Cosmos Assistant is a voice-first desktop assistant. The user starts a session b
 
 ## Workflow A — vacancy search and applications
 
-- Read resumes and cover-letter source documents from the user-selected folder named "1".
+- Search the entire PC for the folder named "1", then read resumes and cover-letter source documents found there. The user has explicitly authorized PC-wide access, not a single-folder sandbox. The Bridge may enumerate and read files across all local fixed drives and user-accessible locations, subject to Windows account permissions.
 - Treat the resume and cover letters as authoritative user-provided facts. Never invent work experience, qualifications, contact details, salary expectations, or legal status.
 - Search approved job sources for stable remote roles matching the user's current filters: AI/content, marketplace operations/content, e-commerce assistant, data and operational assistant; no sales, cold calls, or mandatory phone work; no paid training, upfront fees, review/like schemes, or unverified intermediaries.
 - Verify the employer and vacancy: legal/company identity where available, official site, duties, pay structure, employment type, reviews, and scam indicators.
@@ -36,8 +36,8 @@ Cosmos Assistant is a voice-first desktop assistant. The user starts a session b
 
 - Runs on Windows 11 as a lightweight local process; no local LLM.
 - Exposes a loopback-only local interface for desktop UI and a separately authenticated, encrypted pairing channel for remote clients.
-- Starts with read-only capabilities: list/search files within explicitly approved folders, read selected files, inspect Git state and build artifacts.
-- Writes, shell commands, browser actions, uploads, external messages, and application submissions are separate tools with narrow permissions and explicit confirmations.
+- PC-wide access is enabled by explicit user choice: list/search/read files and inspect folders across local fixed drives and user-accessible locations, subject to the Windows account permissions. Start with read-only access. Writes, moves, renames, deletes, shell commands, browser actions, uploads, external messages, and application submissions remain separate capabilities with scoped execution and confirmation.
+- Destructive or externally consequential actions (delete/overwrite, bulk move, shell commands that modify the system, publish/push code, upload files, send messages, and submit job applications) require a clear preview and user confirmation. Routine navigation, reading, and non-destructive inspection do not require repeated confirmation.
 - No unrestricted PowerShell endpoint, no public unauthenticated listener, no hidden persistence, and no credential collection.
 - Maintain an action log with timestamps, requested action, target, result, and approval reference.
 
@@ -50,7 +50,7 @@ Cosmos Assistant is a voice-first desktop assistant. The user starts a session b
 
 ## Implementation milestones
 
-1. Windows Bridge skeleton, pairing, health check, and read-only file listing.
+1. Windows Bridge skeleton, pairing, health check, and PC-wide read-only file search/listing.
 2. Desktop push-to-talk UI and Russian speech input/output.
 3. Cloud reasoning adapter and structured tool calls.
 4. GitHub workflow/artifact inspection.
