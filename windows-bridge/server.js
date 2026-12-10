@@ -1,0 +1,183 @@
+"use strict";
+
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const crypto = require("node:crypto");
+
+const HOST = "127.0.0.1";
+const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
+const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
+const TOKEN_FILE = path.join(DATA_DIR, "access-token");
+const MAX_READ_BYTES = 1024 * 1024;
+const MAX_RESULTS = 200;
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+let token;
+try {
+  token = fs.readFileSync(TOKEN_FILE, "utf8").trim();
+} catch {
+  token = crypto.randomBytes(32).toString("hex");
+  fs.writeFileSync(TOKEN_FILE, token, { mode: 0o600, flag: "wx" });
+}
+
+function send(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(body),
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff"
+  });
+  res.end(body);
+}
+
+function authorized(req) {
+  const supplied = req.headers.authorization || "";
+  const candidate = supplied.startsWith("Bearer ") ? supplied.slice(7) : "";
+  return candidate.length === token.length &&
+    crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(token));
+}
+
+function localRoots() {
+  if (process.platform !== "win32") return [path.parse(os.homedir()).root];
+  const roots = [];
+  for (let code = 65; code <= 90; code++) {
+    const root = String.fromCharCode(code) + ":\\\\";
+    try {
+      if (fs.statSync(root).isDirectory()) roots.push(root);
+    } catch {}
+  }
+  return roots;
+}
+
+function safePath(input) {
+  if (typeof input !== "string" || !path.isAbsolute(input)) {
+    throw new Error("Укажите абсолютный путь.");
+  }
+  return path.resolve(input);
+}
+
+function ignoredDirectory(fullPath) {
+  const name = path.basename(fullPath).toLowerCase();
+  const systemNames = new Set([
+    "$recycle.bin", "system volume information", "windows", "program files",
+    "program files (x86)", "programdata", "node_modules", ".git"
+  ]);
+  return systemNames.has(name);
+}
+
+async function searchFolders(query, folderNameOnly) {
+  const needle = query.toLocaleLowerCase();
+  const queue = localRoots();
+  const found = [];
+  let visited = 0;
+  const maxVisited = 150000;
+
+  while (queue.length && found.length < MAX_RESULTS && visited < maxVisited) {
+    const current = queue.shift();
+    let entries;
+    try {
+      entries = await fs.promises.readdir(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    visited++;
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (!ignoredDirectory(full)) {
+          if (folderNameOnly && entry.name.toLocaleLowerCase() === needle) {
+            found.push({ path: full, type: "directory" });
+            if (found.length >= MAX_RESULTS) break;
+          }
+          queue.push(full);
+        }
+      } else if (!folderNameOnly && entry.name.toLocaleLowerCase().includes(needle)) {
+        found.push({ path: full, type: "file", bytes: safeSize(full) });
+        if (found.length >= MAX_RESULTS) break;
+      }
+    }
+  }
+  return { results: found, foldersVisited: visited, truncated: queue.length > 0 };
+}
+
+function safeSize(file) {
+  try { return fs.statSync(file).size; } catch { return null; }
+}
+
+const server = http.createServer(async (req, res) => {
+  // The bridge is deliberately bound to loopback; requests from other devices cannot connect.
+  if (!authorized(req)) return send(res, 401, { error: "Требуется локальный токен доступа." });
+
+  const url = new URL(req.url, "http://" + HOST + ":" + PORT);
+  try {
+    if (req.method === "GET" && url.pathname === "/api/status") {
+      return send(res, 200, {
+        ok: true,
+        name: "Cosmos PC Bridge",
+        version: "0.1.0",
+        platform: process.platform,
+        node: process.version,
+        access: "read-only",
+        roots: localRoots()
+      });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/drives") {
+      return send(res, 200, { drives: localRoots() });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/list") {
+      const target = safePath(url.searchParams.get("path") || "");
+      const stat = await fs.promises.stat(target);
+      if (!stat.isDirectory()) return send(res, 400, { error: "Путь не является папкой." });
+      const entries = await fs.promises.readdir(target, { withFileTypes: true });
+      const items = entries.slice(0, MAX_RESULTS).map(entry => {
+        const full = path.join(target, entry.name);
+        return {
+          name: entry.name,
+          path: full,
+          type: entry.isDirectory() ? "directory" : "file",
+          bytes: entry.isFile() ? safeSize(full) : null
+        };
+      });
+      return send(res, 200, { path: target, items, truncated: entries.length > MAX_RESULTS });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/search-folders") {
+      const name = (url.searchParams.get("name") || "").trim();
+      if (!name || name.length > 100) return send(res, 400, { error: "Укажите имя папки (до 100 символов)." });
+      return send(res, 200, await searchFolders(name, true));
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/search-files") {
+      const query = (url.searchParams.get("q") || "").trim();
+      if (!query || query.length > 100) return send(res, 400, { error: "Укажите поисковый запрос (до 100 символов)." });
+      return send(res, 200, await searchFolders(query, false));
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/read") {
+      const target = safePath(url.searchParams.get("path") || "");
+      const stat = await fs.promises.stat(target);
+      if (!stat.isFile()) return send(res, 400, { error: "Путь не является файлом." });
+      if (stat.size > MAX_READ_BYTES) return send(res, 413, { error: "Файл больше 1 МБ. Для больших документов добавим потоковое чтение." });
+      const content = await fs.promises.readFile(target, "utf8");
+      return send(res, 200, { path: target, bytes: stat.size, content });
+    }
+
+    return send(res, 404, { error: "Маршрут не найден." });
+  } catch (error) {
+    return send(res, 400, { error: error.message || "Ошибка операции." });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log("");
+  console.log("Cosmos PC Bridge запущен: http://" + HOST + ":" + PORT);
+  console.log("Токен доступа (не публикуйте и не отправляйте его): " + token);
+  console.log("Доступ к локальным дискам: чтение и поиск.");
+  console.log("Для остановки нажмите Ctrl+C.");
+  console.log("");
+});
