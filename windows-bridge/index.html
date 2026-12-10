@@ -1,64 +1,73 @@
 <!doctype html>
 <html lang="ru">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Cosmos PC Bridge</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cosmos Assistant</title>
 <style>
-:root{color-scheme:dark;font-family:Segoe UI,Arial,sans-serif;background:#101827;color:#e8f0ff}
-*{box-sizing:border-box}body{margin:0;padding:28px;max-width:980px;margin-inline:auto}
-h1{font-size:28px;margin:0 0 8px}.muted{color:#9eafc9}.panel{background:#19263a;border:1px solid #30445f;border-radius:14px;padding:18px;margin:18px 0}
-input,button{font:inherit;border-radius:9px;padding:11px;border:1px solid #405675;background:#101b2c;color:#eef5ff}
-input{width:100%;margin:7px 0 12px}button{cursor:pointer;background:#2459a6;border:0;margin:4px 5px 4px 0}button:hover{background:#3473ca}
-.row{display:flex;gap:8px;flex-wrap:wrap}.row input{flex:1;min-width:220px}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0c1421;padding:14px;border-radius:10px;max-height:420px;overflow:auto}
-.status{padding:10px;border-radius:8px;background:#0c1421;color:#a9c8ff}
-.small{font-size:13px}.warning{color:#ffd58b}
-</style>
-</head>
-<body>
-<h1>☄ Cosmos PC Bridge</h1>
-<p class="muted">Локальный доступ к файлам компьютера · прототип 0.1 · только чтение</p>
+:root{color-scheme:dark;font-family:Segoe UI,Arial,sans-serif;background:#0b1220;color:#e8f0ff}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 80% 0%,#1d3d68 0,transparent 38%),#0b1220}
+.shell{max-width:1180px;margin:auto;padding:24px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px}.orb{width:42px;height:42px;border-radius:50%;background:radial-gradient(circle at 30% 25%,#c9edff,#3999ee 38%,#174078 72%);box-shadow:0 0 28px #329aff66}
+h1{font-size:25px;margin:0}.sub,.muted{color:#91a7c5}.layout{display:grid;grid-template-columns:310px minmax(0,1fr);gap:16px;margin-top:22px}
+.panel{background:#121f32eF;border:1px solid #2b4565;border-radius:16px;padding:17px;box-shadow:0 12px 40px #0002}
+h2{font-size:16px;margin:0 0 13px}.field{margin:12px 0}.field label{display:block;color:#a9bdd8;font-size:13px;margin-bottom:6px}
+input,select,textarea,button{font:inherit;color:#eaf3ff;border:1px solid #344e70;background:#0b1728;border-radius:9px;padding:10px;width:100%}
+button{cursor:pointer;background:#245b9e;border:0;font-weight:600}button:hover{background:#3479c3}button.secondary{background:#20334c;border:1px solid #385573}button:disabled{opacity:.5;cursor:wait}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{width:auto;flex:1}
+.status{padding:9px 11px;background:#0b1728;border-radius:9px;color:#a8c9f4;font-size:12px;overflow-wrap:anywhere}
+.chat{height:56vh;min-height:360px;max-height:620px;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:6px 2px 14px}
+.msg{max-width:88%;padding:12px 14px;border-radius:13px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
+.msg.user{align-self:flex-end;background:#1d5792}.msg.ai{align-self:flex-start;background:#1b2b40;border:1px solid #2b4560}
+.compose{display:flex;gap:8px;align-items:flex-end}.compose textarea{resize:vertical;min-height:54px;max-height:150px;flex:1}.compose button{width:54px;height:54px}
+.small{font-size:12px}.warn{color:#f3ca83}.good{color:#8ce0b1}.tools{margin-top:16px}
+@media(max-width:780px){.layout{grid-template-columns:1fr}.chat{height:48vh}.shell{padding:14px}}
+</style></head>
+<body><main class="shell">
+<header class="top"><div class="brand"><div class="orb"></div><div><h1>Cosmos Assistant</h1><div class="sub">Твой голосовой AI-помощник для Windows</div></div></div><div id="bridgeStatus" class="status">Bridge: проверка подключения…</div></header>
+<div class="layout">
+<aside>
 <section class="panel">
-<label for="token">Локальный токен доступа</label>
-<input id="token" type="password" autocomplete="off" placeholder="Вставь токен из окна PowerShell">
-<div class="row"><button id="connect">Подключиться</button><button id="drives">Показать диски</button><button id="folder1">Найти папку «1»</button></div>
-<p class="small warning">Токен хранится только в памяти этой вкладки и не отправляется за пределы localhost.</p>
-<div id="status" class="status">Не подключено</div>
+<h2>Подключение модели</h2>
+<div class="field"><label for="token">Локальный токен Bridge</label><input id="token" type="password" autocomplete="off" placeholder="Токен из окна start.bat"></div>
+<div class="field"><label for="provider">Провайдер</label><select id="provider"><option value="openrouter">OpenRouter — бесплатные модели</option><option value="siliconflow">SiliconFlow</option></select></div>
+<div class="field"><label for="apiKey">API-ключ</label><input id="apiKey" type="password" autocomplete="off" placeholder="Вставь ключ провайдера"></div>
+<div class="field"><label for="model">Модель / ID модели</label><input id="model" value="openrouter/free" placeholder="например, openrouter/free"></div>
+<div class="actions"><button id="save">Подключить модель</button><button id="loadModels" class="secondary">Список моделей</button></div>
+<div id="modelStatus" class="status" style="margin-top:10px">Ключ не настроен</div>
+<p class="small warn">Ключ хранится только в памяти Bridge. После перезапуска его нужно ввести снова. Не отправляй его в чат и не добавляй в GitHub.</p>
 </section>
+<section class="panel tools">
+<h2>Инструменты компьютера</h2>
+<div class="actions"><button id="findFolder" class="secondary">Найти папку «1»</button><button id="drives" class="secondary">Диски</button></div>
+<div class="field"><label for="fileQuery">Поиск файлов по имени</label><input id="fileQuery" placeholder="резюме, pdf, docx…"></div>
+<button id="searchFiles" class="secondary">Искать на ПК</button>
+<div id="toolResult" class="status" style="margin-top:10px">Инструменты пока только для чтения.</div>
+</section>
+</aside>
 <section class="panel">
-<h2>Поиск файлов</h2>
-<div class="row"><input id="query" placeholder="Например: резюме, сопроводительное, .pdf"><button id="search">Искать</button></div>
+<div class="top"><div><h2>Диалог с Cosmos</h2><div class="sub small">Сначала тестируем модели в обычном диалоге</div></div><button id="voice" class="secondary" style="width:auto">🎙 Голос</button></div>
+<div id="chat" class="chat"><div class="msg ai">Привет! Подключи API-модель слева и отправь тестовую команду. Например: «Объясни, как ты будешь искать подходящие вакансии и какие действия потребуют моего подтверждения».</div></div>
+<div class="compose"><textarea id="prompt" placeholder="Напиши команду… (Enter — отправить, Shift+Enter — новая строка)"></textarea><button id="send" title="Отправить">➤</button></div>
+<div class="small muted" style="margin-top:9px">Голосовой ввод зависит от поддержки Web Speech API в браузере. Ответ можно озвучить средствами Windows/браузера.</div>
 </section>
-<section class="panel">
-<h2>Открыть папку</h2>
-<div class="row"><input id="path" placeholder="Например: C:\Users\User1\Desktop"><button id="list">Показать содержимое</button></div>
-</section>
-<section class="panel">
-<h2>Результат</h2><pre id="output">Здесь появятся результаты.</pre>
-</section>
+</div></main>
 <script>
-let accessToken="";
+let accessToken="",busy=false;
 const $=id=>document.getElementById(id);
-function show(value){$("output").textContent=typeof value==="string"?value:JSON.stringify(value,null,2)}
-async function api(route){
- const response=await fetch(route,{headers:{Authorization:"Bearer "+accessToken}});
- const data=await response.json();
- if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
- return data;
-}
-async function run(route){
- try{if(!accessToken)throw new Error("Сначала введи токен и подключись.");
- const data=await api(route);show(data);$("status").textContent="Подключено · запрос выполнен";}
- catch(e){$("status").textContent="Ошибка: "+e.message;show(e.message);}
-}
-$("connect").onclick=async()=>{
- accessToken=$("token").value.trim();
- await run("/api/status");
-};
-$("drives").onclick=()=>run("/api/drives");
-$("folder1").onclick=()=>run("/api/search-folders?name=1");
-$("search").onclick=()=>run("/api/search-files?q="+encodeURIComponent($("query").value.trim()));
-$("list").onclick=()=>run("/api/list?path="+encodeURIComponent($("path").value.trim()));
-</script>
-</body></html>
+function auth(){return {Authorization:"Bearer "+accessToken}}
+async function api(url,options={}){if(!accessToken)throw Error("Сначала вставь локальный токен Bridge.");const r=await fetch(url,{...options,headers:{...auth(),...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||("HTTP "+r.status));return d}
+function addMessage(role,text){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("chat").appendChild(el);$("chat").scrollTop=$("chat").scrollHeight;return el}
+async function connectBridge(){accessToken=$("token").value.trim();if(!accessToken)return;try{const d=await api("/api/status");$("bridgeStatus").textContent="Bridge подключён · "+d.platform+" · "+d.node;const c=await api("/api/assistant/config");$("provider").value=c.provider;$("model").value=c.model;$("modelStatus").textContent=c.configured?"Ключ уже загружен в памяти Bridge":"API-ключ не задан";}catch(e){$("bridgeStatus").textContent="Bridge: "+e.message}}
+$("token").addEventListener("change",connectBridge);
+$("save").onclick=async()=>{try{const d=await api("/api/assistant/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({provider:$("provider").value,model:$("model").value.trim(),apiKey:$("apiKey").value.trim()})});$("apiKey").value="";$("modelStatus").textContent=d.note;addMessage("ai","Провайдер настроен: "+d.provider+" · модель: "+d.model);}catch(e){$("modelStatus").textContent=e.message}};
+$("loadModels").onclick=async()=>{try{const d=await api("/api/assistant/models");const matches=d.models.filter(m=>m.free||/qwen|deepseek|glm|kimi|minimax|moonshot|internlm|yi-|doubao|seed/i.test(m.id+" "+m.name));const list=matches.slice(0,100).map(m=>(m.free?"[FREE] ":"")+m.id+(m.name&&m.name!==m.id?" — "+m.name:""));$("toolResult").textContent="Доступно моделей: "+d.models.length+"; показаны бесплатные и китайские кандидаты: "+matches.length;addMessage("ai","Модели провайдера:\n"+list.join("\n"));}catch(e){$("modelStatus").textContent=e.message}};
+$("send").onclick=send;
+$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}});
+async function send(){const prompt=$("prompt").value.trim();if(!prompt||busy)return;busy=true;$("send").disabled=true;$("prompt").value="";addMessage("user",prompt);const pending=addMessage("ai","Думаю…");try{const cfg=await api("/api/assistant/config");if(!cfg.configured)throw Error("Сначала подключи API-ключ.");const history=[...$("chat").querySelectorAll(".msg")].filter(x=>x!==pending).slice(-16).map(x=>({role:x.classList.contains("user")?"user":"assistant",content:x.textContent}));const d=await api("/api/assistant/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:[{role:"system",content:"Ты Cosmos Assistant — русскоязычный помощник для Windows. Сейчас у тебя нет права самостоятельно выполнять действия на компьютере. Отвечай точно и не утверждай, что выполнил действия, если это не так."},...history]})});pending.textContent=d.text||"(Модель вернула пустой ответ)";$("modelStatus").textContent="Ответ от "+d.provider+" · "+d.model+(d.usage?" · токены: "+(d.usage.total_tokens||"?"):"");}catch(e){pending.textContent="Ошибка: "+e.message;}finally{busy=false;$("send").disabled=false;$("prompt").focus()}}
+$("findFolder").onclick=async()=>{try{const d=await api("/api/search-folders?name=1");$("toolResult").textContent=JSON.stringify(d,null,2)}catch(e){$("toolResult").textContent=e.message}};
+$("drives").onclick=async()=>{try{const d=await api("/api/drives");$("toolResult").textContent=JSON.stringify(d,null,2)}catch(e){$("toolResult").textContent=e.message}};
+$("searchFiles").onclick=async()=>{try{const q=$("fileQuery").value.trim();if(!q)throw Error("Введи имя или часть имени файла.");const d=await api("/api/search-files?q="+encodeURIComponent(q));$("toolResult").textContent=JSON.stringify(d,null,2)}catch(e){$("toolResult").textContent=e.message}};
+const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(SpeechRecognition){const rec=new SpeechRecognition();rec.lang="ru-RU";rec.interimResults=false;rec.onresult=e=>{$("prompt").value=e.results[0][0].transcript;};rec.onerror=e=>addMessage("ai","Ошибка распознавания: "+e.error);$("voice").onclick=()=>{try{rec.start()}catch(e){addMessage("ai","Микрофон уже активен.")}}}else{$("voice").disabled=true;$("voice").textContent="Голосовой ввод недоступен"}
+connectBridge();
+</script></body></html>
