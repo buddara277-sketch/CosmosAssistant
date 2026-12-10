@@ -140,6 +140,7 @@ const server = http.createServer(async (req, res) => {
       return res.end(page);
     } catch { return send(res, 500, { error: "Не удалось открыть локальную панель." }); }
   }
+  if (req.method === "GET" && url.pathname === "/api/ping") return send(res, 200, { ok: true, name: "Cosmos PC Bridge" });
   if (!authorized(req)) return send(res, 401, { error: "Требуется локальный токен доступа." });
 
   try {
