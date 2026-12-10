@@ -12,6 +12,11 @@ const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
 const TOKEN_FILE = path.join(DATA_DIR, "access-token");
 const MAX_READ_BYTES = 1024 * 1024;
 const MAX_RESULTS = 200;
+const MODEL_PROVIDERS = {
+  openrouter: { baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter" },
+  siliconflow: { baseUrl: "https://api.siliconflow.cn/v1", label: "SiliconFlow" }
+};
+let modelConfig = { provider: "openrouter", model: "openrouter/free", apiKey: "" };
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 let token;
@@ -40,32 +45,34 @@ function authorized(req) {
     crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(token));
 }
 
+async function readJson(req, maxBytes = 1024 * 1024) {
+  let raw = "";
+  for await (const chunk of req) {
+    raw += chunk;
+    if (Buffer.byteLength(raw) > maxBytes) throw new Error("Слишком большой запрос.");
+  }
+  return raw ? JSON.parse(raw) : {};
+}
+
 function localRoots() {
   if (process.platform !== "win32") return [path.parse(os.homedir()).root];
   const roots = [];
   for (let code = 65; code <= 90; code++) {
     const root = String.fromCharCode(code) + ":\\";
-    try {
-      if (fs.statSync(root).isDirectory()) roots.push(root);
-    } catch {}
+    try { if (fs.statSync(root).isDirectory()) roots.push(root); } catch {}
   }
   return roots;
 }
 
 function safePath(input) {
-  if (typeof input !== "string" || !path.isAbsolute(input)) {
-    throw new Error("Укажите абсолютный путь.");
-  }
+  if (typeof input !== "string" || !path.isAbsolute(input)) throw new Error("Укажите абсолютный путь.");
   return path.resolve(input);
 }
 
 function ignoredDirectory(fullPath) {
   const name = path.basename(fullPath).toLowerCase();
-  const systemNames = new Set([
-    "$recycle.bin", "system volume information", "windows", "program files",
-    "program files (x86)", "programdata", "node_modules", ".git"
-  ]);
-  return systemNames.has(name);
+  return new Set(["$recycle.bin", "system volume information", "windows", "program files",
+    "program files (x86)", "programdata", "node_modules", ".git"]).has(name);
 }
 
 async function searchFolders(query, folderNameOnly) {
@@ -74,15 +81,10 @@ async function searchFolders(query, folderNameOnly) {
   const found = [];
   let visited = 0;
   const maxVisited = 150000;
-
   while (queue.length && found.length < MAX_RESULTS && visited < maxVisited) {
     const current = queue.shift();
     let entries;
-    try {
-      entries = await fs.promises.readdir(current, { withFileTypes: true });
-    } catch {
-      continue;
-    }
+    try { entries = await fs.promises.readdir(current, { withFileTypes: true }); } catch { continue; }
     visited++;
     for (const entry of entries) {
       const full = path.join(current, entry.name);
@@ -107,37 +109,46 @@ function safeSize(file) {
   try { return fs.statSync(file).size; } catch { return null; }
 }
 
+function providerUrl(provider, suffix) {
+  const item = MODEL_PROVIDERS[provider];
+  if (!item) throw new Error("Неизвестный провайдер.");
+  return item.baseUrl + suffix;
+}
+
+async function fetchModelList(provider) {
+  const url = providerUrl(provider, "/models");
+  const headers = {};
+  if (modelConfig.apiKey) headers.Authorization = "Bearer " + modelConfig.apiKey;
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(25000) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error?.message || data.message || ("HTTP " + response.status));
+  const models = Array.isArray(data.data) ? data.data : [];
+  return models.map(m => ({
+    id: m.id,
+    name: m.name || m.id,
+    free: Number(m.pricing?.prompt || 0) === 0 && Number(m.pricing?.completion || 0) === 0,
+    contextLength: m.context_length || null
+  })).sort((a, b) => a.id.localeCompare(b.id));
+}
+
 const server = http.createServer(async (req, res) => {
-  // The bridge is deliberately bound to loopback; requests from other devices cannot connect.
   const url = new URL(req.url, "http://" + HOST + ":" + PORT);
   if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
     try {
       const page = await fs.promises.readFile(path.join(__dirname, "index.html"));
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
       return res.end(page);
-    } catch {
-      return send(res, 500, { error: "Не удалось открыть локальную панель." });
-    }
+    } catch { return send(res, 500, { error: "Не удалось открыть локальную панель." }); }
   }
   if (!authorized(req)) return send(res, 401, { error: "Требуется локальный токен доступа." });
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, {
-        ok: true,
-        name: "Cosmos PC Bridge",
-        version: "0.1.0",
-        platform: process.platform,
-        node: process.version,
-        access: "read-only",
-        roots: localRoots()
-      });
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.2.0",
+        platform: process.platform, node: process.version, access: "read-only", roots: localRoots(),
+        model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
-
-    if (req.method === "GET" && url.pathname === "/api/drives") {
-      return send(res, 200, { drives: localRoots() });
-    }
-
+    if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots() });
     if (req.method === "GET" && url.pathname === "/api/list") {
       const target = safePath(url.searchParams.get("path") || "");
       const stat = await fs.promises.stat(target);
@@ -145,37 +156,72 @@ const server = http.createServer(async (req, res) => {
       const entries = await fs.promises.readdir(target, { withFileTypes: true });
       const items = entries.slice(0, MAX_RESULTS).map(entry => {
         const full = path.join(target, entry.name);
-        return {
-          name: entry.name,
-          path: full,
-          type: entry.isDirectory() ? "directory" : "file",
-          bytes: entry.isFile() ? safeSize(full) : null
-        };
+        return { name: entry.name, path: full, type: entry.isDirectory() ? "directory" : "file",
+          bytes: entry.isFile() ? safeSize(full) : null };
       });
       return send(res, 200, { path: target, items, truncated: entries.length > MAX_RESULTS });
     }
-
     if (req.method === "GET" && url.pathname === "/api/search-folders") {
       const name = (url.searchParams.get("name") || "").trim();
       if (!name || name.length > 100) return send(res, 400, { error: "Укажите имя папки (до 100 символов)." });
       return send(res, 200, await searchFolders(name, true));
     }
-
     if (req.method === "GET" && url.pathname === "/api/search-files") {
       const query = (url.searchParams.get("q") || "").trim();
       if (!query || query.length > 100) return send(res, 400, { error: "Укажите поисковый запрос (до 100 символов)." });
       return send(res, 200, await searchFolders(query, false));
     }
-
     if (req.method === "GET" && url.pathname === "/api/read") {
       const target = safePath(url.searchParams.get("path") || "");
       const stat = await fs.promises.stat(target);
       if (!stat.isFile()) return send(res, 400, { error: "Путь не является файлом." });
-      if (stat.size > MAX_READ_BYTES) return send(res, 413, { error: "Файл больше 1 МБ. Для больших документов добавим потоковое чтение." });
+      if (stat.size > MAX_READ_BYTES) return send(res, 413, { error: "Файл больше 1 МБ." });
       const content = await fs.promises.readFile(target, "utf8");
       return send(res, 200, { path: target, bytes: stat.size, content });
     }
-
+    if (req.method === "GET" && url.pathname === "/api/assistant/config") {
+      return send(res, 200, { provider: modelConfig.provider, model: modelConfig.model,
+        configured: Boolean(modelConfig.apiKey), keyHint: modelConfig.apiKey ? "Ключ сохранён в памяти процесса" : "Ключ не задан" });
+    }
+    if (req.method === "POST" && url.pathname === "/api/assistant/config") {
+      const body = await readJson(req, 12000);
+      const provider = String(body.provider || "");
+      const model = String(body.model || "").trim();
+      const apiKey = String(body.apiKey || "").trim();
+      if (!MODEL_PROVIDERS[provider]) return send(res, 400, { error: "Выберите OpenRouter или SiliconFlow." });
+      if (!model || model.length > 180) return send(res, 400, { error: "Укажите идентификатор модели." });
+      if (apiKey) modelConfig.apiKey = apiKey;
+      modelConfig.provider = provider;
+      modelConfig.model = model;
+      return send(res, 200, { ok: true, provider, model, configured: Boolean(modelConfig.apiKey),
+        note: "Ключ хранится только в оперативной памяти и исчезнет после остановки Bridge." });
+    }
+    if (req.method === "GET" && url.pathname === "/api/assistant/models") {
+      if (!modelConfig.apiKey && modelConfig.provider !== "openrouter") {
+        return send(res, 400, { error: "Сначала укажите API-ключ провайдера." });
+      }
+      return send(res, 200, { models: await fetchModelList(modelConfig.provider) });
+    }
+    if (req.method === "POST" && url.pathname === "/api/assistant/chat") {
+      if (!modelConfig.apiKey) return send(res, 400, { error: "Сначала добавьте API-ключ." });
+      const body = await readJson(req, 200000);
+      const messages = Array.isArray(body.messages) ? body.messages : [];
+      if (!messages.length || messages.length > 30) return send(res, 400, { error: "Передайте от 1 до 30 сообщений." });
+      const safeMessages = messages.map(m => ({
+        role: ["system", "user", "assistant"].includes(m.role) ? m.role : "user",
+        content: String(m.content || "").slice(0, 30000)
+      }));
+      const response = await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + modelConfig.apiKey, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: modelConfig.model, messages: safeMessages, temperature: 0.3 }),
+        signal: AbortSignal.timeout(90000)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) return send(res, response.status, { error: data.error?.message || data.message || ("Провайдер вернул HTTP " + response.status) });
+      return send(res, 200, { text: data.choices?.[0]?.message?.content || "", model: data.model || modelConfig.model,
+        usage: data.usage || null, provider: modelConfig.provider });
+    }
     return send(res, 404, { error: "Маршрут не найден." });
   } catch (error) {
     return send(res, 400, { error: error.message || "Ошибка операции." });
@@ -187,6 +233,6 @@ server.listen(PORT, HOST, () => {
   console.log("Cosmos PC Bridge запущен: http://" + HOST + ":" + PORT);
   console.log("Токен доступа (не публикуйте и не отправляйте его): " + token);
   console.log("Доступ к локальным дискам: чтение и поиск.");
-  console.log("Для остановки нажмите Ctrl+C.");
+  console.log("Остановка: Ctrl+C.");
   console.log("");
 });
