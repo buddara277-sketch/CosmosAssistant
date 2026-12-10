@@ -44,7 +44,7 @@ function localRoots() {
   if (process.platform !== "win32") return [path.parse(os.homedir()).root];
   const roots = [];
   for (let code = 65; code <= 90; code++) {
-    const root = String.fromCharCode(code) + ":\\\\";
+    const root = String.fromCharCode(code) + ":\\";
     try {
       if (fs.statSync(root).isDirectory()) roots.push(root);
     } catch {}
