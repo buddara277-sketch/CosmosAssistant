@@ -14,9 +14,12 @@ const MAX_READ_BYTES = 1024 * 1024;
 const MAX_RESULTS = 200;
 const MODEL_PROVIDERS = {
   openrouter: { baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter" },
-  siliconflow: { baseUrl: "https://api.siliconflow.cn/v1", label: "SiliconFlow" }
+  siliconflow: { baseUrl: "https://api.siliconflow.cn/v1", label: "SiliconFlow" },
+  gigachat: { baseUrl: "https://api.giga.chat/v1", label: "GigaChat" }
 };
 let modelConfig = { provider: "openrouter", model: "openrouter/free", apiKey: "" };
+let gigaAccessToken = "";
+let gigaAccessTokenExpiresAt = 0;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 let token;
@@ -115,10 +118,41 @@ function providerUrl(provider, suffix) {
   return item.baseUrl + suffix;
 }
 
+async function gigaChatAccessToken() {
+  if (gigaAccessToken && gigaAccessTokenExpiresAt > Date.now() + 60000) return gigaAccessToken;
+  if (!modelConfig.apiKey) throw new Error("Добавьте ключ авторизации GigaChat.");
+  const response = await fetch("https://ngw.devices.sberbank.ru:9443/api/v2/oauth", {
+    method: "POST",
+    headers: {
+      "Accept": "application/json",
+      "Content-Type": "application/x-www-form-urlencoded",
+      "RqUID": crypto.randomUUID(),
+      "Authorization": "Basic " + modelConfig.apiKey
+    },
+    body: new URLSearchParams({ scope: "GIGACHAT_API_PERS" }),
+    signal: AbortSignal.timeout(25000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) {
+    throw new Error(data.message || data.error || ("GigaChat: ошибка получения токена HTTP " + response.status));
+  }
+  const rawExpiry = Number(data.expires_at || 0);
+  gigaAccessTokenExpiresAt = rawExpiry ? (rawExpiry < 1000000000000 ? rawExpiry * 1000 : rawExpiry) : Date.now() + 25 * 60 * 1000;
+  gigaAccessToken = data.access_token;
+  return gigaAccessToken;
+}
+
+async function providerAuthorization(provider) {
+  if (provider === "gigachat") return "Bearer " + await gigaChatAccessToken();
+  return modelConfig.apiKey ? "Bearer " + modelConfig.apiKey : "";
+}
+
 async function fetchModelList(provider) {
   const url = providerUrl(provider, "/models");
   const headers = {};
-  if (modelConfig.apiKey) headers.Authorization = "Bearer " + modelConfig.apiKey;
+  const authorization = await providerAuthorization(provider);
+  if (authorization) headers.Authorization = authorization;
+  if (provider === "gigachat") headers["User-Agent"] = "CosmosAssistant/0.3";
   const response = await fetch(url, { headers, signal: AbortSignal.timeout(25000) });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error?.message || data.message || ("HTTP " + response.status));
@@ -190,9 +224,9 @@ const server = http.createServer(async (req, res) => {
       const provider = String(body.provider || "");
       const model = String(body.model || "").trim();
       const apiKey = String(body.apiKey || "").trim();
-      if (!MODEL_PROVIDERS[provider]) return send(res, 400, { error: "Выберите OpenRouter или SiliconFlow." });
+      if (!MODEL_PROVIDERS[provider]) return send(res, 400, { error: "Выберите поддерживаемого провайдера." });
       if (!model || model.length > 180) return send(res, 400, { error: "Укажите идентификатор модели." });
-      if (apiKey) modelConfig.apiKey = apiKey;
+      if (apiKey) { modelConfig.apiKey = apiKey; gigaAccessToken = ""; gigaAccessTokenExpiresAt = 0; }
       modelConfig.provider = provider;
       modelConfig.model = model;
       return send(res, 200, { ok: true, provider, model, configured: Boolean(modelConfig.apiKey),
@@ -213,10 +247,13 @@ const server = http.createServer(async (req, res) => {
         role: ["system", "user", "assistant"].includes(m.role) ? m.role : "user",
         content: String(m.content || "").slice(0, 30000)
       }));
+      const authorization = await providerAuthorization(modelConfig.provider);
+      const chatHeaders = { "Authorization": authorization, "Content-Type": "application/json" };
+      if (modelConfig.provider === "gigachat") chatHeaders["User-Agent"] = "CosmosAssistant/0.3";
       const response = await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
         method: "POST",
-        headers: { "Authorization": "Bearer " + modelConfig.apiKey, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: modelConfig.model, messages: safeMessages, temperature: 0.3 }),
+        headers: chatHeaders,
+        body: JSON.stringify({ model: modelConfig.model, messages: safeMessages, temperature: 0.3, stream: false }),
         signal: AbortSignal.timeout(90000)
       });
       const data = await response.json().catch(() => ({}));
