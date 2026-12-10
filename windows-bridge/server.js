@@ -109,9 +109,18 @@ function safeSize(file) {
 
 const server = http.createServer(async (req, res) => {
   // The bridge is deliberately bound to loopback; requests from other devices cannot connect.
+  const url = new URL(req.url, "http://" + HOST + ":" + PORT);
+  if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+    try {
+      const page = await fs.promises.readFile(path.join(__dirname, "index.html"));
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+      return res.end(page);
+    } catch {
+      return send(res, 500, { error: "Не удалось открыть локальную панель." });
+    }
+  }
   if (!authorized(req)) return send(res, 401, { error: "Требуется локальный токен доступа." });
 
-  const url = new URL(req.url, "http://" + HOST + ":" + PORT);
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
       return send(res, 200, {
