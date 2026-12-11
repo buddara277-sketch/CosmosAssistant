@@ -1614,7 +1614,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/assistant/open-generated-image") {
       const body = await readJson(req, 4000);
       const name = String(body.name || "");
-      if (!/^[0-9a-f-]{36}\\.jpg$/.test(name)) return send(res, 400, { error: "Некорректное имя изображения." });
+      if (!/^[0-9a-f-]{36}\.jpg$/.test(name)) return send(res, 400, { error: "Некорректное имя изображения." });
       const target = path.join(DATA_DIR, "generated", name);
       await fs.promises.access(target);
       await launchDetached("explorer.exe", [target]);
