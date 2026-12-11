@@ -131,7 +131,7 @@ async function refreshGitHubMonitor(){
   const d=await api("/api/github-monitor/status");
   const status=$("githubMonitorStatus");
   status.textContent="GitHub Actions · "+d.repositoryCount+" репозиториев · "+d.activeRuns+" активных";
-  status.title=d.lastError||("Интервал автоматической проверки: "+d.intervalMinutes+" минут);
+  status.title=d.lastError||("Интервал автоматической проверки: "+d.intervalMinutes+" минут");
   $("githubToggle").textContent="Мониторинг: "+(d.enabled?"вкл.":"выкл.");
   $("githubToggle").title=d.enabled?"Остановить автоматические проверки":"Включить автоматические проверки";
  }catch(e){$("githubMonitorStatus").textContent="GitHub Actions · "+e.message;$("githubMonitorStatus").title=e.message}
