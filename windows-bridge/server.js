@@ -1360,12 +1360,12 @@ async function saveGeneratedImagesFromText(content) {
   const authorization = await providerAuthorization("gigachat");
   const saved = [];
   for (const id of ids.slice(0, 4)) {
-    const response = await fetch(providerUrl("gigachat", "/files/" + id + "/content"), { headers: { Authorization: authorization, Accept: "image/png, image/jpeg" }, signal: AbortSignal.timeout(90000) });
+    const response = await fetch(providerUrl("gigachat", "/files/" + id + "/content"), { headers: { Authorization: authorization, Accept: "application/jpg" }, signal: AbortSignal.timeout(90000) });
     if (!response.ok) throw new Error("GigaChat не смог скачать созданное изображение: HTTP " + response.status);
     const bytes = Buffer.from(await response.arrayBuffer());
     if (!bytes.length || bytes.length > 20 * 1024 * 1024) throw new Error("Созданное изображение пустое или превышает 20 МБ.");
-    const mime = response.headers.get("content-type") || "image/png";
-    const extension = /jpe?g/i.test(mime) ? "jpg" : "png";
+    const mime = "image/jpeg";
+    const extension = "jpg";
     const name = crypto.randomUUID() + "." + extension;
     await fs.promises.writeFile(path.join(directory, name), bytes, { flag: "wx" });
     saved.push({ name, mime: extension === "jpg" ? "image/jpeg" : "image/png" });
