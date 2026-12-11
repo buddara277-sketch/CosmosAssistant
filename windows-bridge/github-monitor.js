@@ -114,7 +114,10 @@ async function checkNow() {
           }
         }
       } catch (error) {
-        // A repository without Actions or without access must not stop checks for other repositories.
+        // Keep the last known runs for a repository when a temporary API error occurs.
+        for (const [id, previous] of Object.entries(state.runs)) {
+          if (previous.repository === repository && !nextRuns[id]) nextRuns[id] = previous;
+        }
       }
     }
 
@@ -181,7 +184,7 @@ function setEnabled(enabled) {
   state.enabled = Boolean(enabled);
   saveState();
   schedule();
-  if (state.enabled && !state.lastCheckAt) checkNow().catch(() => {});
+  if (state.enabled) checkNow().catch(() => {});
   return status();
 }
 
