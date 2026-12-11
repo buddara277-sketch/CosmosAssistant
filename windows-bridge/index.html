@@ -134,7 +134,7 @@ const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition
 if(SpeechRecognition){
  recognition=new SpeechRecognition();recognition.lang="ru-RU";recognition.interimResults=false;recognition.continuous=false;
  recognition.onstart=()=>{listening=true;$("voice").classList.add("listening");$("voice").textContent="🔴 Слушаю…"};
- recognition.onend=()=>{listening=false;if(!busy){$("voice").classList.remove("listening");$("voice").textContent="🎙 Голосовой вызов"}};
+ recognition.onend=()=>{listening=false;if(!busy){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙 Голосовой вызов"}};
  recognition.onresult=e=>{$("prompt").value=e.results[0][0].transcript;voiceMode=true;send()};
  recognition.onerror=e=>{addMessage("ai","Ошибка микрофона: "+e.error);voiceMode=false};
  $("voice").onclick=()=>{if(listening){recognition.stop();return}try{voiceMode=true;recognition.start()}catch(e){addMessage("ai","Не удалось запустить микрофон. Проверь разрешение браузера.")}};
