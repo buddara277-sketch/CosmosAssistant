@@ -78,7 +78,7 @@ async function addEvent(run, repository) {
         "--jq",
         ".artifacts[] | {id,name,size_in_bytes,expired,created_at,expires_at} | @base64"
       ], 45000);
-      event.artifacts = output.split(/\\r?\\n/).filter(Boolean).map(line => {
+      event.artifacts = output.split(/\r?\n/).filter(Boolean).map(line => {
         try { return JSON.parse(Buffer.from(line, "base64").toString("utf8")); } catch { return null; }
       }).filter(Boolean);
     } else if (run.conclusion === "failure" || run.conclusion === "timed_out") {
