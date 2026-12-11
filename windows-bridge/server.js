@@ -242,7 +242,7 @@ function normalizeAllowedUrl(input) {
   if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
     throw new Error("Разрешены только HTTP/HTTPS адреса без встроенных логинов и паролей.");
   }
-  const host = parsed.hostname.toLowerCase().replace(/^www\\./, "");
+  const host = parsed.hostname.toLowerCase();
   if (!ALLOWED_BROWSER_HOSTS.has(host)) {
     throw new Error("Cosmos Assistant разрешён доступ только к hh.ru, Авито, Telegram, ВКонтакте и GitHub.");
   }
@@ -339,7 +339,7 @@ async function openBrowserUrl(input) {
   const allowed = [...ALLOWED_BROWSER_HOSTS].some(domain => host === domain || host.endsWith("." + domain));
   if (!allowed) throw new Error("Переход разрешён только на ранее разрешённые сайты.");
   const targets = await edgeTargets();
-  const target = targets.find(t => { try { const h = new URL(t.url).hostname.toLowerCase().replace(/^www\\./, ""); return h === host || h.endsWith("." + host) || host.endsWith("." + h); } catch { return false; } });
+  const target = targets.find(t => { try { const h = new URL(t.url).hostname.toLowerCase(); return h === host || h.endsWith("." + host) || host.endsWith("." + h); } catch { return false; } });
   if (!target) throw new Error("Не найдена вкладка Edge нужного сайта. Сначала открой сайт кнопкой Cosmos Assistant.");
   await edgeEvaluate(target, "location.href = " + JSON.stringify(parsed.href));
   return { success: true, url: parsed.href, message: "Открыта выбранная ссылка. Никакие кнопки не нажимались, формы не отправлялись." };
