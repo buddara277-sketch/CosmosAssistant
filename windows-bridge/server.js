@@ -221,6 +221,28 @@ async function providerAuthorization(provider) {
   return modelConfig.apiKey ? "Bearer " + modelConfig.apiKey : "";
 }
 
+async function getGigaChatBalance() {
+  if (modelConfig.provider !== "gigachat" || !modelConfig.apiKey) return { available: false, message: "Баланс доступен только для GigaChat с поддерживаемым пакетом токенов." };
+  try {
+    const authResponse = await fetch("https://ngw.devices.sberbank.ru:9443/api/v2/oauth", {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", RqUID: crypto.randomUUID(), Authorization: "Basic " + modelConfig.apiKey },
+      body: new URLSearchParams({ scope: "GIGACHAT_API_B2B" }),
+      signal: AbortSignal.timeout(15000)
+    });
+    const authData = await authResponse.json().catch(() => ({}));
+    if (!authResponse.ok || !authData.access_token) return { available: false, message: "Баланс недоступен: ключ не выдал доступ к предоплаченному пакету GigaChat API." };
+    const response = await fetch(providerUrl("gigachat", "/balance"), { headers: { Authorization: "Bearer " + authData.access_token, "User-Agent": "CosmosAssistant/0.8" }, signal: AbortSignal.timeout(15000) });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 403) return { available: false, message: "Остаток пакета не предоставляется для оплаты GigaChat API по факту использования." };
+    if (!response.ok) return { available: false, message: "Баланс GigaChat API временно недоступен (HTTP " + response.status + ")." };
+    const entries = Array.isArray(data.balance) ? data.balance : [];
+    addDiagnosticLog("balance_checked", { available: true, entries });
+    return { available: true, entries };
+  } catch (error) {
+    return { available: false, message: "Не удалось проверить баланс GigaChat API: " + (error.message || "ошибка запроса") };
+  }
+}
 async function fetchModelList(provider) {
   const url = providerUrl(provider, "/models");
   const headers = {};
@@ -1594,7 +1616,7 @@ const server = http.createServer(async (req, res) => {
       return res.end(bytes);
     }
     if (req.method === "GET" && url.pathname === "/api/assistant/logs") {
-      return send(res, 200, { entries: diagnosticLogs.slice(-200), limit: DIAGNOSTIC_LOG_LIMIT, balance: { available: false, message: "Остаток квоты не предоставляется доступным API-методом." } });
+      return send(res, 200, { entries: diagnosticLogs.slice(-200), limit: DIAGNOSTIC_LOG_LIMIT, balance: await getGigaChatBalance() });
     }
     if (req.method === "POST" && url.pathname === "/api/assistant/logs/clear") {
       diagnosticLogs.length = 0;
