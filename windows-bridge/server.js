@@ -10,6 +10,15 @@ const { spawn } = require("node:child_process");
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
 const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
+const BROWSER_PROFILE_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "CosmosAssistant", "EdgeProfile");
+const ALLOWED_BROWSER_HOSTS = new Set(["hh.ru", "avito.ru", "telegram.org", "t.me", "web.telegram.org", "vk.com", "github.com"]);
+const BROWSER_SITES = {
+  hh: "https://hh.ru/",
+  avito: "https://www.avito.ru/",
+  telegram: "https://web.telegram.org/",
+  vk: "https://vk.com/",
+  github: "https://github.com/"
+};
 const TOKEN_FILE = path.join(DATA_DIR, "access-token");
 const MAX_READ_BYTES = 1024 * 1024;
 const MAX_RESULTS = 200;
@@ -200,7 +209,7 @@ const LOCAL_FUNCTIONS = [
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
-  { name: "open_website", description: "Открыть обычный HTTP или HTTPS адрес в браузере по умолчанию. Не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный адрес сайта, начинающийся с https:// или http://" } }, required: ["url"] } },
+  { name: "open_website", description: "Открыть сайт в постоянном отдельном профиле Microsoft Edge Cosmos. Разрешены только hh.ru, avito.ru, Telegram, vk.com и github.com. Авторизация пользователя сохраняется в профиле. Пока только открывает сайт, не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { url: { type: "string", description: "Адрес одного из пяти разрешённых сайтов" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
 
@@ -210,6 +219,50 @@ function launchDetached(executable, args = []) {
     child.once("error", reject);
     child.once("spawn", () => { child.unref(); resolve(); });
   });
+}
+
+function findEdgeExecutable() {
+  const candidates = [
+    path.join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Microsoft", "Edge", "Application", "msedge.exe"),
+    path.join(process.env.ProgramFiles || "C:\\Program Files", "Microsoft", "Edge", "Application", "msedge.exe"),
+    path.join(process.env.LOCALAPPDATA || "", "Microsoft", "Edge", "Application", "msedge.exe")
+  ];
+  return candidates.find(candidate => {
+    try { return fs.statSync(candidate).isFile(); } catch { return false; }
+  }) || "msedge.exe";
+}
+
+function normalizeAllowedUrl(input) {
+  const raw = String(input || "").trim();
+  let parsed;
+  try { parsed = new URL(raw); } catch { throw new Error("Некорректный адрес сайта."); }
+  if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+    throw new Error("Разрешены только HTTP/HTTPS адреса без встроенных логинов и паролей.");
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^www\\./, "");
+  if (!ALLOWED_BROWSER_HOSTS.has(host)) {
+    throw new Error("Cosmos Assistant разрешён доступ только к hh.ru, Авито, Telegram, ВКонтакте и GitHub.");
+  }
+  return parsed.href;
+}
+
+async function openBrowserSite(input) {
+  if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
+  const target = normalizeAllowedUrl(input);
+  await fs.promises.mkdir(BROWSER_PROFILE_DIR, { recursive: true });
+  const edge = findEdgeExecutable();
+  await launchDetached(edge, [
+    "--user-data-dir=" + BROWSER_PROFILE_DIR,
+    "--no-first-run",
+    "--no-default-browser-check",
+    target
+  ]);
+  return {
+    success: true,
+    url: target,
+    profile: BROWSER_PROFILE_DIR,
+    message: "Сайт открыт в отдельном профиле Edge Cosmos. Авторизация сохраняется в этом профиле."
+  };
 }
 
 async function executeLocalFunction(name, args) {
@@ -286,15 +339,7 @@ async function executeLocalFunction(name, args) {
     await launchDetached(allowed[app], extra);
     return { success: true, message: "Запущено приложение: " + app };
   }
-  if (name === "open_website") {
-    if (process.platform !== "win32") throw new Error("Открытие сайта доступно только в Windows.");
-    const raw = String(args.url || "").trim();
-    let parsed;
-    try { parsed = new URL(raw); } catch { throw new Error("Некорректный адрес сайта."); }
-    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error("Разрешены только обычные HTTP/HTTPS адреса без встроенных логинов и паролей.");
-    await launchDetached("rundll32.exe", ["url.dll,FileProtocolHandler", parsed.href]);
-    return { success: true, url: parsed.href, message: "Сайт передан браузеру по умолчанию." };
-  }
+  if (name === "open_website") return await openBrowserSite(args.url);
   if (name === "show_text_in_notepad") {
     if (process.platform !== "win32") throw new Error("Блокнот доступен только в Windows.");
     const content = String(args.text || "");
@@ -384,6 +429,17 @@ const server = http.createServer(async (req, res) => {
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
     if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots(), searchRoots: searchRoots() });
+    if (req.method === "GET" && url.pathname === "/api/browser/status") {
+      let profileExists = false;
+      try { profileExists = (await fs.promises.readdir(BROWSER_PROFILE_DIR)).length > 0; } catch {}
+      return send(res, 200, { profileExists, profilePath: BROWSER_PROFILE_DIR, allowedSites: Object.keys(BROWSER_SITES) });
+    }
+    if (req.method === "POST" && url.pathname === "/api/browser/open") {
+      const body = await readJson(req, 4000);
+      const site = String(body.site || "");
+      if (!Object.hasOwn(BROWSER_SITES, site)) return send(res, 400, { error: "Выберите один из пяти разрешённых сайтов." });
+      return send(res, 200, await openBrowserSite(BROWSER_SITES[site]));
+    }
     if (req.method === "GET" && url.pathname === "/api/list") {
       const target = safePath(url.searchParams.get("path") || "");
       const stat = await fs.promises.stat(target);
