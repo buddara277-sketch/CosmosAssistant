@@ -540,7 +540,8 @@ async function typeBrowserRef(site,snapshotId,ref,value){
   const action=function(selector,signature,text){
     const el=document.querySelector(selector);if(!el)return {ok:false,error:"STALE_REF: поле исчезло."};
     const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
-    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||""].join("|");
+    const r=el.getBoundingClientRect();
+    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|");
     if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура поля изменилась. Создай новый снапшот."};
     if(el.disabled||el.readOnly||el.getAttribute("aria-disabled")==="true")return {ok:false,error:"Поле недоступно для ввода."};
     el.focus();
