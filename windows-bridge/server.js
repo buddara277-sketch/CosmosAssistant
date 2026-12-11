@@ -839,7 +839,7 @@ async function runAssistantTurn(messages) {
       transcript.push({ role: "function", name: callName, content: JSON.stringify(result) });
     }
   }
-  transcript.push({
+  transcript.splice(transcript[0]?.role === "system" ? 1 : 0, 0, {
     role: "system",
     content: "Лимит шагов исчерпан. Сформируй финальный ответ из уже полученных данных; если данных не хватает — прямо скажи, на каком шаге и чего не хватило. Не вызывай инструменты."
   });
