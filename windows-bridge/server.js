@@ -573,9 +573,10 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const el=document.querySelector(selector);
     if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
     const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
+    const r=el.getBoundingClientRect();
     const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|");
     if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура элемента изменилась. Создай новый снапшот."};
-    const s=getComputedStyle(el),r=el.getBoundingClientRect();
+    const s=getComputedStyle(el);
     if(s.display==="none"||s.visibility==="hidden"||r.width<=0||r.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
     const x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2)),top=document.elementFromPoint(x,y);
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
