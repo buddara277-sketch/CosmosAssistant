@@ -11,7 +11,7 @@ button,input,select,textarea{font:inherit}
 .shell{height:100dvh;max-width:1600px;margin:auto;padding:8px;display:flex;flex-direction:column;gap:7px}
 .top{height:24px;flex:none;display:flex;align-items:center;justify-content:space-between}
 .topright{display:flex;align-items:center;gap:9px}
-.status{display:flex;align-items:center;gap:7px;color:#8fa8c8;font-size:11px}
+.status{display:flex;align-items:center;gap:7px;color:#8fa8c8;font-size:11px}.status span:last-child{display:none}
 .dot{width:9px;height:9px;border-radius:50%;background:#738096;box-shadow:0 0 0 3px #73809622}
 .status.good .dot{background:#45df91;box-shadow:0 0 10px #45df91aa}
 .status.bad .dot{background:#ff6577;box-shadow:0 0 10px #ff6577aa}
@@ -57,7 +57,7 @@ button:disabled{opacity:.5;cursor:wait}
 <main class="shell">
 <header class="top">
  <div id="bridgeStatus" class="status"><span class="dot"></span><span id="statusText">Проверка Bridge…</span></div>
- <div class="topright"><button id="settingsToggle" class="gear" title="Настройки подключения">⚙ Настройки</button></div>
+ 
 </header>
 <div class="layout">
  <aside id="settings" class="settings">
@@ -76,7 +76,7 @@ button:disabled{opacity:.5;cursor:wait}
   <div id="chat" class="chat"><div class="msg ai">Привет! Я Cosmos. Могу искать документы и папки в рабочих каталогах, открывать найденные файлы и выполнять разрешённые действия на компьютере.</div></div>
   <div class="compose"><textarea id="prompt" placeholder="Скажи или напиши команду…"></textarea><button id="send" title="Отправить">➤</button></div>
   <section class="tools">
-   <div class="tools-head"><h2>Рабочие папки и документы</h2><span class="hint">Поиск ограничен выбранными папками</span></div>
+   <div class="tools-head"><h2>Рабочие папки и документы</h2><div style="display:flex;align-items:center;gap:8px"><span class="hint">Поиск только в выбранных папках</span><button id="settingsToggle" class="gear" title="Настройки подключения">⚙</button></div></div>
    <div id="workspaceRoots" class="rootrow"><span class="hint">Подключи Bridge, чтобы загрузить рабочие папки.</span></div>
    <div class="toolrow">
     <button id="findFolder" class="secondary">Найти папку «Ai»</button>
@@ -92,7 +92,7 @@ let accessToken="",busy=false,voiceMode=false,recognition=null,listening=false;
 const $=id=>document.getElementById(id);
 function auth(){return {Authorization:"Bearer "+accessToken}}
 async function api(url,options={}){if(!accessToken)throw Error("Сначала подключи Bridge в настройках.");const r=await fetch(url,{...options,headers:{...auth(),...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||("HTTP "+r.status));return d}
-function setStatus(text,state=""){ $("statusText").textContent=text;$("bridgeStatus").className="status "+state}
+function setStatus(text,state=""){ $("statusText").textContent=text;$("bridgeStatus").title=text;$("bridgeStatus").className="status "+state}
 function addMessage(role,text){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("chat").appendChild(el);$("chat").scrollTop=$("chat").scrollHeight;return el}
 function speakText(text){if(!("speechSynthesis" in window)||!text)return;window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang="ru-RU";window.speechSynthesis.speak(u)}
 function addResults(title,items){
