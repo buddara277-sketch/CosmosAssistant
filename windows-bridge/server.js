@@ -220,6 +220,7 @@ const LOCAL_FUNCTIONS = [
   { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Используй current для любого открытого сайта либо название поддерживаемого сайта.", parameters: { type: "object", properties: { site: { type: "string", description: "current, hh, avito, telegram, vk, github или домен сайта" } }, required: ["site"] } },
   { name: "click_browser_element", description: "Нажать один видимый элемент по точной подписи на активном или выбранном сайте. Для отправки, публикации, отклика, удаления или оплаты confirmed=true только после явного подтверждения пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current, hh, avito, telegram, vk, github или домен сайта" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "text", "confirmed"] } },
   { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле по точной подписи, placeholder, aria-label или name. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current, hh, avito, telegram, vk, github или домен сайта" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
+  { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio по подписи. Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
   { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "hh, avito, telegram, vk, github или current для активного сайта" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
   { name: "search_internet", description: "Найти информацию в открытом интернете и вернуть заголовки, сниппеты и прямые ссылки.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "send_telegram_message", description: "Отправить сообщение в открытый чат Telegram только после отдельного явного подтверждения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["recipient", "text", "confirmed"] } },
@@ -452,7 +453,7 @@ async function typeBrowserText(site,field,value) {
   const action=function(wanted,text) {
     const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
-    const fields=[...document.querySelectorAll("input:not([type='password']):not([type='hidden']):not([type='file']),textarea,[contenteditable='true']")].filter(visible);
+    const fields=[...document.querySelectorAll("input:not([type='password']):not([type='hidden']):not([type='file']):not([type='checkbox']):not([type='radio']),textarea,[contenteditable='true']")].filter(visible);
     const found=fields.filter(el=>{const labels=el.labels?[...el.labels].map(x=>x.innerText).join(" "):"";return [el.getAttribute("placeholder"),el.getAttribute("aria-label"),el.getAttribute("name"),el.getAttribute("title"),labels].some(v=>norm(v)===norm(wanted));});
     if(!found.length)return {ok:false,error:"Не найдено видимое текстовое поле с такой подписью."};
     if(found.length>1)return {ok:false,error:"Найдено несколько полей с такой подписью."};
@@ -466,6 +467,41 @@ async function typeBrowserText(site,field,value) {
   if(!result||!result.ok)throw new Error(result&&result.error?result.error:"Не удалось ввести текст.");
   return result;
 }
+
+async function setBrowserControl(site,field,value){
+ const wanted=String(field||"").trim(),choice=String(value||"").trim();if(!wanted||!choice)throw new Error("Укажи подпись поля и значение.");
+ const target=await activeSiteTarget(site);
+ const action=function(wanted,choice){
+  const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase(),visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
+  const labelText=el=>(el.labels?[...el.labels].map(x=>x.innerText).join(" "):"");
+  const controls=[...document.querySelectorAll("select,input[type='checkbox'],input[type='radio']")].filter(visible);
+  const matches=controls.filter(el=>[el.getAttribute("aria-label"),el.getAttribute("name"),el.getAttribute("id"),el.getAttribute("title"),labelText(el),el.closest("fieldset")?.querySelector("legend")?.innerText].some(v=>norm(v)===norm(wanted)));
+  if(!matches.length)return {ok:false,error:"Не найден select/checkbox/radio с такой подписью."};
+  const unique=[...new Set(matches)];
+  if(unique.length>1&&unique.every(x=>x.type!=="radio"))return {ok:false,error:"Найдено несколько элементов с такой подписью."};
+  const el=unique[0];
+  if(el.tagName==="SELECT"){
+   const opts=[...el.options].filter(o=>norm(o.textContent)===norm(choice)||norm(o.value)===norm(choice));
+   if(opts.length!==1)return {ok:false,error:"Не найден однозначный вариант списка: "+choice};
+   el.value=opts[0].value;el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));
+   return {ok:true,message:"В списке «"+wanted+"» выбрано: "+opts[0].textContent.trim()};
+  }
+  if(el.type==="checkbox"){
+   const yes=/^(true|1|yes|да|checked|on)$/i.test(choice),no=/^(false|0|no|нет|unchecked|off)$/i.test(choice);
+   if(!yes&&!no&&choice.toLowerCase()!=="toggle")return {ok:false,error:"Для checkbox укажи да/нет или toggle."};
+   const next=choice.toLowerCase()==="toggle"?!el.checked:yes;
+   const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"checked")?.set;if(setter)setter.call(el,next);else el.checked=next;
+   el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));
+   return {ok:true,message:"Флажок «"+wanted+"»: "+(next?"установлен":"снят")};
+  }
+  const radios=unique.filter(x=>x.type==="radio"),radio=radios.find(x=>norm(x.value)===norm(choice)||norm(labelText(x))===norm(choice)||norm(x.closest("label")?.innerText)===norm(choice));
+  if(!radio)return {ok:false,error:"В группе radio не найден вариант: "+choice};
+  radio.click();return {ok:true,message:"Выбран вариант «"+choice+"» для поля «"+wanted+"»"};
+ };
+ const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(wanted)+","+JSON.stringify(choice)+")");
+ if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось изменить поле.");return result;
+}
+
 async function controlBrowserMedia(site,mode) {
   if(!["play","pause","toggle"].includes(mode))throw new Error("Разрешены только play, pause и toggle.");
   const target=await activeSiteTarget(site);
@@ -584,6 +620,7 @@ async function executeLocalFunction(name, args) {
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
   if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, args.confirmed === true);
   if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
+  if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value);
   if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
   if (name === "open_browser_url") return await openBrowserUrl(args.url);
   if (name === "open_website") return await openBrowserSite(args.url);
