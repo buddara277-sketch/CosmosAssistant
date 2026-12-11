@@ -303,11 +303,27 @@ async function edgeEvaluate(target, expression) {
 async function readActiveBrowserPage(site) {
   const targets = await edgeTargets();
   if (!targets.length) throw new Error("Не найдены открытые вкладки Edge.");
-  const allowed = targets.filter(t => {
-    try { return ALLOWED_BROWSER_HOSTS.has(new URL(t.url).hostname.toLowerCase().replace(/^www\\./, "")); } catch { return false; }
+
+  const siteDomains = {
+    hh: ["hh.ru"],
+    avito: ["avito.ru"],
+    telegram: ["telegram.org", "t.me"],
+    vk: ["vk.com"],
+    github: ["github.com"]
+  };
+  const domains = siteDomains[site];
+  if (!domains) throw new Error("Выбран неизвестный сайт.");
+
+  const matches = targets.filter(t => {
+    if (t.type !== "page" || !t.url) return false;
+    try {
+      const host = new URL(t.url).hostname.toLowerCase().replace(/^www\\./, "");
+      return domains.some(domain => host === domain || host.endsWith("." + domain));
+    } catch { return false; }
   });
-  if (!allowed.length) throw new Error("Открой вкладку HH.ru, Avito или другой разрешённый сайт.");
-  const target = allowed[0];
+  if (!matches.length) throw new Error(`Не найдена открытая вкладка выбранного сайта: ${site}.`);
+
+  const target = matches[0];
   const page = await edgeEvaluate(target, "({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000)})");
   if (!page || !page.text) throw new Error("Страница открыта, но её текст пока недоступен.");
   return { ...page, text: page.text.slice(0, 20000), message: "Текст открытой страницы прочитан. Никаких действий на сайте не выполнялось." };
