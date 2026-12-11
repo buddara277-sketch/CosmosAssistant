@@ -6,6 +6,7 @@ const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
+const githubMonitor = require("./github-monitor");
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
@@ -424,11 +425,21 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.3.0",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.4.0",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
     if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots(), searchRoots: searchRoots() });
+    if (req.method === "GET" && url.pathname === "/api/github-monitor/status") {
+      return send(res, 200, githubMonitor.status());
+    }
+    if (req.method === "POST" && url.pathname === "/api/github-monitor/check") {
+      return send(res, 200, await githubMonitor.checkNow());
+    }
+    if (req.method === "POST" && url.pathname === "/api/github-monitor/enabled") {
+      const body = await readJson(req, 4000);
+      return send(res, 200, githubMonitor.setEnabled(body.enabled === true));
+    }
     if (req.method === "GET" && url.pathname === "/api/browser/status") {
       let profileExists = false;
       try { profileExists = (await fs.promises.readdir(BROWSER_PROFILE_DIR)).length > 0; } catch {}
@@ -529,6 +540,8 @@ const server = http.createServer(async (req, res) => {
     return send(res, 400, { error: error.message || "Ошибка операции." });
   }
 });
+
+githubMonitor.start();
 
 server.listen(PORT, HOST, () => {
   console.log("");
