@@ -1368,7 +1368,7 @@ async function saveGeneratedImagesFromText(content) {
     const extension = "jpg";
     const name = crypto.randomUUID() + "." + extension;
     await fs.promises.writeFile(path.join(directory, name), bytes, { flag: "wx" });
-    saved.push({ name, mime: extension === "jpg" ? "image/jpeg" : "image/png" });
+    saved.push({ name, mime: "image/jpeg", path: path.join(directory, name) });
     addDiagnosticLog("image_generated", { file: name, bytes: bytes.length, mime });
   }
   return saved;
@@ -1610,6 +1610,15 @@ const server = http.createServer(async (req, res) => {
         addDiagnosticLog("confirmed_action_error", { tool: pending.name, confirmationId: id, durationMs: Date.now() - startedAt, error: error.message || "Ошибка подтверждённого действия.", code: error.code || "CONFIRMED_ACTION_ERROR" });
         return send(res, 400, { error: error.message || "Не удалось выполнить подтверждённое действие." });
       }
+    }
+    if (req.method === "POST" && url.pathname === "/api/assistant/open-generated-image") {
+      const body = await readJson(req, 4000);
+      const name = String(body.name || "");
+      if (!/^[0-9a-f-]{36}\\.jpg$/.test(name)) return send(res, 400, { error: "Некорректное имя изображения." });
+      const target = path.join(DATA_DIR, "generated", name);
+      await fs.promises.access(target);
+      await launchDetached("explorer.exe", [target]);
+      return send(res, 200, { ok: true, message: "Изображение открыто.", path: target });
     }
     if (req.method === "GET" && url.pathname === "/api/assistant/generated-image") {
       const name = String(url.searchParams.get("name") || "");
