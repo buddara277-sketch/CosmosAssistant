@@ -1320,7 +1320,7 @@ async function executeLocalFunction(name, args) {
 
 async function saveGeneratedImagesFromText(content) {
   if (modelConfig.provider !== "gigachat") return [];
-  const ids = [...String(content || "").matchAll(/<img\\b[^>]*\\bsrc=["']([0-9a-f-]{36})["'][^>]*>/gi)].map(match => match[1]);
+  const ids = [...String(content || "").matchAll(/<img\b[^>]*\bsrc=["']([0-9a-f-]{36})["'][^>]*>/gi)].map(match => match[1]);
   if (!ids.length) return [];
   const directory = path.join(DATA_DIR, "generated");
   await fs.promises.mkdir(directory, { recursive: true });
@@ -1404,7 +1404,7 @@ async function runAssistantTurn(messages) {
     const callName = call?.name;
     if (!callName || (!modernCall && choice?.finish_reason !== "function_call") || (modernCall && choice?.finish_reason !== "tool_calls")) {
       const images = await saveGeneratedImagesFromText(message.content || "");
-      const cleanText = String(message.content || "").replace(/<img\\b[^>]*\\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
+      const cleanText = String(message.content || "").replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
       return { text: cleanText, images, model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
     }
     let args = call.arguments || {};
@@ -1473,7 +1473,7 @@ async function runAssistantTurn(messages) {
     totalUsage.completion_tokens += Number(finalUsage.completion_tokens || 0);
     totalUsage.total_tokens += Number(finalUsage.total_tokens || 0);
     const finalImages = await saveGeneratedImagesFromText(finalMessage.content || "");
-    const finalText = String(finalMessage.content || fallbackFromTrace(actions)).replace(/<img\\b[^>]*\\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
+    const finalText = String(finalMessage.content || fallbackFromTrace(actions)).replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
     return {
       text: finalText + (stopReason ? "\n\n" + stopReason : ""),
       images: finalImages,
@@ -1575,7 +1575,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/assistant/generated-image") {
       const name = String(url.searchParams.get("name") || "");
-      if (!/^[0-9a-f-]{36}\\.(?:png|jpg)$/.test(name)) return send(res, 400, { error: "Некорректное имя изображения." });
+      if (!/^[0-9a-f-]{36}\.(?:png|jpg)$/.test(name)) return send(res, 400, { error: "Некорректное имя изображения." });
       const target = path.join(DATA_DIR, "generated", name);
       const bytes = await fs.promises.readFile(target);
       res.writeHead(200, { "content-type": name.endsWith(".jpg") ? "image/jpeg" : "image/png", "content-length": bytes.length, "cache-control": "private, no-store", "x-content-type-options": "nosniff" });
