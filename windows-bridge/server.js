@@ -1497,10 +1497,10 @@ const server = http.createServer(async (req, res) => {
       if (!modelConfig.apiKey) return send(res, 400, { error: "Сначала добавьте API-ключ." });
       const body = await readJson(req, 200000);
       const messages = Array.isArray(body.messages) ? body.messages : [];
-      if (!messages.length || messages.length > 30) return send(res, 400, { error: "Передайте от 1 до 30 сообщений." });
+      if (!messages.length || messages.length > 50) return send(res, 400, { error: "Передайте от 1 до 50 сообщений." });
       const safeMessages = messages.map(m => {
         const role = ["system", "user", "assistant"].includes(m.role) ? m.role : "user";
-        return { role, content: String(m.content || "").slice(0, 30000) };
+        return { role, content: String(m.content || "").slice(0, 15000) };
       });
       const result = await runAssistantTurn(safeMessages);
       return send(res, 200, result);
