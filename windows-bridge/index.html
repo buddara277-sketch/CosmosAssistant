@@ -102,7 +102,33 @@ function addActionCard(action){
 function auth(){return {Authorization:"Bearer "+accessToken}}
 async function api(url,options={}){if(!accessToken)throw Error("Сначала подключи Bridge в настройках.");const r=await fetch(url,{...options,headers:{...auth(),...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||("HTTP "+r.status));return d}
 function setStatus(text,state=""){ $("statusText").textContent=text;$("bridgeStatus").title=text;$("bridgeStatus").className="status "+state}
-function addMessage(role,text){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("chat").appendChild(el);$("chat").scrollTop=$("chat").scrollHeight;return el}
+const CHAT_STORAGE_KEY="cosmos-chat-history-v1";
+function persistChat(){
+ try{
+  const items=[...$("chat").querySelectorAll(".msg:not(.resultMsg)")].slice(-40).map(el=>{
+   let content=String(el.dataset.context??el.textContent??"").slice(-12000);
+   content=content.replace(/(Bearer\\s+)[A-Za-z0-9._-]+/gi,"$1[скрыто]").replace(/((?:api[_-]?key|password|пароль)\\s*[:=]\\s*)[^\\s,;]+/gi,"$1[скрыто]");
+   return {role:el.classList.contains("user")?"user":"ai",content,functionsStateId:el.dataset.functionsStateId||""};
+  });
+  localStorage.setItem(CHAT_STORAGE_KEY,JSON.stringify(items));
+ }catch{}
+}
+function addMessage(role,text){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("chat").appendChild(el);$("chat").scrollTop=$("chat").scrollHeight;persistChat();return el}
+function restoreChat(){
+ try{
+  const items=JSON.parse(localStorage.getItem(CHAT_STORAGE_KEY)||"[]");
+  if(!Array.isArray(items))return;
+  for(const item of items.slice(-40)){
+   if(!["user","ai"].includes(item.role)||typeof item.content!=="string")continue;
+   const el=document.createElement("div");el.className="msg "+item.role;el.textContent=item.content.slice(-12000);
+   if(item.functionsStateId)el.dataset.functionsStateId=String(item.functionsStateId).slice(0,100);
+   if(item.role==="ai")el.dataset.context=item.content.slice(-12000);
+   $("chat").appendChild(el);
+  }
+  $("chat").scrollTop=$("chat").scrollHeight;
+ }catch{}
+}
+restoreChat();
 function updateTtsButton(){const b=$("ttsToggle");b.textContent=ttsEnabled?"🔊":"🔇";b.classList.toggle("off",!ttsEnabled);b.title=ttsEnabled?"Отключить озвучивание ответов":"Включить озвучивание ответов";b.setAttribute("aria-label",ttsEnabled?"Озвучивание ответов включено":"Озвучивание ответов выключено")}
 function speakText(text){if(!ttsEnabled||!("speechSynthesis" in window)||!text)return;window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang="ru-RU";window.speechSynthesis.speak(u)}
 $("ttsToggle").onclick=()=>{ttsEnabled=!ttsEnabled;localStorage.setItem("cosmos-tts",ttsEnabled?"on":"off");if(!ttsEnabled&&"speechSynthesis" in window)window.speechSynthesis.cancel();updateTtsButton()};
@@ -226,11 +252,12 @@ async function send(){
   const snapMatch=JSON.stringify(d.actions||[]).match(/[0-9a-f]{8}-[0-9a-f-]{27,}/i);
   if(snapMatch){currentSnapshotId=snapMatch[0];$("snapMeta").textContent="Snap ID: "+currentSnapshotId.slice(0,8)+"…";setSession("Снапшот создан","good")}
   pending.textContent=pending.dataset.context;
+  persistChat();
   if(d.pendingConfirmation)showConfirmation(d.pendingConfirmation);
   if(Array.isArray(d.files))d.files.forEach(file=>{const b=document.createElement("button");b.className="file-open-btn";b.type="button";b.textContent="Открыть файл: "+(file.name||file.path);b.onclick=async()=>{b.disabled=true;try{await api("/api/open-file",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:file.path})});b.textContent="Открыт: "+(file.name||"файл")}catch(e){b.textContent="Не удалось открыть: "+e.message}finally{b.disabled=false}};pending.appendChild(b)});
   if(Array.isArray(d.images))d.images.forEach(async image=>{try{const response=await fetch("/api/assistant/generated-image?name="+encodeURIComponent(image.name),{headers:auth(),cache:"no-store"});if(!response.ok)throw Error("HTTP "+response.status);const blob=await response.blob(),url=URL.createObjectURL(blob),el=document.createElement("img");el.className="generated-image";el.alt="Изображение, созданное Cosmos";el.src=url;pending.appendChild(el);const b=document.createElement("button");b.className="file-open-btn";b.type="button";b.textContent="Открыть сохранённое изображение";b.onclick=async()=>{b.disabled=true;try{await api("/api/assistant/open-generated-image",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:image.name})});b.textContent="Изображение открыто"}catch(e){b.textContent="Ошибка: "+e.message}finally{b.disabled=false}};pending.appendChild(b)}catch(e){addMessage("ai","Изображение создано, но не удалось показать его в чате: "+e.message)}});
   $("modelStatus").textContent="Готов к следующей команде";speakText(pending.textContent);
- }catch(e){pending.dataset.context="Ошибка: "+e.message;pending.textContent=pending.dataset.context;speakText("Произошла ошибка: "+e.message)}
+ }catch(e){pending.dataset.context="Ошибка: "+e.message;pending.textContent=pending.dataset.context;persistChat();speakText("Произошла ошибка: "+e.message)}
  finally{busy=false;$("send").disabled=false;$("prompt").focus();if(voiceMode){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙";$("voice").title="Начать голосовой вызов"}}
 }
 $("findFolder").onclick=async()=>{try{const d=await api("/api/search-folders?name=Ai");addResults("Папки «Ai»",d.results||[])}catch(e){addMessage("ai","Ошибка поиска папок: "+e.message)}};
