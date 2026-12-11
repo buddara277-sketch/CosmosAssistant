@@ -600,12 +600,24 @@ async function executeLocalFunction(name, args) {
       notepad: "notepad.exe",
       calculator: "calc.exe",
       explorer: "explorer.exe",
-      edge: "msedge.exe",
-      chrome: "chrome.exe",
       word: "winword.exe",
       excel: "excel.exe",
       powerpoint: "powerpnt.exe"
     };
+    let executable = allowed[app];
+    if (app === "edge") executable = findEdgeExecutable();
+    if (app === "chrome") {
+      const chromeCandidates = [
+        path.join(process.env["ProgramFiles"] || "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"),
+        path.join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Google", "Chrome", "Application", "chrome.exe"),
+        path.join(process.env.LOCALAPPDATA || "", "Google", "Chrome", "Application", "chrome.exe")
+      ];
+      executable = chromeCandidates.find(candidate => {
+        try { return fs.statSync(candidate).isFile(); } catch { return false; }
+      });
+      if (!executable) throw new Error("Google Chrome не найден. Для работы с сайтами используй Edge Cosmos.");
+    }
+    if (!executable) throw new Error("Это приложение не входит в список разрешённых.");
     if (!Object.hasOwn(allowed, app)) throw new Error("Это приложение не входит в список разрешённых.");
     const extra = [];
     if (app === "explorer" && args.path) {
@@ -614,7 +626,7 @@ async function executeLocalFunction(name, args) {
       await fs.promises.access(target);
       extra.push(target);
     }
-    await launchDetached(allowed[app], extra);
+    await launchDetached(executable, extra);
     return { success: true, message: "Запущено приложение: " + app };
   }
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
