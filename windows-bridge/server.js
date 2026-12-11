@@ -7,6 +7,8 @@ const os = require("node:os");
 const crypto = require("node:crypto");
 const { spawn, spawnSync } = require("node:child_process");
 const net = require("node:net");
+const dns = require("node:dns").promises;
+const https = require("node:https");
 const githubMonitor = require("./github-monitor");
 
 const HOST = "127.0.0.1";
@@ -223,6 +225,7 @@ const LOCAL_FUNCTIONS = [
   { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio по подписи. Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
   { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "hh, avito, telegram, vk, github или current для активного сайта" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
   { name: "search_internet", description: "Искать информацию в интернете. Возвращать заголовок, прямую ссылку и доступный текстовый сниппет. Сначала анализируй сниппеты; открывай страницу в Edge только если данных недостаточно, нужно проверить первоисточник или выполнить действие на сайте.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "fetch_web_page", description: "Получить и извлечь основной текст публичной веб-страницы по HTTP/HTTPS. Используй после поиска, если сниппета недостаточно для проверки фактов. Не выполняет JavaScript и не заменяет Edge для интерактивных действий. Запрещены локальные/частные IP и небезопасные перенаправления.", parameters: { type: "object", properties: { url: { type: "string", description: "Публичный HTTP/HTTPS URL из результатов поиска или предоставленный пользователем" } }, required: ["url"] } },
   { name: "send_telegram_message", description: "Отправить сообщение в открытый чат Telegram только после отдельного явного подтверждения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["recipient", "text", "confirmed"] } },
   { name: "upload_browser_file", description: "Прикрепить файл из рабочих папок Cosmos к полю загрузки на открытом сайте. Не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
   { name: "read_pc_document", description: "Прочитать текстовый документ или извлечь текст из DOCX/DOC, PDF, XLSX/XLS и PPTX/PPT на компьютере.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
@@ -264,6 +267,120 @@ function validatePublicUrl(input) {
   if(v===6&&(host==="::1"||host==="::"||/^(fc|fd|fe8|fe9|fea|feb|ff)/i.test(host)||host.startsWith("::ffff:")))throw new Error("Доступ к локальным и служебным IPv6 адресам запрещён.");
   return parsed;
 }
+function isPublicIp(address) {
+  const family = net.isIP(address);
+  if (family === 4) {
+    const p = address.split(".").map(Number), a = p[0], b = p[1], c = p[2];
+    if (a === 0 || a === 10 || a === 127 || a >= 224 ||
+        (a === 100 && b >= 64 && b <= 127) ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && (b === 0 || b === 168)) ||
+        (a === 192 && b === 88 && c === 99) ||
+        (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+        (a === 203 && b === 0 && c === 113)) return false;
+    return true;
+  }
+  if (family === 6) {
+    const ip = address.toLowerCase();
+    if (!/^[23][0-9a-f]{3}:/.test(ip)) return false;
+    if (ip.startsWith("2001:db8:") || ip.startsWith("2001:0:") || ip.startsWith("2002:")) return false;
+    return true;
+  }
+  return false;
+}
+
+async function requestPublicPage(input, redirects = 0) {
+  const parsed = validatePublicUrl(input);
+  if (redirects > 5) throw new Error("Слишком много перенаправлений (больше пяти).");
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  const addresses = await dns.lookup(host, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some(item => !isPublicIp(item.address))) {
+    throw new Error("Домен разрешается в локальный, служебный или зарезервированный IP; запрос заблокирован.");
+  }
+  const selected = addresses[0];
+  const transport = parsed.protocol === "https:" ? https : http;
+
+  return await new Promise((resolve, reject) => {
+    const request = transport.request(parsed, {
+      method: "GET",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; CosmosAssistant/0.7.5)",
+        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9",
+        "Accept-Encoding": "identity"
+      },
+      lookup: (_hostname, _options, callback) => callback(null, selected.address, selected.family),
+      timeout: 15000
+    }, response => {
+      const status = Number(response.statusCode || 0);
+      if ([301, 302, 303, 307, 308].includes(status)) {
+        const location = response.headers.location;
+        response.resume();
+        if (!location) return reject(new Error("Сервер вернул перенаправление без адреса."));
+        let next;
+        try { next = new URL(location, parsed).href; }
+        catch { return reject(new Error("Некорректный адрес перенаправления.")); }
+        requestPublicPage(next, redirects + 1).then(resolve, reject);
+        return;
+      }
+      if (status < 200 || status >= 300) {
+        response.resume();
+        return reject(new Error("Страница вернула HTTP " + status + "."));
+      }
+      const contentType = String(response.headers["content-type"] || "").toLowerCase();
+      if (!/(text\/html|application\/xhtml\+xml|text\/plain)/i.test(contentType)) {
+        response.resume();
+        return reject(new Error("Неподдерживаемый тип содержимого: " + (contentType || "не указан") + "."));
+      }
+      const declared = Number(response.headers["content-length"] || 0);
+      if (declared > 1024 * 1024) {
+        response.destroy();
+        return reject(new Error("Страница превышает ограничение 1 МБ."));
+      }
+      const chunks = [];
+      let bytes = 0;
+      response.on("data", chunk => {
+        bytes += chunk.length;
+        if (bytes > 1024 * 1024) {
+          response.destroy(new Error("Страница превысила ограничение 1 МБ."));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on("end", () => resolve({
+        url: parsed.href,
+        status,
+        contentType,
+        body: Buffer.concat(chunks).toString("utf8")
+      }));
+      response.on("error", reject);
+    });
+    request.on("timeout", () => request.destroy(new Error("Истекло время ожидания загрузки страницы (15 секунд).")));
+    request.on("error", reject);
+    request.end();
+  });
+}
+
+async function fetchWebPage(input) {
+  const fetched = await requestPublicPage(input);
+  const titleMatch = fetched.body.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch ? stripSearchMarkup(titleMatch[1]).slice(0, 300) : "";
+  const visible = fetched.body
+    .replace(/<(script|style|noscript|svg|nav|header|footer|form|aside)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ");
+  const text = stripSearchMarkup(visible).slice(0, 15000);
+  if (!text.trim()) throw new Error("Не удалось извлечь текст. Возможно, страница формируется JavaScript или требует авторизации.");
+  return {
+    url: fetched.url,
+    status: fetched.status,
+    contentType: fetched.contentType,
+    title,
+    text,
+    truncated: text.length >= 15000,
+    message: "Текст публичной страницы извлечён без запуска JavaScript."
+  };
+}
+
 function normalizeAllowedUrl(input){return validatePublicUrl(input).href;}
 
 async function openBrowserSite(input) {
@@ -683,6 +800,7 @@ async function executeLocalFunction(name, args) {
   }
   if (name === "write_project_file") return await writeProjectFile(args.path, args.content);
   if (name === "search_internet") return await searchInternet(args.query);
+  if (name === "fetch_web_page") return await fetchWebPage(args.url);
   if (name === "read_pc_document") return await readPcDocument(args.path);
   if (name === "create_or_edit_document") return await createOrEditDocument(args.path, args.title, args.content);
   if (name === "create_presentation") return await createPresentation(args.path, args.title, args.slides);
