@@ -143,7 +143,7 @@ async function send(){
   pending.textContent=(actions?"Действия:\n"+actions+"\n\n":"")+(d.text||"(Пустой ответ)");
   $("modelStatus").textContent="Готов к следующей команде";speakText(pending.textContent);
  }catch(e){pending.textContent="Ошибка: "+e.message;speakText("Произошла ошибка: "+e.message)}
- finally{busy=false;$("send").disabled=false;$("prompt").focus();if(voiceMode){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙 Голосовой вызов"}}
+ finally{busy=false;$("send").disabled=false;$("prompt").focus();if(voiceMode){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙";$("voice").title="Начать голосовой вызов"}}
 }
 $("findFolder").onclick=async()=>{try{const d=await api("/api/search-folders?name=Ai");addResults("Папки «Ai»",d.results||[])}catch(e){addMessage("ai","Ошибка поиска папок: "+e.message)}};
 $("searchFiles").onclick=async()=>{try{const q=$("fileQuery").value.trim();if(!q)throw Error("Введи название документа.");const d=await api("/api/search-files?q="+encodeURIComponent(q));addResults("Найденные документы: "+q,d.results||[])}catch(e){addMessage("ai","Ошибка поиска документов: "+e.message)}};
