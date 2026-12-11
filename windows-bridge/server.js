@@ -27,7 +27,7 @@ const MAX_READ_BYTES = 1024 * 1024;
 const MAX_WRITE_BYTES = 256 * 1024;
 const EDITABLE_EXTENSIONS = new Set([".js", ".cjs", ".mjs", ".json", ".html", ".htm", ".css", ".md", ".txt", ".bat", ".ps1", ".yml", ".yaml"]);
 const MAX_RESULTS = 200;
-const MAX_TOOL_ROUNDS = 12;
+const MAX_TOOL_ROUNDS = 20;
 const MAX_TOOL_TEXT = 12000;
 const MODEL_PROVIDERS = {
   openrouter: { baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter" },
@@ -601,24 +601,40 @@ async function clickBrowserElement(site,text,confirmed) {
 }
 async function typeBrowserText(site,field,value) {
   const label=String(field||"").trim(),content=String(value==null?"":value);
-  if(!label||label.length>200)throw new Error("Укажи точную подпись или placeholder поля.");
+  if(!label||label.length>200)throw new Error("Укажи подпись, placeholder или имя поля.");
   if(content.length>12000)throw new Error("Текст превышает 12000 символов.");
   const target=await activeSiteTarget(site);
   const action=function(wanted,text) {
-    const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const fields=[...document.querySelectorAll("input:not([type='password']):not([type='hidden']):not([type='file']):not([type='checkbox']):not([type='radio']),textarea,[contenteditable='true']")].filter(visible);
-    const found=fields.filter(el=>{const labels=el.labels?[...el.labels].map(x=>x.innerText).join(" "):"";return [el.getAttribute("placeholder"),el.getAttribute("aria-label"),el.getAttribute("name"),el.getAttribute("title"),labels].some(v=>norm(v)===norm(wanted));});
-    if(!found.length)return {ok:false,error:"Не найдено видимое текстовое поле с такой подписью."};
-    if(found.length>1)return {ok:false,error:"Найдено несколько полей с такой подписью."};
-    const el=found[0];if(el.disabled||el.readOnly||el.getAttribute("aria-disabled")==="true")return {ok:false,error:"Поле недоступно для ввода."};
+    const describe=el=>{
+      const labels=el.labels?[...el.labels].map(x=>x.innerText).join(" "):"";
+      const labelledBy=(el.getAttribute("aria-labelledby")||"").split(/\\s+/).map(id=>document.getElementById(id)?.innerText||"").join(" ");
+      return [labels,labelledBy,el.getAttribute("aria-label"),el.getAttribute("placeholder"),el.getAttribute("name"),el.getAttribute("id"),el.getAttribute("title"),el.closest("label")?.innerText].filter(Boolean);
+    };
+    const ranked=fields.map(el=>{
+      const names=describe(el),normalized=names.map(norm);
+      const exact=normalized.some(v=>v===norm(wanted));
+      const partial=normalized.some(v=>v.includes(norm(wanted))||norm(wanted).includes(v));
+      return {el,names,score:exact?100:partial?60:0};
+    }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
+    if(!ranked.length){
+      const available=fields.slice(0,12).map(el=>({tag:el.tagName.toLowerCase(),type:el.type||"",name:el.getAttribute("name")||"",placeholder:el.getAttribute("placeholder")||"",ariaLabel:el.getAttribute("aria-label")||"",label:el.labels?[...el.labels].map(x=>x.innerText.trim()).join(" "):""}));
+      return {ok:false,error:"Поле не найдено. Видимые доступные поля: "+JSON.stringify(available)};
+    }
+    if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"Найдено несколько подходящих полей: "+JSON.stringify(ranked.slice(0,8).map(x=>x.names))};
+    const el=ranked[0].el;
+    if(el.disabled||el.readOnly||el.getAttribute("aria-disabled")==="true")return {ok:false,error:"Поле недоступно для ввода."};
     el.focus();
     if(el.isContentEditable){el.textContent=text;el.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:text}));}
     else {const proto=el.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;const setter=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(setter)setter.call(el,text);else el.value=text;el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));}
-    return {ok:true,message:"Текст введён в поле «"+wanted+"». Форма не отправлялась."};
+    const readBack=String(el.isContentEditable?el.textContent:el.value??"");
+    const verified=readBack===text;
+    return {ok:verified,message:verified?"Текст введён и прочитан обратно из поля «"+wanted+"». Форма не отправлялась.":"Значение установлено, но проверка чтением не совпала.",field:wanted,valueWritten:text,valueReadBack:readBack,verified};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+JSON.stringify(content)+")");
-  if(!result||!result.ok)throw new Error(result&&result.error?result.error:"Не удалось ввести текст.");
+  if(!result||!result.ok)throw new Error(result&&result.error?result.error:"Не удалось подтвердить ввод текста.");
   return result;
 }
 
@@ -955,12 +971,30 @@ async function requestProvider(messages, includeFunctions) {
   return data;
 }
 
+function normalizeTranscript(input) {
+  const systemMessages = input.filter(message => message && message.role === "system");
+  const rest = input.filter(message => message && message.role !== "system");
+  if (!systemMessages.length) return rest;
+  const systemContent = systemMessages.map(message => String(message.content || "").trim()).filter(Boolean).join("\n\n");
+  return [{ role: "system", content: systemContent }, ...rest];
+}
+
+function fallbackFromTrace(actions) {
+  if (!actions.length) return "Задача не завершена: модель достигла лимита шагов, подтверждённых действий нет.";
+  const lines = actions.map((action, index) =>
+    (index + 1) + ". " + (action.ok ? "Выполнено: " : "Не выполнено: ") + String(action.summary || action.name || "действие")
+  );
+  return "Задача выполнена частично. Не удалось получить финальный ответ модели, поэтому привожу подтверждённую трассу действий:\n" +
+    lines.join("\n") +
+    "\n\nНе считайте неподтверждённые результаты выполненными. Проверьте состояние страницы или приложения перед продолжением.";
+}
+
 async function runAssistantTurn(messages) {
-  const transcript = messages.slice();
+  const transcript = normalizeTranscript(messages);
   const actions = [];
   let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-    const data = await requestProvider(transcript, true);
+    const data = await requestProvider(normalizeTranscript(transcript), true);
     const choice = data.choices?.[0];
     const message = choice?.message || {};
     const usage = data.usage || {};
@@ -979,9 +1013,9 @@ async function runAssistantTurn(messages) {
     }
     let result;
     try {
-      const data = await executeLocalFunction(callName, args);
-      result = { ok: true, data, error: null, hint: null };
-      actions.push({ name: callName, ok: true, summary: data?.message || callName });
+      const toolData = await executeLocalFunction(callName, args);
+      result = { ok: true, data: toolData, error: null, hint: null };
+      actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
     } catch (error) {
       const messageText = error.message || "Инструмент завершился с ошибкой.";
       result = { ok: false, data: null, error: messageText, hint: "Учти ошибку и скорректируй следующий шаг либо сообщи пользователю об ограничении." };
@@ -996,33 +1030,36 @@ async function runAssistantTurn(messages) {
       transcript.push({ role: "function", name: callName, content: JSON.stringify(result) });
     }
   }
-  transcript.splice(transcript[0]?.role === "system" ? 1 : 0, 0, {
-    role: "system",
-    content: "Лимит шагов исчерпан. Сформируй финальный ответ из уже полученных данных; если данных не хватает — прямо скажи, на каком шаге и чего не хватило. Не вызывай инструменты."
+
+  const finalTranscript = normalizeTranscript(transcript);
+  finalTranscript.push({
+    role: "user",
+    content: "[Завершение задачи] Лимит инструментальных шагов исчерпан. Сформируй итог только из уже полученных результатов. Перечисли подтверждённо выполненные действия, отдельно укажи ошибки и незавершённые шаги. Не вызывай инструменты и не утверждай, что непроверенное действие выполнено."
   });
   try {
-    const finalData = await requestProvider(transcript, false);
+    const finalData = await requestProvider(finalTranscript, false);
     const finalMessage = finalData.choices?.[0]?.message || {};
     const finalUsage = finalData.usage || {};
     totalUsage.prompt_tokens += Number(finalUsage.prompt_tokens || 0);
     totalUsage.completion_tokens += Number(finalUsage.completion_tokens || 0);
     totalUsage.total_tokens += Number(finalUsage.total_tokens || 0);
     return {
-      text: finalMessage.content || "Не удалось получить финальный текст после достижения лимита шагов.",
+      text: finalMessage.content || fallbackFromTrace(actions),
       model: finalData.model || modelConfig.model,
       usage: totalUsage,
       provider: modelConfig.provider,
       actions,
       limitReached: true
     };
-  } catch (error) {
+  } catch {
     return {
-      text: "Достигнут лимит шагов. Не удалось сформировать итоговый ответ: " + (error.message || "ошибка провайдера") + ". Выполненные действия перечислены выше.",
+      text: fallbackFromTrace(actions),
       model: modelConfig.model,
       usage: totalUsage,
       provider: modelConfig.provider,
       actions,
-      limitReached: true
+      limitReached: true,
+      finalModelCallFailed: true
     };
   }
 }
@@ -1042,7 +1079,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.6",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.7",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
