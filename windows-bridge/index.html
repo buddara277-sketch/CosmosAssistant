@@ -130,42 +130,35 @@ async function refreshGitHubMonitor(){
  try{
   const d=await api("/api/github-monitor/status");
   const status=$("githubMonitorStatus");
-  status.textContent="GitHub Actions · "+d.repositoryCount+" репозиториев · "+d.activeRuns+" активных · "+(d.lastCheckAt?"проверено "+new Date(d.lastCheckAt).toLocaleTimeString("ru-RU"):"ожидание первой проверки");
-  status.title=d.lastError||("Интервал: "+d.intervalMinutes+" минут");
+  status.textContent="GitHub Actions · "+d.repositoryCount+" репозиториев · "+d.activeRuns+" активных";
+  status.title=d.lastError||("Интервал автоматической проверки: "+d.intervalMinutes+" минут);
   $("githubToggle").textContent="Мониторинг: "+(d.enabled?"вкл.":"выкл.");
   $("githubToggle").title=d.enabled?"Остановить автоматические проверки":"Включить автоматические проверки";
-  const events=d.recentEvents||[];
-  if(events.length){
-   const latest=String(events[0].id);
-   const lastSeen=localStorage.getItem("cosmos-gh-last-event");
-   if(!lastSeen){localStorage.setItem("cosmos-gh-last-event",latest)}
-   else if(latest!==lastSeen){
-    const fresh=[];
-    for(const event of events){if(String(event.id)===lastSeen)break;if(event.conclusion!=="baseline")fresh.push(event)}
-    for(const event of fresh.slice().reverse()){
-     const outcome=event.conclusion==="success"?"УСПЕШНО":event.conclusion==="failure"?"ОШИБКА":String(event.conclusion||"ЗАВЕРШЕНО").toUpperCase();
-     const artifacts=event.artifacts&&event.artifacts.length?"\nАртефакты: "+event.artifacts.map(a=>a.name).join(", "):"";
-     const logs=event.logPath?"\nЛоги сохранены: "+event.logPath:"";
-     const detailError=event.detailsError?"\nДополнительные данные: "+event.detailsError:"";
-     addMessage("ai","GitHub Actions · "+outcome+"\n"+event.repository+" · "+event.name+"\nВетка: "+event.branch+"\n"+event.url+artifacts+logs+detailError);
-    }
-    if(fresh.length){const e=fresh[0];speakText("Завершилась сборка GitHub в репозитории "+e.repository+". Результат: "+(e.conclusion==="success"?"успешно":"ошибка")+".")}
-    localStorage.setItem("cosmos-gh-last-event",latest);
-   }
-  }
  }catch(e){$("githubMonitorStatus").textContent="GitHub Actions · "+e.message;$("githubMonitorStatus").title=e.message}
+}
+function showGitHubCheck(d){
+ const runs=d.recentActivity||[], active=runs.filter(run=>run.status!=="completed"), completed=runs.filter(run=>run.status==="completed");
+ const lines=["Проверка GitHub завершена.","Время: "+(d.lastCheckAt?new Date(d.lastCheckAt).toLocaleString("ru-RU"):"неизвестно"),"Проверено репозиториев: "+(d.repositoryCount||0),""];
+ if(d.lastError)lines.push("Ошибка GitHub: "+d.lastError);
+ if(!active.length&&!completed.length)lines.push("За последние 15 минут новых завершённых сборок нет.","Активных загрузок нет.");
+ else{
+  if(active.length){lines.push("АКТИВНЫЕ ЗАГРУЗКИ: "+active.length);for(const run of active)lines.push("","Проект: "+run.repository,"Сборка: "+run.name,"Ветка: "+run.branch,"Статус: "+run.status,"Запущена: "+(run.createdAt?new Date(run.createdAt).toLocaleString("ru-RU"):"—"),"GitHub: "+run.url)}
+  else lines.push("Активных загрузок нет.");
+  if(completed.length){lines.push("","ЗАВЕРШЁННЫЕ СБОРКИ ЗА ПОСЛЕДНИЕ 15 МИНУТ: "+completed.length);for(const run of completed){
+   lines.push("","Проект: "+run.repository,"Сборка: "+run.name,"Ветка: "+run.branch,"Результат: "+(run.conclusion==="success"?"УСПЕШНО":run.conclusion==="failure"?"ОШИБКА":String(run.conclusion||"завершено").toUpperCase()),"Завершена: "+(run.updatedAt?new Date(run.updatedAt).toLocaleString("ru-RU"):"—"),"GitHub: "+run.url);
+   if(run.artifacts&&run.artifacts.length)lines.push("Артефакты: "+run.artifacts.map(a=>a.name+" ("+Math.round((a.size_in_bytes||0)/1024)+" КБ)").join(", "));
+   if(run.logPath)lines.push("Лог сохранён: "+run.logPath);
+   if(run.detailsError)lines.push("Дополнительные данные: "+run.detailsError);
+  }}
+ }
+ addMessage("ai",lines.join("\\n"));
+ speakText(active.length?"В GitHub найдены активные сборки: "+active.length+".":completed.length?"В GitHub найдены завершённые сборки: "+completed.length+".":"Активных загрузок нет.");
 }
 $("githubCheck").onclick=async()=>{
  const b=$("githubCheck");b.disabled=true;b.textContent="Проверка…";
- try{await api("/api/github-monitor/check",{method:"POST"});await refreshGitHubMonitor()}
- catch(e){$("githubMonitorStatus").textContent="Ошибка: "+e.message}
+ try{const d=await api("/api/github-monitor/check",{method:"POST"});await refreshGitHubMonitor();showGitHubCheck(d)}
+ catch(e){$("githubMonitorStatus").textContent="Ошибка: "+e.message;addMessage("ai","Не удалось проверить GitHub: "+e.message)}
  finally{b.disabled=false;b.textContent="Проверить"}
-};
-$("githubToggle").onclick=async()=>{
- const b=$("githubToggle");b.disabled=true;
- try{const current=await api("/api/github-monitor/status");await api("/api/github-monitor/enabled",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:!current.enabled})});await refreshGitHubMonitor()}
- catch(e){$("githubMonitorStatus").textContent="Ошибка: "+e.message}
- finally{b.disabled=false}
 };
 setInterval(()=>{if(accessToken)refreshGitHubMonitor()},60000);
 async function loadRoots(){
