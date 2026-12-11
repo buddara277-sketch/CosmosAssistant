@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
+const { spawn, execFile } = require("node:child_process");
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
@@ -12,6 +13,8 @@ const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
 const TOKEN_FILE = path.join(DATA_DIR, "access-token");
 const MAX_READ_BYTES = 1024 * 1024;
 const MAX_RESULTS = 200;
+const MAX_TOOL_ROUNDS = 5;
+const MAX_TOOL_TEXT = 12000;
 const MODEL_PROVIDERS = {
   openrouter: { baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter" },
   siliconflow: { baseUrl: "https://api.siliconflow.cn/v1", label: "SiliconFlow" },
@@ -165,6 +168,153 @@ async function fetchModelList(provider) {
   })).sort((a, b) => a.id.localeCompare(b.id));
 }
 
+
+
+const LOCAL_FUNCTIONS = [
+  { name: "search_pc_files", description: "Найти файлы на локальных дисках Windows по части имени. Только поиск, без изменения файлов.", parameters: { type: "object", properties: { query: { type: "string", description: "Часть имени файла, например резюме или договор" } }, required: ["query"] } },
+  { name: "search_pc_folders", description: "Найти папки на локальных дисках Windows по точному имени.", parameters: { type: "object", properties: { name: { type: "string", description: "Имя папки, например 1" } }, required: ["name"] } },
+  { name: "list_directory", description: "Показать содержимое указанной папки. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
+  { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
+  { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
+  { name: "open_website", description: "Открыть обычный HTTP или HTTPS адрес в браузере по умолчанию. Не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный адрес сайта, начинающийся с https:// или http://" } }, required: ["url"] } },
+  { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
+];
+
+function launchDetached(executable, args = []) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, args, { detached: true, stdio: "ignore", windowsHide: false });
+    child.once("error", reject);
+    child.once("spawn", () => { child.unref(); resolve(); });
+  });
+}
+
+async function executeLocalFunction(name, args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Некорректные аргументы инструмента.");
+  if (name === "search_pc_files") {
+    const query = String(args.query || "").trim();
+    if (!query || query.length > 100) throw new Error("Укажите поисковую фразу длиной до 100 символов.");
+    return await searchFolders(query, false);
+  }
+  if (name === "search_pc_folders") {
+    const folder = String(args.name || "").trim();
+    if (!folder || folder.length > 100) throw new Error("Укажите имя папки длиной до 100 символов.");
+    return await searchFolders(folder, true);
+  }
+  if (name === "list_directory") {
+    const target = safePath(args.path);
+    const stat = await fs.promises.stat(target);
+    if (!stat.isDirectory()) throw new Error("Указанный путь не является папкой.");
+    const entries = await fs.promises.readdir(target, { withFileTypes: true });
+    return { path: target, items: entries.slice(0, MAX_RESULTS).map(entry => {
+      const full = path.join(target, entry.name);
+      return { name: entry.name, path: full, type: entry.isDirectory() ? "directory" : "file", bytes: entry.isFile() ? safeSize(full) : null };
+    }), truncated: entries.length > MAX_RESULTS };
+  }
+  if (name === "read_text_file") {
+    const target = safePath(args.path);
+    const stat = await fs.promises.stat(target);
+    if (!stat.isFile()) throw new Error("Указанный путь не является файлом.");
+    if (stat.size > MAX_READ_BYTES) throw new Error("Файл больше 1 МБ.");
+    return { path: target, bytes: stat.size, content: (await fs.promises.readFile(target, "utf8")).slice(0, MAX_TOOL_TEXT) };
+  }
+  if (name === "open_application") {
+    if (process.platform !== "win32") throw new Error("Открытие приложений доступно только в Windows.");
+    const app = String(args.app || "");
+    const allowed = {
+      notepad: "notepad.exe",
+      calculator: "calc.exe",
+      explorer: "explorer.exe",
+      edge: "msedge.exe",
+      chrome: "chrome.exe"
+    };
+    if (!Object.hasOwn(allowed, app)) throw new Error("Это приложение не входит в список разрешённых.");
+    const extra = [];
+    if (app === "explorer" && args.path) {
+      const target = safePath(args.path);
+      await fs.promises.access(target);
+      extra.push(target);
+    }
+    await launchDetached(allowed[app], extra);
+    return { success: true, message: "Запущено приложение: " + app };
+  }
+  if (name === "open_website") {
+    if (process.platform !== "win32") throw new Error("Открытие сайта доступно только в Windows.");
+    const raw = String(args.url || "").trim();
+    let parsed;
+    try { parsed = new URL(raw); } catch { throw new Error("Некорректный адрес сайта."); }
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error("Разрешены только обычные HTTP/HTTPS адреса без встроенных логинов и паролей.");
+    await launchDetached("rundll32.exe", ["url.dll,FileProtocolHandler", parsed.href]);
+    return { success: true, url: parsed.href, message: "Сайт передан браузеру по умолчанию." };
+  }
+  if (name === "show_text_in_notepad") {
+    if (process.platform !== "win32") throw new Error("Блокнот доступен только в Windows.");
+    const content = String(args.text || "");
+    if (!content.trim() || content.length > MAX_TOOL_TEXT) throw new Error("Текст должен содержать от 1 до 12000 символов.");
+    const tempDir = path.join(DATA_DIR, "temp");
+    await fs.promises.mkdir(tempDir, { recursive: true });
+    const file = path.join(tempDir, "note-" + crypto.randomUUID() + ".txt");
+    await fs.promises.writeFile(file, content, { encoding: "utf8", flag: "wx" });
+    await launchDetached("notepad.exe", [file]);
+    return { success: true, path: file, message: "Текстовый файл создан и открыт в Блокноте." };
+  }
+  throw new Error("Инструмент не разрешён: " + name);
+}
+
+async function requestProvider(messages, includeFunctions) {
+  const authorization = await providerAuthorization(modelConfig.provider);
+  const headers = { Authorization: authorization, "Content-Type": "application/json" };
+  if (modelConfig.provider === "gigachat") headers["User-Agent"] = "CosmosAssistant/0.3";
+  const payload = { model: modelConfig.model, messages, temperature: 0.3, stream: false };
+  if (includeFunctions && modelConfig.provider === "gigachat") {
+    payload.functions = LOCAL_FUNCTIONS;
+    payload.function_call = "auto";
+  }
+  const response = await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
+    method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(90000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error?.message || data.message || ("Провайдер вернул HTTP " + response.status));
+  return data;
+}
+
+async function runAssistantTurn(messages) {
+  const transcript = messages.slice();
+  const actions = [];
+  let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  for (let round = 0; round < (modelConfig.provider === "gigachat" ? MAX_TOOL_ROUNDS : 1); round++) {
+    const data = await requestProvider(transcript, modelConfig.provider === "gigachat");
+    const choice = data.choices?.[0];
+    const message = choice?.message || {};
+    const usage = data.usage || {};
+    totalUsage.prompt_tokens += Number(usage.prompt_tokens || 0);
+    totalUsage.completion_tokens += Number(usage.completion_tokens || 0);
+    totalUsage.total_tokens += Number(usage.total_tokens || 0);
+    const call = message.function_call;
+    if (choice?.finish_reason !== "function_call" || !call?.name) {
+      return { text: message.content || "", model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
+    }
+    let args = call.arguments || {};
+    if (typeof args === "string") {
+      try { args = JSON.parse(args); } catch { args = {}; }
+    }
+    let result;
+    try {
+      result = await executeLocalFunction(call.name, args);
+      actions.push({ name: call.name, ok: true, summary: result.message || call.name });
+    } catch (error) {
+      result = { error: error.message || "Инструмент завершился с ошибкой." };
+      actions.push({ name: call.name, ok: false, summary: result.error });
+    }
+    transcript.push({
+      role: "assistant", content: message.content || "",
+      function_call: call,
+      ...(message.functions_state_id ? { functions_state_id: message.functions_state_id } : {})
+    });
+    transcript.push({ role: "function", name: call.name, content: JSON.stringify(result) });
+  }
+  return { text: "Достигнут лимит последовательных действий за один запрос. Разбей задачу на несколько команд.", model: modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://" + HOST + ":" + PORT);
   if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
@@ -180,8 +330,8 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.2.0",
-        platform: process.platform, node: process.version, access: "read-only", roots: localRoots(),
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.3.0",
+        platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
     if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots() });
@@ -243,23 +393,12 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req, 200000);
       const messages = Array.isArray(body.messages) ? body.messages : [];
       if (!messages.length || messages.length > 30) return send(res, 400, { error: "Передайте от 1 до 30 сообщений." });
-      const safeMessages = messages.map(m => ({
-        role: ["system", "user", "assistant"].includes(m.role) ? m.role : "user",
-        content: String(m.content || "").slice(0, 30000)
-      }));
-      const authorization = await providerAuthorization(modelConfig.provider);
-      const chatHeaders = { "Authorization": authorization, "Content-Type": "application/json" };
-      if (modelConfig.provider === "gigachat") chatHeaders["User-Agent"] = "CosmosAssistant/0.3";
-      const response = await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
-        method: "POST",
-        headers: chatHeaders,
-        body: JSON.stringify({ model: modelConfig.model, messages: safeMessages, temperature: 0.3, stream: false }),
-        signal: AbortSignal.timeout(90000)
+      const safeMessages = messages.map(m => {
+        const role = ["system", "user", "assistant"].includes(m.role) ? m.role : "user";
+        return { role, content: String(m.content || "").slice(0, 30000) };
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) return send(res, response.status, { error: data.error?.message || data.message || ("Провайдер вернул HTTP " + response.status) });
-      return send(res, 200, { text: data.choices?.[0]?.message?.content || "", model: data.model || modelConfig.model,
-        usage: data.usage || null, provider: modelConfig.provider });
+      const result = await runAssistantTurn(safeMessages);
+      return send(res, 200, result);
     }
     return send(res, 404, { error: "Маршрут не найден." });
   } catch (error) {
