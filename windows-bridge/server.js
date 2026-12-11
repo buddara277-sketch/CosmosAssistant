@@ -495,7 +495,7 @@ async function getBrowserSnapshot(site) {
     return nodes.map(function(el,index){
       const r=el.getBoundingClientRect(),labels=el.labels?[...el.labels].map(x=>norm(x.innerText)).filter(Boolean):[];
       const type=(el.getAttribute("type")||"").toLowerCase();
-      return {index,selector:pathOf(el),tag:el.tagName.toLowerCase(),role:el.getAttribute("role")||"",text:norm(el.innerText||el.textContent||el.value),ariaLabel:norm(el.getAttribute("aria-label")),title:norm(el.getAttribute("title")),placeholder:norm(el.getAttribute("placeholder")),name:el.getAttribute("name")||"",type,value:("value" in el)?String(el.value||"").slice(0,300):null,checked:("checked" in el)?!!el.checked:null,disabled:!!el.disabled,readOnly:!!el.readOnly,labels,rect:{x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)},inViewport:r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight,signature:[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||""].join("|")};
+      return {index,selector:pathOf(el),tag:el.tagName.toLowerCase(),role:el.getAttribute("role")||"",text:norm(el.innerText||el.textContent||el.value),ariaLabel:norm(el.getAttribute("aria-label")),title:norm(el.getAttribute("title")),placeholder:norm(el.getAttribute("placeholder")),name:el.getAttribute("name")||"",type,value:("value" in el)?String(el.value||"").slice(0,300):null,checked:("checked" in el)?!!el.checked:null,disabled:!!el.disabled,readOnly:!!el.readOnly,labels,rect:{x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)},inViewport:r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight,signature:[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|")};
     });
   };
   const page=await edgeEvaluate(target,"("+collect.toString()+")()");
@@ -518,7 +518,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const el=document.querySelector(selector);
     if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
     const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
-    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||""].join("|");
+    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|");
     if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура элемента изменилась. Создай новый снапшот."};
     const s=getComputedStyle(el),r=el.getBoundingClientRect();
     if(s.display==="none"||s.visibility==="hidden"||r.width<=0||r.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
