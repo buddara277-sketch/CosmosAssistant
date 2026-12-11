@@ -218,7 +218,9 @@ const LOCAL_FUNCTIONS = [
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
-  { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Используй current для любого открытого сайта либо название поддерживаемого сайта.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
+  { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на любом открытом публичном сайте.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
+  { name: "scroll_browser_page", description: "Прокрутить любую открытую страницу вверх или вниз для загрузки дополнительного динамического содержимого.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
+  { name: "wait_browser_page", description: "Подождать загрузку динамического содержимого страницы и затем повторно прочитать её.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
   { name: "click_browser_element", description: "Нажать один видимый элемент по точной подписи на активном или выбранном сайте. Для отправки, публикации, отклика, удаления или оплаты confirmed=true только после явного подтверждения пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "text", "confirmed"] } },
   { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле по точной подписи, placeholder, aria-label или name. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
   { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio по подписи. Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
@@ -474,6 +476,20 @@ async function readActiveBrowserPage(site) {
   if(!page||!page.text||page.text.trim().length<=30)throw new Error("Текст страницы не появился за 10 секунд. Возможно, сайт загружается или требует авторизации.");
   return {...page,text:page.text.slice(0,20000),links:(page.links||[]).slice(0,100),message:"Прочитаны заголовок, текст и ссылки активной страницы."};
 }
+async function scrollBrowserPage(site,direction,pixels) {
+  if(!["up","down"].includes(direction))throw new Error("Направление прокрутки должно быть up или down.");
+  const amount=Math.max(100,Math.min(1800,Number(pixels)||700))*(direction==="up"?-1:1);
+  const target=await activeSiteTarget(site||"current");
+  const result=await edgeEvaluate(target,"(()=>{window.scrollBy({top:"+amount+",left:0,behavior:'instant'});return {scrollY:window.scrollY,scrollHeight:document.documentElement.scrollHeight,viewport:window.innerHeight};})()");
+  return {success:true,...result,message:"Страница прокручена "+(direction==="down"?"вниз":"вверх")+". Можно повторно прочитать загруженное содержимое."};
+}
+async function waitBrowserPage(site,seconds) {
+  const delay=Math.max(1,Math.min(10,Number(seconds)||2));
+  await activeSiteTarget(site||"current");
+  await new Promise(resolve=>setTimeout(resolve,delay*1000));
+  return await readActiveBrowserPage(site||"current");
+}
+
 async function openBrowserUrl(input) {
   const parsed=new URL(await assertPublicBrowserUrl(input)),targets=await edgeTargets();
   const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}});
@@ -894,6 +910,8 @@ async function executeLocalFunction(name, args) {
     return { success: true, message: "Запущено приложение: " + app };
   }
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
+  if (name === "scroll_browser_page") return await scrollBrowserPage(args.site || "current", args.direction, args.pixels);
+  if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
   if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, args.confirmed === true);
   if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
   if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value);
