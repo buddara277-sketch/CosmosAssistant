@@ -822,11 +822,13 @@ async function runAssistantTurn(messages) {
     }
     let result;
     try {
-      result = await executeLocalFunction(callName, args);
-      actions.push({ name: callName, ok: true, summary: result.message || callName });
+      const data = await executeLocalFunction(callName, args);
+      result = { ok: true, data, error: null, hint: null };
+      actions.push({ name: callName, ok: true, summary: data?.message || callName });
     } catch (error) {
-      result = { error: error.message || "Инструмент завершился с ошибкой." };
-      actions.push({ name: callName, ok: false, summary: result.error });
+      const messageText = error.message || "Инструмент завершился с ошибкой.";
+      result = { ok: false, data: null, error: messageText, hint: "Учти ошибку и скорректируй следующий шаг либо сообщи пользователю об ограничении." };
+      actions.push({ name: callName, ok: false, summary: messageText });
     }
     if (modernCall) {
       transcript.push({ ...message });
