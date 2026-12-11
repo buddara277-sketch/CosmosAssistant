@@ -1302,7 +1302,6 @@ async function runAssistantTurn(messages) {
     const finalUsage = finalData.usage || {};
     addDiagnosticLog("model_final_usage", { model: finalData.model || modelConfig.model, provider: modelConfig.provider, durationMs: Date.now() - finalStartedAt, promptTokens: Number(finalUsage.prompt_tokens || 0), completionTokens: Number(finalUsage.completion_tokens || 0), totalTokens: Number(finalUsage.total_tokens || 0) });
     const finalMessage = finalData.choices?.[0]?.message || {};
-    const finalUsage = finalData.usage || {};
     totalUsage.prompt_tokens += Number(finalUsage.prompt_tokens || 0);
     totalUsage.completion_tokens += Number(finalUsage.completion_tokens || 0);
     totalUsage.total_tokens += Number(finalUsage.total_tokens || 0);
@@ -1462,6 +1461,7 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: "Маршрут не найден." });
   } catch (error) {
+    addDiagnosticLog("request_error", { route: url.pathname, method: req.method, error: error.message || "Ошибка операции.", code: error.code || "REQUEST_ERROR" });
     return send(res, 400, { error: error.message || "Ошибка операции." });
   }
 });
