@@ -507,6 +507,12 @@ async function executeLocalFunction(name, args) {
     }), truncated: entries.length > MAX_RESULTS };
   }
   if (name === "write_project_file") return await writeProjectFile(args.path, args.content);
+  if (name === "search_internet") return await searchInternet(args.query);
+  if (name === "read_pc_document") return await readPcDocument(args.path);
+  if (name === "create_or_edit_document") return await createOrEditDocument(args.path, args.title, args.content);
+  if (name === "create_presentation") return await createPresentation(args.path, args.title, args.slides);
+  if (name === "upload_browser_file") return await uploadBrowserFile(args.site, args.path, args.selector);
+  if (name === "send_telegram_message") return await sendTelegramMessage(args.recipient, args.text, args.confirmed === true);
   if (name === "read_text_file") {
     const target = safePath(args.path);
     if (!isInsideSearchRoots(target)) throw new Error("Доступ разрешён только к рабочим папкам Cosmos.");
@@ -558,7 +564,7 @@ async function executeLocalFunction(name, args) {
     await launchDetached(allowed[app], extra);
     return { success: true, message: "Запущено приложение: " + app };
   }
-  if (name === "read_browser_page") return await readActiveBrowserPage(args.site);
+  if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
   if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, args.confirmed === true);
   if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
   if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
@@ -584,8 +590,13 @@ async function requestProvider(messages, includeFunctions) {
   if (modelConfig.provider === "gigachat") headers["User-Agent"] = "CosmosAssistant/0.3";
   const payload = { model: modelConfig.model, messages, temperature: 0.3, stream: false };
   if (includeFunctions) {
-    payload.functions = LOCAL_FUNCTIONS;
-    payload.function_call = "auto";
+    if (modelConfig.provider === "gigachat") {
+      payload.functions = LOCAL_FUNCTIONS;
+      payload.function_call = "auto";
+    } else {
+      payload.tools = LOCAL_FUNCTIONS.map(fn => ({ type: "function", function: fn }));
+      payload.tool_choice = "auto";
+    }
   }
   const response = await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
     method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(90000)
@@ -607,8 +618,10 @@ async function runAssistantTurn(messages) {
     totalUsage.prompt_tokens += Number(usage.prompt_tokens || 0);
     totalUsage.completion_tokens += Number(usage.completion_tokens || 0);
     totalUsage.total_tokens += Number(usage.total_tokens || 0);
-    const call = message.function_call;
-    if (choice?.finish_reason !== "function_call" || !call?.name) {
+    const modernCall = message.tool_calls?.[0] || null;
+    const call = modernCall ? modernCall.function : message.function_call;
+    const callName = call?.name;
+    if (!callName || (!modernCall && choice?.finish_reason !== "function_call") || (modernCall && choice?.finish_reason !== "tool_calls")) {
       return { text: message.content || "", model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
     }
     let args = call.arguments || {};
@@ -617,18 +630,20 @@ async function runAssistantTurn(messages) {
     }
     let result;
     try {
-      result = await executeLocalFunction(call.name, args);
-      actions.push({ name: call.name, ok: true, summary: result.message || call.name });
+      result = await executeLocalFunction(callName, args);
+      actions.push({ name: callName, ok: true, summary: result.message || callName });
     } catch (error) {
       result = { error: error.message || "Инструмент завершился с ошибкой." };
-      actions.push({ name: call.name, ok: false, summary: result.error });
+      actions.push({ name: callName, ok: false, summary: result.error });
     }
-    transcript.push({
-      role: "assistant", content: message.content || "",
-      function_call: call,
-      ...(message.functions_state_id ? { functions_state_id: message.functions_state_id } : {})
-    });
-    transcript.push({ role: "function", name: call.name, content: JSON.stringify(result) });
+    if (modernCall) {
+      transcript.push({ ...message });
+      transcript.push({ role: "tool", tool_call_id: modernCall.id, content: JSON.stringify(result) });
+    } else {
+      transcript.push({ role: "assistant", content: message.content || "", function_call: call,
+        ...(message.functions_state_id ? { functions_state_id: message.functions_state_id } : {}) });
+      transcript.push({ role: "function", name: callName, content: JSON.stringify(result) });
+    }
   }
   return { text: "Достигнут лимит последовательных действий за один запрос. Разбей задачу на несколько команд.", model: modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
 }
@@ -648,7 +663,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.6.0",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.0",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
@@ -770,8 +785,8 @@ server.listen(PORT, HOST, () => {
   console.log("");
   console.log("Cosmos PC Bridge запущен: http://" + HOST + ":" + PORT);
   console.log("Токен доступа (не публикуйте и не отправляйте его): " + token);
-  console.log("Локальные файлы: чтение, поиск и редактирование внутри Git-проектов с резервными копиями.");
-  console.log("Edge Cosmos: чтение страниц, безопасные клики, ввод текста и управление media.");
+  console.log("Файлы и Office: чтение документов, создание DOCX/PPTX и резервное копирование.");
+  console.log("Edge Cosmos: публичные сайты, поиск в интернете, клики, формы, Telegram, VK media и загрузка файлов.");
   console.log("Остановка: Ctrl+C.");
   console.log("");
 });
