@@ -1148,9 +1148,9 @@ try{
   $sel.TypeParagraph();$i++
  }
  $doc.SaveAs2($p.path,12);$doc.Close($true)
+ $check=$app.Documents.Open($p.path,$false,$true,$false)
+ $wordCount=$check.Words.Count;$check.Close($false)
 }finally{$app.Quit()}
-$check=$app.Documents.Open($p.path,$false,$true,$false)
-try{$wordCount=$check.Words.Count;$check.Close($false)}finally{$app.Quit()}
 if($wordCount -le 0){throw 'Проверка DOCX не прошла: документ пуст.'}
 [Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;words=$wordCount;verified=$true}))`;
 const CREATE_PPT_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop';$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json;$app=New-Object -ComObject PowerPoint.Application\ntry{$app.Visible=-1;$pres=$app.Presentations.Add();$first=$pres.Slides.Add(1,1);$first.Shapes.Title.TextFrame.TextRange.Text=[string]$p.title;try{$first.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text='Подготовлено Cosmos Assistant'}catch{}\nforeach($item in $p.slides){$slide=$pres.Slides.Add($pres.Slides.Count+1,2);$slide.Shapes.Title.TextFrame.TextRange.Text=[string]$item.title;$body=$slide.Shapes.Placeholders.Item(2).TextFrame.TextRange;$body.Text=[string]$item.body;$body.Font.Size=22}\n$pres.SaveAs($p.path,24);$pres.Close()}finally{$app.Quit()}\n[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;slides=$p.slides.Count}))";
