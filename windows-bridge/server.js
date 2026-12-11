@@ -13,7 +13,7 @@ const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
 const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
 const BROWSER_PROFILE_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "CosmosAssistant", "EdgeProfile");
-const ALLOWED_BROWSER_HOSTS = new Set(["hh.ru", "avito.ru", "telegram.org", "t.me", "web.telegram.org", "vk.com", "github.com"]);
+const ALLOWED_BROWSER_HOSTS = new Set(["hh.ru", "avito.ru", "telegram.org", "t.me", "web.telegram.org", "vk.com", "vk.ru", "github.com"]);
 const BROWSER_SITES = {
   hh: "https://hh.ru/",
   avito: "https://www.avito.ru/",
@@ -408,7 +408,7 @@ async function writeProjectFile(inputPath, inputContent) {
   return {success:true,path:target,projectRoot:root,backupPath,bytes:Buffer.byteLength(inputContent,"utf8"),message:backupPath ? "Файл обновлён. Резервная копия: "+backupPath : "Новый файл создан внутри Git-проекта."};
 }
 function siteDomains(site) {
-  const map={hh:["hh.ru"],avito:["avito.ru"],telegram:["telegram.org","t.me","web.telegram.org"],vk:["vk.com"],github:["github.com"]};
+  const map={hh:["hh.ru"],avito:["avito.ru"],telegram:["telegram.org","t.me","web.telegram.org"],vk:["vk.com","vk.ru"],github:["github.com"]};
   if(map[site])return map[site];if(site==="current")return null;
   const host=String(site||"").toLowerCase().replace(/^www\./,"");
   if(/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host))return [host];
@@ -845,7 +845,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.3",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.4",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
