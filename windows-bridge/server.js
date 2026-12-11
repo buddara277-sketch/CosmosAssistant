@@ -210,6 +210,7 @@ const LOCAL_FUNCTIONS = [
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
+  { name: "read_browser_page", description: "Прочитать заголовок, адрес и видимый текст текущей вкладки Microsoft Edge на разрешённом сайте. Только чтение: не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: {}, required: [] } },
   { name: "open_website", description: "Открыть сайт в постоянном отдельном профиле Microsoft Edge Cosmos. Разрешены только hh.ru, avito.ru, Telegram, vk.com и github.com. Авторизация пользователя сохраняется в профиле. Пока только открывает сайт, не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { url: { type: "string", description: "Адрес одного из пяти разрешённых сайтов" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
@@ -254,6 +255,7 @@ async function openBrowserSite(input) {
   const edge = findEdgeExecutable();
   await launchDetached(edge, [
     "--user-data-dir=" + BROWSER_PROFILE_DIR,
+    "--remote-debugging-port=9222",
     "--no-first-run",
     "--no-default-browser-check",
     target
@@ -264,6 +266,51 @@ async function openBrowserSite(input) {
     profile: BROWSER_PROFILE_DIR,
     message: "Сайт открыт в отдельном профиле Edge Cosmos. Авторизация сохраняется в этом профиле."
   };
+}
+
+
+async function edgeTargets() {
+  const response = await fetch("http://127.0.0.1:9222/json/list", { signal: AbortSignal.timeout(3000) });
+  if (!response.ok) throw new Error("Edge CDP недоступен. Перезапусти Edge через Cosmos Assistant.");
+  const targets = await response.json();
+  return targets.filter(t => t.type === "page" && t.webSocketDebuggerUrl);
+}
+
+async function edgeEvaluate(target, expression) {
+  return await new Promise((resolve, reject) => {
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    const id = 1;
+    const timer = setTimeout(() => { try { ws.close(); } catch {} reject(new Error("Истекло время ожидания ответа Edge.")); }, 10000);
+    ws.addEventListener("open", () => ws.send(JSON.stringify({
+      id, method: "Runtime.evaluate",
+      params: { expression, returnByValue: true, awaitPromise: true }
+    })));
+    ws.addEventListener("message", event => {
+      let packet;
+      try { packet = JSON.parse(String(event.data)); } catch { return; }
+      if (packet.id !== id) return;
+      clearTimeout(timer);
+      ws.close();
+      if (packet.error) return reject(new Error(packet.error.message || "Ошибка DevTools."));
+      const result = packet.result?.result;
+      if (result?.subtype === "error") return reject(new Error(result.description || "Ошибка чтения страницы."));
+      resolve(result?.value);
+    });
+    ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error("Не удалось подключиться к вкладке Edge.")); });
+  });
+}
+
+async function readActiveBrowserPage() {
+  const targets = await edgeTargets();
+  if (!targets.length) throw new Error("Не найдены открытые вкладки Edge.");
+  const allowed = targets.filter(t => {
+    try { return ALLOWED_BROWSER_HOSTS.has(new URL(t.url).hostname.toLowerCase().replace(/^www\\./, "")); } catch { return false; }
+  });
+  if (!allowed.length) throw new Error("Открой вкладку HH.ru, Avito или другой разрешённый сайт.");
+  const target = allowed[0];
+  const page = await edgeEvaluate(target, "({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000)})");
+  if (!page || !page.text) throw new Error("Страница открыта, но её текст пока недоступен.");
+  return { ...page, text: page.text.slice(0, 20000), message: "Текст открытой страницы прочитан. Никаких действий на сайте не выполнялось." };
 }
 
 async function executeLocalFunction(name, args) {
@@ -340,6 +387,7 @@ async function executeLocalFunction(name, args) {
     await launchDetached(allowed[app], extra);
     return { success: true, message: "Запущено приложение: " + app };
   }
+  if (name === "read_browser_page") return await readActiveBrowserPage();
   if (name === "open_website") return await openBrowserSite(args.url);
   if (name === "show_text_in_notepad") {
     if (process.platform !== "win32") throw new Error("Блокнот доступен только в Windows.");
@@ -425,7 +473,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.4.0",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.5.0",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
