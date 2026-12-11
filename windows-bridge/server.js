@@ -1732,8 +1732,7 @@ loadDiagnosticLogs().catch(error => console.error("Не удалось загр�
   console.log("");
   });
 });
-){$isSeparator=$false;break}}
-    if($parts.Count -gt 0 -and -not $isSeparator){$tableRows.Add($parts);$colCount=[Math]::Max($colCount,$parts.Count)}
+){$isSeparator=$false}};if($parts.Count -gt 0 -and -not $isSeparator){$tableRows.Add($parts);$colCount=[Math]::Max($colCount,$parts.Count)}
     $i++
    }
    if($tableRows.Count -gt 0 -and $colCount -gt 0){
