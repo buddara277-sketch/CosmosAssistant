@@ -15,7 +15,6 @@ const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
 const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
 const BROWSER_PROFILE_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "CosmosAssistant", "EdgeProfile");
-const ALLOWED_BROWSER_HOSTS = new Set(["hh.ru", "avito.ru", "telegram.org", "t.me", "web.telegram.org", "vk.com", "vk.ru", "github.com"]);
 const BROWSER_SITES = {
   hh: "https://hh.ru/",
   avito: "https://www.avito.ru/",
@@ -219,11 +218,13 @@ const LOCAL_FUNCTIONS = [
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
-  { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Используй current для любого открытого сайта либо название поддерживаемого сайта.", parameters: { type: "object", properties: { site: { type: "string", description: "current, hh, avito, telegram, vk, github или домен сайта" } }, required: ["site"] } },
-  { name: "click_browser_element", description: "Нажать один видимый элемент по точной подписи на активном или выбранном сайте. Для отправки, публикации, отклика, удаления или оплаты confirmed=true только после явного подтверждения пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current, hh, avito, telegram, vk, github или домен сайта" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "text", "confirmed"] } },
-  { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле по точной подписи, placeholder, aria-label или name. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current, hh, avito, telegram, vk, github или домен сайта" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
+  { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на любом открытом публичном сайте.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
+  { name: "scroll_browser_page", description: "Прокрутить любую открытую страницу вверх или вниз для загрузки дополнительного динамического содержимого.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
+  { name: "wait_browser_page", description: "Подождать загрузку динамического содержимого страницы и затем повторно прочитать её.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
+  { name: "click_browser_element", description: "Нажать один видимый элемент по точной подписи на активном или выбранном сайте. Для отправки, публикации, отклика, удаления или оплаты confirmed=true только после явного подтверждения пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "text", "confirmed"] } },
+  { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле по точной подписи, placeholder, aria-label или name. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
   { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio по подписи. Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
-  { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "hh, avito, telegram, vk, github или current для активного сайта" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
+  { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video на любом открытом сайте: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
   { name: "search_internet", description: "Искать информацию в интернете. Возвращать заголовок, прямую ссылку и доступный текстовый сниппет. Сначала анализируй сниппеты; открывай страницу в Edge только если данных недостаточно, нужно проверить первоисточник или выполнить действие на сайте.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "fetch_web_page", description: "Получить и извлечь основной текст публичной веб-страницы по HTTP/HTTPS. Используй после поиска, если сниппета недостаточно для проверки фактов. Не выполняет JavaScript и не заменяет Edge для интерактивных действий. Запрещены локальные/частные IP и небезопасные перенаправления.", parameters: { type: "object", properties: { url: { type: "string", description: "Публичный HTTP/HTTPS URL из результатов поиска или предоставленный пользователем" } }, required: ["url"] } },
   { name: "send_telegram_message", description: "Отправить сообщение в открытый чат Telegram только после отдельного явного подтверждения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["recipient", "text", "confirmed"] } },
@@ -305,7 +306,7 @@ async function requestPublicPage(input, redirects = 0) {
     const request = transport.request(parsed, {
       method: "GET",
       headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; CosmosAssistant/0.7.5)",
+        "User-Agent": "Mozilla/5.0 (compatible; CosmosAssistant/0.7.6)",
         "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9",
         "Accept-Encoding": "identity"
       },
@@ -382,17 +383,26 @@ async function fetchWebPage(input) {
 }
 
 function normalizeAllowedUrl(input){return validatePublicUrl(input).href;}
+async function assertPublicBrowserUrl(input) {
+  const parsed = validatePublicUrl(input);
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  const addresses = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some(item => !isPublicIp(item.address))) {
+    throw new Error("Переход заблокирован: домен ведёт на локальный, служебный или зарезервированный IP.");
+  }
+  return parsed.href;
+}
 
 async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
-  const targetUrl = normalizeAllowedUrl(input);
+  const targetUrl = await assertPublicBrowserUrl(input);
   await fs.promises.mkdir(BROWSER_PROFILE_DIR, { recursive: true });
 
   // Reuse the active page in the dedicated Cosmos CDP session; never create a new tab when one exists.
   let existing = [];
   try { existing = await edgeTargets(); } catch {}
   if (existing.length) {
-    const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => { try { return ALLOWED_BROWSER_HOSTS.has(new URL(item.url).hostname.toLowerCase().replace(/^www[.]/, "")); } catch { return false; } }) || existing[0];
+    const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
     activeBrowserTargetId = target.id;
     await edgeEvaluate(target, "location.href = " + JSON.stringify(targetUrl));
     return {
@@ -466,8 +476,22 @@ async function readActiveBrowserPage(site) {
   if(!page||!page.text||page.text.trim().length<=30)throw new Error("Текст страницы не появился за 10 секунд. Возможно, сайт загружается или требует авторизации.");
   return {...page,text:page.text.slice(0,20000),links:(page.links||[]).slice(0,100),message:"Прочитаны заголовок, текст и ссылки активной страницы."};
 }
+async function scrollBrowserPage(site,direction,pixels) {
+  if(!["up","down"].includes(direction))throw new Error("Направление прокрутки должно быть up или down.");
+  const amount=Math.max(100,Math.min(1800,Number(pixels)||700))*(direction==="up"?-1:1);
+  const target=await activeSiteTarget(site||"current");
+  const result=await edgeEvaluate(target,"(()=>{window.scrollBy({top:"+amount+",left:0,behavior:'instant'});return {scrollY:window.scrollY,scrollHeight:document.documentElement.scrollHeight,viewport:window.innerHeight};})()");
+  return {success:true,...result,message:"Страница прокручена "+(direction==="down"?"вниз":"вверх")+". Можно повторно прочитать загруженное содержимое."};
+}
+async function waitBrowserPage(site,seconds) {
+  const delay=Math.max(1,Math.min(10,Number(seconds)||2));
+  await activeSiteTarget(site||"current");
+  await new Promise(resolve=>setTimeout(resolve,delay*1000));
+  return await readActiveBrowserPage(site||"current");
+}
+
 async function openBrowserUrl(input) {
-  const parsed=validatePublicUrl(input),targets=await edgeTargets();
+  const parsed=new URL(await assertPublicBrowserUrl(input)),targets=await edgeTargets();
   const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}});
   if(!target)throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
   activeBrowserTargetId=target.id;
@@ -527,14 +551,15 @@ async function writeProjectFile(inputPath, inputContent) {
 function siteDomains(site) {
   const map={hh:["hh.ru"],avito:["avito.ru"],telegram:["telegram.org","t.me","web.telegram.org"],vk:["vk.com","vk.ru"],github:["github.com"]};
   if(map[site])return map[site];if(site==="current")return null;
-  const host=String(site||"").toLowerCase().replace(/^www\./,"");
-  if(/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host))return [host];
+  const raw=String(site||"").trim().toLowerCase().replace(/^https?:\/\//,"");
+  const host=raw.split(/[/:?#]/,1)[0].replace(/^www\./,"");
+  if(host.length<=253&&host.includes(".")&&host.split(".").every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))return [host];
   return null;
 }
 async function activeSiteTarget(site) {
   const domains=siteDomains(site),tabs=await edgeTargets();
   if(site==="current"){const t=tabs.find(x=>x.id===activeBrowserTargetId)||tabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});if(!t)throw new Error("Не найдена активная вкладка Edge Cosmos.");validatePublicUrl(t.url);activeBrowserTargetId=t.id;return t;}
-  if(!domains)throw new Error("Укажи current, поддерживаемый сайт или домен.");
+  if(!domains)throw new Error("Укажи current или домен открытой вкладки.");
   const matches=tabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
   const t=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];if(!t)throw new Error("Не найдена активная вкладка сайта: "+site+".");activeBrowserTargetId=t.id;return t;
 }
@@ -543,22 +568,34 @@ async function clickBrowserElement(site,text,confirmed) {
   const label=String(text||"").trim();
   if(!label||label.length>200) throw new Error("Укажи точную подпись элемента (до 200 символов).");
   const target=await activeSiteTarget(site);
-  const action=function(wanted,approved) {
+  const inspect=function(wanted) {
     const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit']")].filter(visible);
     const found=nodes.filter(el=>[el.innerText,el.getAttribute("aria-label"),el.getAttribute("title"),el.value].some(v=>norm(v)===norm(wanted)));
     if(!found.length)return {ok:false,error:"Не найден видимый элемент с точной подписью: "+wanted};
     if(found.length>1)return {ok:false,error:"Найдено несколько совпадений; уточни подпись."};
+    const el=found[0];return {ok:true,href:el.tagName==="A"&&el.href?el.href:null};
+  };
+  const inspected=await edgeEvaluate(target,"("+inspect.toString()+")("+JSON.stringify(label)+")");
+  if(!inspected||!inspected.ok)throw new Error(inspected&&inspected.error||"Не удалось найти элемент.");
+  const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
+  const action=function(wanted,approved,expectedHref) {
+    const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase();
+    const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
+    const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit']")].filter(visible);
+    const found=nodes.filter(el=>[el.innerText,el.getAttribute("aria-label"),el.getAttribute("title"),el.value].some(v=>norm(v)===norm(wanted)));
+    if(!found.length)return {ok:false,error:"Элемент исчез до нажатия; обнови страницу и повтори."};
+    if(found.length>1)return {ok:false,error:"Найдено несколько совпадений; уточни подпись."};
     const el=found[0],txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
+    if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
     const risky=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|применить|подтверд|заказать|сохран|завершить|send|publish|delete|remove|buy|pay|checkout|apply|submit|confirm|save)/i.test(txt);
     const submit=el.matches("input[type='submit'],button[type='submit']");
     if((risky||submit)&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
-    if(el.tagName==="A"&&el.href){let u;try{u=new URL(el.href);}catch{return {ok:false,error:"Некорректная ссылка."};}
-      try{validatePublicUrl(u.href);}catch{return {ok:false,error:"Переход на локальный или недопустимый адрес запрещён."};}}
+    if(el.tagName==="A"&&expectedHref)el.target="_self";
     el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180)};
   };
-  const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+")");
+  const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+")");
   if(!result||!result.ok)throw new Error(result&&result.error?result.error:"Не удалось нажать элемент.");
   return result;
 }
@@ -873,6 +910,8 @@ async function executeLocalFunction(name, args) {
     return { success: true, message: "Запущено приложение: " + app };
   }
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
+  if (name === "scroll_browser_page") return await scrollBrowserPage(args.site || "current", args.direction, args.pixels);
+  if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
   if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, args.confirmed === true);
   if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
   if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value);
@@ -1003,7 +1042,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.5",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.6",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
