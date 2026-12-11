@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
-const { spawn, execFile } = require("node:child_process");
+const { spawn } = require("node:child_process");
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
@@ -214,6 +214,10 @@ async function executeLocalFunction(name, args) {
     const target = safePath(args.path);
     const stat = await fs.promises.stat(target);
     if (!stat.isFile()) throw new Error("Указанный путь не является файлом.");
+    const extension = path.extname(target).toLowerCase();
+    if (![".txt", ".md", ".csv", ".json", ".log", ".html", ".htm", ".js", ".ts", ".css", ".xml", ".yaml", ".yml"].includes(extension)) {
+      throw new Error("Пока можно читать только текстовые файлы: TXT, MD, CSV, JSON, LOG, HTML, JS, TS, CSS, XML, YAML.");
+    }
     if (stat.size > MAX_READ_BYTES) throw new Error("Файл больше 1 МБ.");
     return { path: target, bytes: stat.size, content: (await fs.promises.readFile(target, "utf8")).slice(0, MAX_TOOL_TEXT) };
   }
