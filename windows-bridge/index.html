@@ -36,7 +36,7 @@ button:disabled{opacity:.5;cursor:wait}
 .resultItem button{font-size:11px;padding:6px 9px;flex:none}
 .compose{display:flex;gap:8px;align-items:stretch;flex:none}
 .compose textarea{resize:none;height:43px;min-height:43px;max-height:80px;flex:1;color:#eaf3ff;border:1px solid #344e70;background:#0a1728;border-radius:8px;padding:9px;outline:none}
-.compose button{width:48px;font-size:18px}
+.compose button{width:48px;height:43px;min-width:48px;padding:0;display:grid;place-items:center;font-size:18px}.compose .voice,.compose .tts{font-size:19px}.compose .voice{background:#176a8e;border:1px solid #3badd5}.compose .voice.listening{background:#a83249;border-color:#e66a80;animation:pulse 1.2s infinite}.compose .tts.off{background:#263348;border:1px solid #46566b;color:#8da0b8}
 .tools{flex:none;border-top:1px solid #294563;padding-top:7px;max-height:28vh;overflow:auto}
 .tools-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
 .tools-head h2{font-size:12px;margin:0}.hint{font-size:10px;color:#8098b8}
@@ -72,9 +72,8 @@ button:disabled{opacity:.5;cursor:wait}
   <div class="note">API-ключ не сохраняется на диск. После перезапуска Bridge его нужно ввести снова. Не отправляй ключ в чат и не добавляй в GitHub.</div>
  </aside>
  <section class="workspace">
-  <div class="chathead"><button id="voice" class="voice" title="Начать голосовой вызов">🎙 Голосовой вызов</button></div>
   <div id="chat" class="chat"><div class="msg ai">Привет! Я Cosmos. Могу искать документы и папки в рабочих каталогах, открывать найденные файлы и выполнять разрешённые действия на компьютере.</div></div>
-  <div class="compose"><textarea id="prompt" placeholder="Скажи или напиши команду…"></textarea><button id="send" title="Отправить">➤</button></div>
+  <div class="compose"><textarea id="prompt" placeholder="Скажи или напиши команду…"></textarea><button id="voice" class="voice" title="Начать голосовой вызов" aria-label="Голосовой вызов">🎙</button><button id="ttsToggle" class="tts" title="Отключить озвучивание ответов" aria-label="Озвучивание ответов включено">🔊</button><button id="send" title="Отправить" aria-label="Отправить">➤</button></div>
   <section class="tools">
    <div class="tools-head"><h2>Рабочие папки и документы</h2><div style="display:flex;align-items:center;gap:8px"><span class="hint">Поиск только в выбранных папках</span><button id="settingsToggle" class="gear" title="Настройки подключения">⚙</button></div></div>
    <div id="workspaceRoots" class="rootrow"><span class="hint">Подключи Bridge, чтобы загрузить рабочие папки.</span></div>
@@ -88,13 +87,16 @@ button:disabled{opacity:.5;cursor:wait}
 </div>
 </main>
 <script>
-let accessToken="",busy=false,voiceMode=false,recognition=null,listening=false;
+let accessToken="",busy=false,voiceMode=false,recognition=null,listening=false,ttsEnabled=localStorage.getItem("cosmos-tts")!=="off";
 const $=id=>document.getElementById(id);
 function auth(){return {Authorization:"Bearer "+accessToken}}
 async function api(url,options={}){if(!accessToken)throw Error("Сначала подключи Bridge в настройках.");const r=await fetch(url,{...options,headers:{...auth(),...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||("HTTP "+r.status));return d}
 function setStatus(text,state=""){ $("statusText").textContent=text;$("bridgeStatus").title=text;$("bridgeStatus").className="status "+state}
 function addMessage(role,text){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("chat").appendChild(el);$("chat").scrollTop=$("chat").scrollHeight;return el}
-function speakText(text){if(!("speechSynthesis" in window)||!text)return;window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang="ru-RU";window.speechSynthesis.speak(u)}
+function updateTtsButton(){const b=$("ttsToggle");b.textContent=ttsEnabled?"🔊":"🔇";b.classList.toggle("off",!ttsEnabled);b.title=ttsEnabled?"Отключить озвучивание ответов":"Включить озвучивание ответов";b.setAttribute("aria-label",ttsEnabled?"Озвучивание ответов включено":"Озвучивание ответов выключено")}
+function speakText(text){if(!ttsEnabled||!("speechSynthesis" in window)||!text)return;window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang="ru-RU";window.speechSynthesis.speak(u)}
+$("ttsToggle").onclick=()=>{ttsEnabled=!ttsEnabled;localStorage.setItem("cosmos-tts",ttsEnabled?"on":"off");if(!ttsEnabled&&"speechSynthesis" in window)window.speechSynthesis.cancel();updateTtsButton()};
+updateTtsButton();
 function addResults(title,items){
  const box=document.createElement("div");box.className="msg ai resultMsg";
  const heading=document.createElement("div");heading.className="resultTitle";heading.textContent=title+" · "+items.length;box.appendChild(heading);
@@ -139,20 +141,20 @@ async function send(){
   const d=await api("/api/assistant/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:[{role:"system",content:system},...history]})});
   const actions=(d.actions||[]).map(a=>(a.ok?"✓ ":"Не удалось: ")+a.summary).join("\n");
   pending.textContent=(actions?"Действия:\n"+actions+"\n\n":"")+(d.text||"(Пустой ответ)");
-  $("modelStatus").textContent="Готов к следующей команде";if(voiceMode)speakText(pending.textContent);
- }catch(e){pending.textContent="Ошибка: "+e.message;if(voiceMode)speakText("Произошла ошибка: "+e.message)}
+  $("modelStatus").textContent="Готов к следующей команде";speakText(pending.textContent);
+ }catch(e){pending.textContent="Ошибка: "+e.message;speakText("Произошла ошибка: "+e.message)}
  finally{busy=false;$("send").disabled=false;$("prompt").focus();if(voiceMode){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙 Голосовой вызов"}}
 }
 $("findFolder").onclick=async()=>{try{const d=await api("/api/search-folders?name=Ai");addResults("Папки «Ai»",d.results||[])}catch(e){addMessage("ai","Ошибка поиска папок: "+e.message)}};
 $("searchFiles").onclick=async()=>{try{const q=$("fileQuery").value.trim();if(!q)throw Error("Введи название документа.");const d=await api("/api/search-files?q="+encodeURIComponent(q));addResults("Найденные документы: "+q,d.results||[])}catch(e){addMessage("ai","Ошибка поиска документов: "+e.message)}};
 const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(SpeechRecognition){recognition=new SpeechRecognition();recognition.lang="ru-RU";recognition.interimResults=false;recognition.continuous=false;
- recognition.onstart=()=>{listening=true;$("voice").classList.add("listening");$("voice").textContent="🔴 Слушаю…"};
- recognition.onend=()=>{listening=false;if(!busy){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙 Голосовой вызов"}};
+ recognition.onstart=()=>{listening=true;$("voice").classList.add("listening");$("voice").textContent="⏹";$("voice").title="Остановить запись"};
+ recognition.onend=()=>{listening=false;if(!busy){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙";$("voice").title="Начать голосовой вызов"}};
  recognition.onresult=e=>{$("prompt").value=e.results[0][0].transcript;voiceMode=true;send()};
  recognition.onerror=e=>{addMessage("ai","Ошибка микрофона: "+e.error);voiceMode=false};
  $("voice").onclick=()=>{if(listening){recognition.stop();return}try{voiceMode=true;recognition.start()}catch(e){addMessage("ai","Не удалось запустить микрофон. Проверь разрешение браузера.")}};
-}else{$("voice").disabled=true;$("voice").textContent="Микрофон недоступен"}
+}else{$("voice").disabled=true;$("voice").textContent="×";$("voice").title="Микрофон недоступен"}
 checkBridge();
 </script>
 </body></html>
