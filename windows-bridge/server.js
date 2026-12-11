@@ -1107,7 +1107,52 @@ $size=(Get-Item -LiteralPath $p.path).Length
 if($size -le 0){throw 'Созданный XLSX пуст.'}
 [Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;bytes=$size;sheets=$p.sheets.Count;verified=$true}))
 `;
-const CREATE_WORD_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop';$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json;$app=New-Object -ComObject Word.Application\ntry{$app.Visible=$false;$app.DisplayAlerts=0;if(Test-Path -LiteralPath $p.path){$doc=$app.Documents.Open($p.path,$false,$false,$false);$doc.Content.Delete()}else{$doc=$app.Documents.Add()};$sel=$app.Selection\nif($p.title){$sel.Style='Title';$sel.TypeText([string]$p.title);$sel.TypeParagraph()}\nforeach($line in ([string]$p.content -split '[\\r\\n]+')){if($line -match '^# (.+)$'){$sel.Style='Heading 1';$sel.TypeText($Matches[1])}elseif($line -match '^## (.+)$'){$sel.Style='Heading 2';$sel.TypeText($Matches[1])}elseif($line -match '^- (.+)$'){$sel.Style='List Bullet';$sel.TypeText($Matches[1])}else{$sel.Style='Normal';$sel.TypeText($line)};$sel.TypeParagraph()}\n$doc.SaveAs2($p.path,12);$doc.Close($true)}finally{$app.Quit()}\n[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path}))";
+const CREATE_WORD_SCRIPT = String.raw`[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$ErrorActionPreference='Stop'
+$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json
+$app=New-Object -ComObject Word.Application
+try{
+ $app.Visible=$false;$app.DisplayAlerts=0
+ if(Test-Path -LiteralPath $p.path){$doc=$app.Documents.Open($p.path,$false,$false,$false);$doc.Content.Delete()}else{$doc=$app.Documents.Add()}
+ $sel=$app.Selection
+ if($p.title){$sel.Style='Title';$sel.TypeText([string]$p.title);$sel.TypeParagraph()}
+ $lines=[string]$p.content -split "\r?\n"
+ for($i=0;$i -lt $lines.Count;){
+  $line=$lines[$i]
+  if($line.Trim().StartsWith('|')){
+   $tableRows=New-Object System.Collections.Generic.List[object];$colCount=0
+   while($i -lt $lines.Count -and $lines[$i].Trim().StartsWith('|')){
+    $parts=@($lines[$i].Trim().Trim('|').Split('|') | ForEach-Object {$_.Trim()})
+    if($parts.Count -gt 0 -and (($parts -join '') -notmatch '^:?-+:?$')){$tableRows.Add($parts);$colCount=[Math]::Max($colCount,$parts.Count)}
+    $i++
+   }
+   if($tableRows.Count -gt 0 -and $colCount -gt 0){
+    $table=$doc.Tables.Add($sel.Range,$tableRows.Count,$colCount)
+    for($r=0;$r -lt $tableRows.Count;$r++){
+     for($c=0;$c -lt $colCount;$c++){
+      $value='';if($c -lt $tableRows[$r].Count){$value=[string]$tableRows[$r][$c]}
+      $table.Cell($r+1,$c+1).Range.Text=$value
+     }
+    }
+    $table.Borders.Enable=1;$table.Rows.Item(1).Range.Bold=1;$table.Rows.Item(1).Shading.BackgroundPatternColor=14277081
+    $sel.SetRange($table.Range.End,$table.Range.End);$sel.TypeParagraph()
+   }
+   continue
+  }
+  if($line -match '^# (.+)$'){$sel.Style='Heading 1';$sel.TypeText($Matches[1])}
+  elseif($line -match '^## (.+)$'){$sel.Style='Heading 2';$sel.TypeText($Matches[1])}
+  elseif($line -match '^### (.+)$'){$sel.Style='Heading 3';$sel.TypeText($Matches[1])}
+  elseif($line -match '^- (.+)$'){$sel.Style='List Bullet';$sel.TypeText($Matches[1])}
+  elseif($line -match '^\d+\.\s+(.+)$'){$sel.Style='List Number';$sel.TypeText($Matches[1])}
+  else{$sel.Style='Normal';$sel.TypeText($line)}
+  $sel.TypeParagraph();$i++
+ }
+ $doc.SaveAs2($p.path,12);$doc.Close($true)
+}finally{$app.Quit()}
+$check=$app.Documents.Open($p.path,$false,$true,$false)
+try{$wordCount=$check.Words.Count;$check.Close($false)}finally{$app.Quit()}
+if($wordCount -le 0){throw 'Проверка DOCX не прошла: документ пуст.'}
+[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;words=$wordCount;verified=$true}))`;
 const CREATE_PPT_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop';$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json;$app=New-Object -ComObject PowerPoint.Application\ntry{$app.Visible=-1;$pres=$app.Presentations.Add();$first=$pres.Slides.Add(1,1);$first.Shapes.Title.TextFrame.TextRange.Text=[string]$p.title;try{$first.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text='Подготовлено Cosmos Assistant'}catch{}\nforeach($item in $p.slides){$slide=$pres.Slides.Add($pres.Slides.Count+1,2);$slide.Shapes.Title.TextFrame.TextRange.Text=[string]$item.title;$body=$slide.Shapes.Placeholders.Item(2).TextFrame.TextRange;$body.Text=[string]$item.body;$body.Font.Size=22}\n$pres.SaveAs($p.path,24);$pres.Close()}finally{$app.Quit()}\n[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;slides=$p.slides.Count}))";
 async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
 async function createOrEditDocument(inputPath,title,content){if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");const info=await prepareWorkingOutput(inputPath,[".docx",".txt",".md"]);if(info.ext===".docx")await runPowerShellTask(CREATE_WORD_SCRIPT,{path:info.target,title:String(title||"").slice(0,300),content});else{const temp=info.target+"."+crypto.randomUUID()+".tmp";await fs.promises.writeFile(temp,(title?String(title)+"\n\n":"")+content,{encoding:"utf8",flag:"wx"});await fs.promises.rename(temp,info.target);}return {success:true,path:info.target,backupPath:info.backupPath,message:(info.backupPath?"Документ обновлён; копия: "+info.backupPath:"Документ создан: "+info.target)};}
