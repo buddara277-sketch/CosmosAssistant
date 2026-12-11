@@ -211,6 +211,7 @@ const LOCAL_FUNCTIONS = [
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
   { name: "read_browser_page", description: "Прочитать заголовок, адрес и видимый текст вкладки Microsoft Edge на выбранном разрешённом сайте. Только чтение: не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { site: { type: "string", enum: ["hh", "avito", "telegram", "vk", "github"], description: "Сайт, открытую вкладку которого нужно прочитать" } }, required: ["site"] } },
+  { name: "open_browser_url", description: "Открыть конкретную ссылку на одном из разрешённых сайтов в соответствующей вкладке Edge. Разрешена только навигация по URL, без нажатия кнопок и отправки форм.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная ссылка на вакансию или страницу на hh.ru либо avito.ru" } }, required: ["url"] } },
   { name: "open_website", description: "Открыть сайт в постоянном отдельном профиле Microsoft Edge Cosmos. Разрешены только hh.ru, avito.ru, Telegram, vk.com и github.com. Авторизация пользователя сохраняется в профиле. Пока только открывает сайт, не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { url: { type: "string", description: "Адрес одного из пяти разрешённых сайтов" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
@@ -324,9 +325,24 @@ async function readActiveBrowserPage(site) {
   if (!matches.length) throw new Error(`Не найдена открытая вкладка выбранного сайта: ${site}.`);
 
   const target = matches[0];
-  const page = await edgeEvaluate(target, "({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000)})");
+  const page = await edgeEvaluate(target, "({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title && /^https?:/.test(a.url)).slice(0,100)})");
   if (!page || !page.text) throw new Error("Страница открыта, но её текст пока недоступен.");
-  return { ...page, text: page.text.slice(0, 20000), message: "Текст открытой страницы прочитан. Никаких действий на сайте не выполнялось." };
+  return { ...page, text: page.text.slice(0, 20000), links: (page.links || []).slice(0, 100), message: "Текст страницы и ссылки прочитаны. Никакие кнопки не нажимались, формы не отправлялись." };
+}
+
+async function openBrowserUrl(input) {
+  const raw = String(input || "").trim();
+  let parsed;
+  try { parsed = new URL(raw); } catch { throw new Error("Некорректная ссылка."); }
+  if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error("Разрешены только HTTP/HTTPS ссылки без логина и пароля.");
+  const host = parsed.hostname.toLowerCase().replace(/^www\\./, "");
+  const allowed = [...ALLOWED_BROWSER_HOSTS].some(domain => host === domain || host.endsWith("." + domain));
+  if (!allowed) throw new Error("Переход разрешён только на ранее разрешённые сайты.");
+  const targets = await edgeTargets();
+  const target = targets.find(t => { try { const h = new URL(t.url).hostname.toLowerCase().replace(/^www\\./, ""); return h === host || h.endsWith("." + host) || host.endsWith("." + h); } catch { return false; } });
+  if (!target) throw new Error("Не найдена вкладка Edge нужного сайта. Сначала открой сайт кнопкой Cosmos Assistant.");
+  await edgeEvaluate(target, "location.href = " + JSON.stringify(parsed.href));
+  return { success: true, url: parsed.href, message: "Открыта выбранная ссылка. Никакие кнопки не нажимались, формы не отправлялись." };
 }
 
 async function executeLocalFunction(name, args) {
@@ -404,6 +420,7 @@ async function executeLocalFunction(name, args) {
     return { success: true, message: "Запущено приложение: " + app };
   }
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site);
+  if (name === "open_browser_url") return await openBrowserUrl(args.url);
   if (name === "open_website") return await openBrowserSite(args.url);
   if (name === "show_text_in_notepad") {
     if (process.platform !== "win32") throw new Error("Блокнот доступен только в Windows.");
