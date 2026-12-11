@@ -210,7 +210,7 @@ const LOCAL_FUNCTIONS = [
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
-  { name: "read_browser_page", description: "Прочитать заголовок, адрес и видимый текст текущей вкладки Microsoft Edge на разрешённом сайте. Только чтение: не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: {}, required: [] } },
+  { name: "read_browser_page", description: "Прочитать заголовок, адрес и видимый текст вкладки Microsoft Edge на выбранном разрешённом сайте. Только чтение: не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { site: { type: "string", enum: ["hh", "avito", "telegram", "vk", "github"], description: "Сайт, открытую вкладку которого нужно прочитать" } }, required: ["site"] } },
   { name: "open_website", description: "Открыть сайт в постоянном отдельном профиле Microsoft Edge Cosmos. Разрешены только hh.ru, avito.ru, Telegram, vk.com и github.com. Авторизация пользователя сохраняется в профиле. Пока только открывает сайт, не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { url: { type: "string", description: "Адрес одного из пяти разрешённых сайтов" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
@@ -300,7 +300,7 @@ async function edgeEvaluate(target, expression) {
   });
 }
 
-async function readActiveBrowserPage() {
+async function readActiveBrowserPage(site) {
   const targets = await edgeTargets();
   if (!targets.length) throw new Error("Не найдены открытые вкладки Edge.");
   const allowed = targets.filter(t => {
@@ -387,7 +387,7 @@ async function executeLocalFunction(name, args) {
     await launchDetached(allowed[app], extra);
     return { success: true, message: "Запущено приложение: " + app };
   }
-  if (name === "read_browser_page") return await readActiveBrowserPage();
+  if (name === "read_browser_page") return await readActiveBrowserPage(args.site);
   if (name === "open_website") return await openBrowserSite(args.url);
   if (name === "show_text_in_notepad") {
     if (process.platform !== "win32") throw new Error("Блокнот доступен только в Windows.");
