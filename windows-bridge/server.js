@@ -1418,6 +1418,7 @@ function fallbackFromTrace(actions) {
 async function runAssistantTurn(messages) {
   const transcript = normalizeTranscript(messages);
   const actions = [];
+  const files = [];
   const repeatedFailures = new Map();
   let stopReason = "";
   let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
@@ -1438,7 +1439,7 @@ async function runAssistantTurn(messages) {
     if (!callName || (!modernCall && choice?.finish_reason !== "function_call") || (modernCall && choice?.finish_reason !== "tool_calls")) {
       const images = await saveGeneratedImagesFromText(message.content || "");
       const cleanText = String(message.content || "").replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
-      return { text: cleanText, images, functionsStateId: message.functions_state_id || null, model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
+      return { text: cleanText, images, files, functionsStateId: message.functions_state_id || null, model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
     }
     let args = call.arguments || {};
     if (typeof args === "string") {
@@ -1452,6 +1453,7 @@ async function runAssistantTurn(messages) {
       result = { ok: true, data: toolData, error: null, hint: null };
       actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
       addDiagnosticLog("tool_success", { tool: callName, durationMs: Date.now() - toolStartedAt, summary: toolData?.message || callName, result: toolData });
+      if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad"].includes(callName) && toolData?.path) files.push({ path: toolData.path, name: path.basename(toolData.path) });
     } catch (error) {
       const messageText = error.message || "Инструмент завершился с ошибкой.";
       if (/требует отдельного подтверждения|нуждается в отдельном подтверждении/i.test(messageText)) {
@@ -1467,7 +1469,7 @@ async function runAssistantTurn(messages) {
           ? { recipient: String(args.recipient || ""), message: String(args.text || "") }
           : { site: String(args.site || "current"), element: String(args.text || args.ref || "") };
         addDiagnosticLog("confirmation_pending", { tool: callName, summary, confirmationId });
-        return { text: "Это действие ожидает отдельного подтверждения. Проверь описание и параметры в панели подтверждения.", model: modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions, pendingConfirmation: { id: confirmationId, summary, details } };
+        return { text: "Это действие ожидает отдельного подтверждения. Проверь описание и параметры в панели подтверждения.", model: modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions, files, pendingConfirmation: { id: confirmationId, summary, details } };
       }
       const errorCode = error.code || (/SNAPSHOT_EXPIRED|SNAPSHOT_STALE|REF_NOT_FOUND|STALE_REF|AMBIGUOUS|INTERNAL_ERROR/.exec(messageText)||[])[0] || "TOOL_ERROR";
       result = { ok: false, data: error.details || null, error: messageText, code: errorCode, hint: "Учти структурированные диагностические данные, если они приложены; не делай выводов о DOM без данных инструмента." };
@@ -1510,6 +1512,7 @@ async function runAssistantTurn(messages) {
     return {
       text: finalText + (stopReason ? "\n\n" + stopReason : ""),
       images: finalImages,
+      files,
       functionsStateId: finalMessage.functions_state_id || null,
       model: finalData.model || modelConfig.model,
       usage: totalUsage,
@@ -1520,6 +1523,7 @@ async function runAssistantTurn(messages) {
   } catch {
     return {
       text: fallbackFromTrace(actions),
+      files,
       model: modelConfig.model,
       usage: totalUsage,
       provider: modelConfig.provider,
