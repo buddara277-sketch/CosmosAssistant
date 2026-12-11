@@ -578,7 +578,7 @@ function extractSearchResults(html, engine) {
       if (!results.some(result => result.url === valid.href)) {
         let snippet = item.snippet || "";
         if (!snippet && engine === "duckduckgo") {
-          const nearby = html.slice(Math.max(0, item.index - 1800), Math.min(html.length, item.index + 2600));
+          const nearby = html.slice(item.index, Math.min(html.length, item.index + 2200));
           const found = nearby.match(/<(?:a|div)\b[^>]*class=["'][^"']*\bresult__snippet\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div)>/i);
           if (found) snippet = stripSearchMarkup(found[1]).slice(0, 600);
         }
