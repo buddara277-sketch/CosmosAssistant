@@ -31,6 +31,7 @@ const MAX_TOOL_ROUNDS = 20;
 const MAX_TOOL_TEXT = 12000;
 const DIAGNOSTIC_LOG_LIMIT = 500;
 const diagnosticLogs = [];
+const DIAGNOSTIC_LOG_FILE = path.join(DATA_DIR, "diagnostics.jsonl");
 const pendingConfirmations = new Map();
 function safeLogValue(value, key = "") {
   if (/token|password|secret|cookie|authorization|api.?key/i.test(key)) return "[скрыто]";
@@ -47,7 +48,16 @@ function addDiagnosticLog(type, data = {}) {
   const entry = { id: crypto.randomUUID(), time: new Date().toISOString(), type, ...safeLogValue(data) };
   diagnosticLogs.push(entry);
   if (diagnosticLogs.length > DIAGNOSTIC_LOG_LIMIT) diagnosticLogs.splice(0, diagnosticLogs.length - DIAGNOSTIC_LOG_LIMIT);
+  fs.promises.mkdir(DATA_DIR, { recursive: true }).then(() => fs.promises.appendFile(DIAGNOSTIC_LOG_FILE, JSON.stringify(entry) + "\n", "utf8")).catch(() => {});
   return entry;
+}
+async function loadDiagnosticLogs() {
+  await fs.promises.mkdir(DATA_DIR, { recursive: true });
+  try {
+    const raw = await fs.promises.readFile(DIAGNOSTIC_LOG_FILE, "utf8");
+    const entries = raw.split(/\r?\n/).filter(Boolean).slice(-DIAGNOSTIC_LOG_LIMIT);
+    for (const line of entries) { try { const entry = JSON.parse(line); if (entry && entry.id && entry.time) diagnosticLogs.push(entry); } catch {} }
+  } catch (error) { if (error.code !== "ENOENT") throw error; }
 }
 const MODEL_PROVIDERS = {
   openrouter: { baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter" },
@@ -1586,6 +1596,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/assistant/logs/clear") {
       diagnosticLogs.length = 0;
+      await fs.promises.writeFile(DIAGNOSTIC_LOG_FILE, "", "utf8");
       addDiagnosticLog("journal_cleared", { summary: "Журнал очищен пользователем." });
       return send(res, 200, { ok: true });
     }
@@ -1707,9 +1718,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-githubMonitor.start();
-
-server.listen(PORT, HOST, () => {
+loadDiagnosticLogs().catch(error => console.error("Не удалось загрузить журнал диагностики:", error.message)).finally(() => {
+  githubMonitor.start();
+  server.listen(PORT, HOST, () => {
   console.log("");
   console.log("Cosmos PC Bridge запущен: http://" + HOST + ":" + PORT);
   console.log("Токен доступа (не публикуйте и не отправляйте его): " + token);
@@ -1717,4 +1728,5 @@ server.listen(PORT, HOST, () => {
   console.log("Edge Cosmos: публичные сайты, поиск в интернете, клики, формы, Telegram, VK media и загрузка файлов.");
   console.log("Остановка: Ctrl+C.");
   console.log("");
+  });
 });
