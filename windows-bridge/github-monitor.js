@@ -5,7 +5,9 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 
 const INTERVAL_MS = 15 * 60 * 1000;
-const STATE_FILE = path.join(process.env.USERPROFILE || process.env.HOME || process.cwd(), ".cosmos-pc-bridge", "github-monitor.json");
+const DATA_DIR = path.join(process.env.USERPROFILE || process.env.HOME || process.cwd(), ".cosmos-pc-bridge");
+const STATE_FILE = path.join(DATA_DIR, "github-monitor.json");
+const LOG_DIR = path.join(DATA_DIR, "github-logs");
 const MAX_EVENTS = 50;
 
 let timer = null;
@@ -55,7 +57,7 @@ function runGh(args, timeout = 60000) {
   });
 }
 
-function addEvent(run, repository) {
+async function addEvent(run, repository) {
   const event = {
     id: String(run.id),
     repository,
@@ -64,8 +66,33 @@ function addEvent(run, repository) {
     conclusion: run.conclusion || "unknown",
     url: run.html_url || "",
     completedAt: run.updated_at || new Date().toISOString(),
-    createdAt: run.created_at || ""
+    createdAt: run.created_at || "",
+    artifacts: [],
+    logPath: ""
   };
+  try {
+    if (run.conclusion === "success") {
+      const output = await runGh([
+        "api",
+        "repos/" + repository + "/actions/runs/" + run.id + "/artifacts",
+        "--jq",
+        ".artifacts[] | {id,name,size_in_bytes,expired,created_at,expires_at} | @base64"
+      ], 45000);
+      event.artifacts = output.split(/\\r?\\n/).filter(Boolean).map(line => {
+        try { return JSON.parse(Buffer.from(line, "base64").toString("utf8")); } catch { return null; }
+      }).filter(Boolean);
+    } else if (run.conclusion === "failure" || run.conclusion === "timed_out") {
+      const logs = await runGh(["run", "view", String(run.id), "--repo", repository, "--log"], 90000);
+      if (logs) {
+        fs.mkdirSync(LOG_DIR, { recursive: true });
+        const logFile = path.join(LOG_DIR, repository.replace(/[^a-zA-Z0-9._-]/g, "_") + "-" + run.id + ".log");
+        fs.writeFileSync(logFile, logs.slice(0, 5 * 1024 * 1024), "utf8");
+        event.logPath = logFile;
+      }
+    }
+  } catch (error) {
+    event.detailsError = error.message || "Не удалось получить артефакты или журналы.";
+  }
   state.events.unshift(event);
   state.events = state.events.slice(0, MAX_EVENTS);
 }
@@ -106,7 +133,7 @@ async function checkNow() {
           };
           if (run.status === "completed") {
             if (state.initialized && (!previous || previous.status !== "completed")) {
-              addEvent(run, repository);
+              await addEvent(run, repository);
               newlyCompleted++;
             }
           } else {
