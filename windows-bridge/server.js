@@ -29,6 +29,25 @@ const EDITABLE_EXTENSIONS = new Set([".js", ".cjs", ".mjs", ".json", ".html", ".
 const MAX_RESULTS = 200;
 const MAX_TOOL_ROUNDS = 20;
 const MAX_TOOL_TEXT = 12000;
+const DIAGNOSTIC_LOG_LIMIT = 500;
+const diagnosticLogs = [];
+function safeLogValue(value, key = "") {
+  if (/token|password|secret|cookie|authorization|api.?key/i.test(key)) return "[скрыто]";
+  if (value == null || typeof value === "number" || typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    if (/^(text|content|message|body|html|pageText)$/i.test(key)) return `[содержимое скрыто; ${value.length} символов]`;
+    return value.slice(0, 1200);
+  }
+  if (Array.isArray(value)) return value.slice(0, 20).map(item => safeLogValue(item));
+  if (typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, 40).map(([k, v]) => [k, safeLogValue(v, k)]));
+  return String(value).slice(0, 300);
+}
+function addDiagnosticLog(type, data = {}) {
+  const entry = { id: crypto.randomUUID(), time: new Date().toISOString(), type, ...safeLogValue(data) };
+  diagnosticLogs.push(entry);
+  if (diagnosticLogs.length > DIAGNOSTIC_LOG_LIMIT) diagnosticLogs.splice(0, diagnosticLogs.length - DIAGNOSTIC_LOG_LIMIT);
+  return entry;
+}
 const MODEL_PROVIDERS = {
   openrouter: { baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter" },
   siliconflow: { baseUrl: "https://api.siliconflow.cn/v1", label: "SiliconFlow" },
@@ -1220,7 +1239,10 @@ async function runAssistantTurn(messages) {
   let stopReason = "";
   let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const modelStartedAt = Date.now();
     const data = await requestProvider(normalizeTranscript(transcript), true);
+    const modelUsage = data.usage || {};
+    addDiagnosticLog("model_usage", { model: data.model || modelConfig.model, provider: modelConfig.provider, durationMs: Date.now() - modelStartedAt, promptTokens: Number(modelUsage.prompt_tokens || 0), completionTokens: Number(modelUsage.completion_tokens || 0), totalTokens: Number(modelUsage.total_tokens || 0) });
     const choice = data.choices?.[0];
     const message = choice?.message || {};
     const usage = data.usage || {};
@@ -1238,15 +1260,19 @@ async function runAssistantTurn(messages) {
       try { args = JSON.parse(args); } catch { args = {}; }
     }
     let result;
+    const toolStartedAt = Date.now();
+    addDiagnosticLog("tool_start", { tool: callName, arguments: args });
     try {
       const toolData = await executeLocalFunction(callName, args);
       result = { ok: true, data: toolData, error: null, hint: null };
       actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
+      addDiagnosticLog("tool_success", { tool: callName, durationMs: Date.now() - toolStartedAt, summary: toolData?.message || callName, result: toolData });
     } catch (error) {
       const messageText = error.message || "Инструмент завершился с ошибкой.";
       const errorCode = error.code || (/SNAPSHOT_EXPIRED|SNAPSHOT_STALE|REF_NOT_FOUND|STALE_REF|AMBIGUOUS|INTERNAL_ERROR/.exec(messageText)||[])[0] || "TOOL_ERROR";
       result = { ok: false, data: error.details || null, error: messageText, code: errorCode, hint: "Учти структурированные диагностические данные, если они приложены; не делай выводов о DOM без данных инструмента." };
       actions.push({ name: callName, ok: false, summary: messageText, code: errorCode, details: error.details || null });
+      addDiagnosticLog("tool_error", { tool: callName, durationMs: Date.now() - toolStartedAt, error: messageText, code: errorCode, details: error.details || null });
       const failureKey = callName + ":" + errorCode;
       const failureCount = (repeatedFailures.get(failureKey) || 0) + 1;
       repeatedFailures.set(failureKey, failureCount);
@@ -1271,7 +1297,10 @@ async function runAssistantTurn(messages) {
     content: "[Завершение задачи] Лимит инструментальных шагов исчерпан. Сформируй итог только из уже полученных результатов. Перечисли подтверждённо выполненные действия, отдельно укажи ошибки и незавершённые шаги. Не вызывай инструменты и не утверждай, что непроверенное действие выполнено."
   });
   try {
+    const finalStartedAt = Date.now();
     const finalData = await requestProvider(finalTranscript, false);
+    const finalUsage = finalData.usage || {};
+    addDiagnosticLog("model_final_usage", { model: finalData.model || modelConfig.model, provider: modelConfig.provider, durationMs: Date.now() - finalStartedAt, promptTokens: Number(finalUsage.prompt_tokens || 0), completionTokens: Number(finalUsage.completion_tokens || 0), totalTokens: Number(finalUsage.total_tokens || 0) });
     const finalMessage = finalData.choices?.[0]?.message || {};
     const finalUsage = finalData.usage || {};
     totalUsage.prompt_tokens += Number(finalUsage.prompt_tokens || 0);
@@ -1312,8 +1341,16 @@ const server = http.createServer(async (req, res) => {
   if (!authorized(req)) return send(res, 401, { error: "Требуется локальный токен доступа." });
 
   try {
+    if (req.method === "GET" && url.pathname === "/api/assistant/logs") {
+      return send(res, 200, { entries: diagnosticLogs.slice(-200), limit: DIAGNOSTIC_LOG_LIMIT, balance: { available: false, message: "Остаток квоты не предоставляется доступным API-методом." } });
+    }
+    if (req.method === "POST" && url.pathname === "/api/assistant/logs/clear") {
+      diagnosticLogs.length = 0;
+      addDiagnosticLog("journal_cleared", { summary: "Журнал очищен пользователем." });
+      return send(res, 200, { ok: true });
+    }
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.9",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.8.0",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
