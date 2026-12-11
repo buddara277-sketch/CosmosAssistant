@@ -144,7 +144,10 @@ async function refreshGitHubMonitor(){
     for(const event of events){if(String(event.id)===lastSeen)break;if(event.conclusion!=="baseline")fresh.push(event)}
     for(const event of fresh.slice().reverse()){
      const outcome=event.conclusion==="success"?"УСПЕШНО":event.conclusion==="failure"?"ОШИБКА":String(event.conclusion||"ЗАВЕРШЕНО").toUpperCase();
-     addMessage("ai","GitHub Actions · "+outcome+"\n"+event.repository+" · "+event.name+"\nВетка: "+event.branch+"\n"+event.url);
+     const artifacts=event.artifacts&&event.artifacts.length?"\nАртефакты: "+event.artifacts.map(a=>a.name).join(", "):"";
+     const logs=event.logPath?"\nЛоги сохранены: "+event.logPath:"";
+     const detailError=event.detailsError?"\nДополнительные данные: "+event.detailsError:"";
+     addMessage("ai","GitHub Actions · "+outcome+"\n"+event.repository+" · "+event.name+"\nВетка: "+event.branch+"\n"+event.url+artifacts+logs+detailError);
     }
     if(fresh.length){const e=fresh[0];speakText("Завершилась сборка GitHub в репозитории "+e.repository+". Результат: "+(e.conclusion==="success"?"успешно":"ошибка")+".")}
     localStorage.setItem("cosmos-gh-last-event",latest);
