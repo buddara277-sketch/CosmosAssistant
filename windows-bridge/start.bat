@@ -9,5 +9,5 @@ if errorlevel 1 (
   exit /b 1
 )
 echo Запуск Cosmos PC Bridge...
-node server.js
+node --use-system-ca server.js
 pause
