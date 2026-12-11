@@ -568,22 +568,49 @@ async function clickBrowserElement(site,text,confirmed) {
   const label=String(text||"").trim();
   if(!label||label.length>200) throw new Error("Укажи подпись или часть текста элемента (до 200 символов).");
   const target=await activeSiteTarget(site);
-  const inspect=function(wanted) {
+  const inspect=function(wanted,debugEnabled) {
     const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
+    const allElements=[...document.querySelectorAll("*")];
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
     const ranked=nodes.map(el=>{
       const names=[el.innerText,el.textContent,el.getAttribute("aria-label"),el.getAttribute("title"),el.getAttribute("alt"),el.value].filter(Boolean).map(norm);
       const exact=names.some(v=>v===norm(wanted)),partial=names.some(v=>v.includes(norm(wanted)));
       return {el,score:exact?100:partial?60:0,names};
     }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
+    const describe=(item,index,full)=>{
+      const el=item.el,r=el.getBoundingClientRect(),s=getComputedStyle(el),parent=el.parentElement;
+      let checkVisibility=null;
+      try{checkVisibility=typeof el.checkVisibility==="function"?el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}):null;}catch{}
+      const x=Math.round(r.x),y=Math.round(r.y),width=Math.round(r.width),height=Math.round(r.height);
+      const signature=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value||""),x,y,width,height].join("|");
+      const data={ref:"dom:"+allElements.indexOf(el)+":"+signature,domIndex:allElements.indexOf(el),tag:el.tagName.toLowerCase(),role:el.getAttribute("role")||"",names:item.names,score:item.score,rect:{x,y,width,height},inViewport:r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight,checkVisibility,parent:parent?parent.tagName.toLowerCase()+(parent.id?"#"+parent.id:""):null,ancestorOfOther:false};
+      if(full)data.htmlSnippet=String(el.outerHTML||"").slice(0,200);
+      return data;
+    };
     if(!ranked.length)return {ok:false,error:"Не найден элемент. Видимые доступные элементы: "+JSON.stringify(nodes.slice(0,15).map(el=>({tag:el.tagName.toLowerCase(),role:el.getAttribute("role")||"",text:(el.innerText||el.textContent||"").trim().slice(0,100),ariaLabel:el.getAttribute("aria-label")||"",title:el.getAttribute("title")||""})))};
-    if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"Найдено несколько подходящих элементов: "+JSON.stringify(ranked.slice(0,8).map(x=>x.names))};
-    const el=ranked[0].el;
-    return {ok:true,href:el.tagName==="A"&&el.href?el.href:null,tag:el.tagName.toLowerCase(),text:(el.innerText||el.textContent||el.value||"").trim().slice(0,180)};
+    const ambiguous=ranked.length>1&&ranked[0].score===ranked[1].score;
+    if(ambiguous){
+      const candidates=ranked.slice(0,12).map((item,index)=>describe(item,index,true));
+      const pairs=[];
+      for(let i=0;i<ranked.length&&i<12;i++)for(let j=i+1;j<ranked.length&&j<12;j++){
+        const a=ranked[i].el,b=ranked[j].el;
+        const relation=a.contains(b)?"a-contains-b":b.contains(a)?"b-contains-a":"independent";
+        if(relation!=="independent"){candidates[i].ancestorOfOther=true;candidates[j].ancestorOfOther=true;}
+        pairs.push({a:candidates[i].ref,b:candidates[j].ref,relation});
+      }
+      return {ok:false,error:"Найдено несколько подходящих элементов.",diagnostic:{error:"AMBIGUOUS",wanted:norm(wanted),debugEnabled:!!debugEnabled,candidates,pairs}};
+    }
+    const selected=ranked[0],el=selected.el;
+    return {ok:true,href:el.tagName==="A"&&el.href?el.href:null,tag:el.tagName.toLowerCase(),text:(el.innerText||el.textContent||el.value||"").trim().slice(0,180),candidate:describe(selected,0,false)};
   };
-  const inspected=await edgeEvaluate(target,"("+inspect.toString()+")("+JSON.stringify(label)+")");
-  if(!inspected||!inspected.ok)throw new Error(inspected&&inspected.error||"Не удалось найти элемент.");
+  const debugEnabled=process.env.COSMOS_BROWSER_DEBUG==="1";
+  const inspected=await edgeEvaluate(target,"("+inspect.toString()+")("+JSON.stringify(label)+","+JSON.stringify(debugEnabled)+")");
+  if(!inspected||!inspected.ok){
+    const error=new Error(inspected&&inspected.error||"Не удалось найти элемент.");
+    if(inspected&&inspected.diagnostic){error.code=inspected.diagnostic.error;error.details=inspected.diagnostic;}
+    throw error;
+  }
   const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
   const action=function(wanted,approved,expectedHref) {
     const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
@@ -1027,7 +1054,7 @@ async function runAssistantTurn(messages) {
       actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
     } catch (error) {
       const messageText = error.message || "Инструмент завершился с ошибкой.";
-      result = { ok: false, data: null, error: messageText, hint: "Учти ошибку и скорректируй следующий шаг либо сообщи пользователю об ограничении." };
+      result = { ok: false, data: error.details || null, error: messageText, ...(error.code ? { code: error.code } : {}), hint: "Учти структурированные диагностические данные, если они приложены; не делай выводов о DOM без данных инструмента." };
       actions.push({ name: callName, ok: false, summary: messageText });
     }
     if (modernCall) {
@@ -1088,7 +1115,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.7",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.8",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
