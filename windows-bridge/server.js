@@ -309,7 +309,7 @@ async function requestPublicPage(input, redirects = 0) {
         "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9",
         "Accept-Encoding": "identity"
       },
-      lookup: (_hostname, _options, callback) => callback(null, selected.address, selected.family),
+      lookup: (_hostname, options, callback) => options?.all ? callback(null, [{ address: selected.address, family: selected.family }]) : callback(null, selected.address, selected.family),
       timeout: 15000
     }, response => {
       const status = Number(response.statusCode || 0);
