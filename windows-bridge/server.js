@@ -1415,7 +1415,7 @@ async function runAssistantTurn(messages) {
     if (!callName || (!modernCall && choice?.finish_reason !== "function_call") || (modernCall && choice?.finish_reason !== "tool_calls")) {
       const images = await saveGeneratedImagesFromText(message.content || "");
       const cleanText = String(message.content || "").replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
-      return { text: cleanText, images, model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
+      return { text: cleanText, images, functionsStateId: message.functions_state_id || null, model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
     }
     let args = call.arguments || {};
     if (typeof args === "string") {
@@ -1487,6 +1487,7 @@ async function runAssistantTurn(messages) {
     return {
       text: finalText + (stopReason ? "\n\n" + stopReason : ""),
       images: finalImages,
+      functionsStateId: finalMessage.functions_state_id || null,
       model: finalData.model || modelConfig.model,
       usage: totalUsage,
       provider: modelConfig.provider,
@@ -1706,7 +1707,7 @@ const server = http.createServer(async (req, res) => {
       if (!messages.length || messages.length > 50) return send(res, 400, { error: "Передайте от 1 до 50 сообщений." });
       const safeMessages = messages.map(m => {
         const role = ["system", "user", "assistant"].includes(m.role) ? m.role : "user";
-        return { role, content: String(m.content || "").slice(0, 15000) };
+        return { role, content: String(m.content || "").slice(0, 15000), ...(typeof m.functions_state_id === "string" ? { functions_state_id: m.functions_state_id.slice(0, 100) } : {}) };
       });
       const result = await runAssistantTurn(safeMessages);
       return send(res, 200, result);
