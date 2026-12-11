@@ -439,13 +439,14 @@ async function edgeTargets() {
 }
 
 async function edgeEvaluate(target, expression) {
+  const guardedExpression = "(async()=>{try{return {__cosmosEvalOk:true,value:await (" + expression + ")}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||\"Error\",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
   return await new Promise((resolve, reject) => {
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     const id = 1;
     const timer = setTimeout(() => { try { ws.close(); } catch {} reject(new Error("Истекло время ожидания ответа Edge.")); }, 10000);
     ws.addEventListener("open", () => ws.send(JSON.stringify({
       id, method: "Runtime.evaluate",
-      params: { expression, returnByValue: true, awaitPromise: true }
+      params: { expression: guardedExpression, returnByValue: true, awaitPromise: true }
     })));
     ws.addEventListener("message", event => {
       let packet;
@@ -455,8 +456,15 @@ async function edgeEvaluate(target, expression) {
       ws.close();
       if (packet.error) return reject(new Error(packet.error.message || "Ошибка DevTools."));
       const result = packet.result?.result;
-      if (result?.subtype === "error") return reject(new Error(result.description || "Ошибка чтения страницы."));
-      resolve(result?.value);
+      if (result?.subtype === "error") return reject(new Error(result.description || "Ошибка выполнения скрипта Edge."));
+      const envelope = result?.value;
+      if (envelope && envelope.__cosmosEvalOk === false) {
+        const error = new Error("INTERNAL_ERROR: " + envelope.name + ": " + envelope.message);
+        error.code = "INTERNAL_ERROR";
+        error.details = { name: envelope.name, message: envelope.message, stack: envelope.stack, targetId: target.id, url: target.url };
+        return reject(error);
+      }
+      resolve(envelope && envelope.__cosmosEvalOk === true ? envelope.value : envelope);
     });
     ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error("Не удалось подключиться к вкладке Edge.")); });
   });
@@ -560,11 +568,21 @@ async function getBrowserSnapshot(site) {
   };
 }
 function getSnapshotEntry(snapshotId,ref,target){
-  const snap=browserSnapshots.get(String(snapshotId||""));
-  if(!snap||Date.now()-snap.createdAt>120000)throw new Error("SNAPSHOT_EXPIRED: снапшот отсутствует или устарел. Создай новый.");
-  if(snap.targetId!==target.id||snap.url!==target.url)throw new Error("SNAPSHOT_STALE: вкладка изменилась. Создай новый снапшот.");
-  const item=snap.elements.find(function(x){return x.ref===String(ref||"");});
-  if(!item)throw new Error("REF_NOT_FOUND: ref отсутствует в этом снапшоте.");
+  const requestedId=String(snapshotId||""),requestedRef=String(ref||""),snap=browserSnapshots.get(requestedId);
+  const base={snapshotId:requestedId||null,ref:requestedRef||null,targetId:target&&target.id||null,targetUrl:target&&target.url||null,storedSnapshotCount:browserSnapshots.size};
+  if(!snap||Date.now()-snap.createdAt>120000){
+    const error=new Error("SNAPSHOT_EXPIRED: снапшот отсутствует или устарел. Создай новый.");
+    error.code="SNAPSHOT_EXPIRED";error.details={...base,storedSnapshotIds:Array.from(browserSnapshots.keys()).slice(-8)};throw error;
+  }
+  if(snap.targetId!==target.id||snap.url!==target.url){
+    const error=new Error("SNAPSHOT_STALE: вкладка изменилась. Создай новый снапшот.");
+    error.code="SNAPSHOT_STALE";error.details={...base,storedTargetId:snap.targetId,storedUrl:snap.url};throw error;
+  }
+  const item=snap.elements.find(function(x){return x.ref===requestedRef;});
+  if(!item){
+    const error=new Error("REF_NOT_FOUND: ref отсутствует в этом снапшоте.");
+    error.code="REF_NOT_FOUND";error.details={...base,elementCount:snap.elements.length,firstRefs:snap.elements.slice(0,12).map(function(x){return x.ref;})};throw error;
+  }
   return item;
 }
 async function clickBrowserRef(site,snapshotId,ref,confirmed){
@@ -1186,6 +1204,8 @@ function fallbackFromTrace(actions) {
 async function runAssistantTurn(messages) {
   const transcript = normalizeTranscript(messages);
   const actions = [];
+  const repeatedFailures = new Map();
+  let stopReason = "";
   let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const data = await requestProvider(normalizeTranscript(transcript), true);
@@ -1212,8 +1232,14 @@ async function runAssistantTurn(messages) {
       actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
     } catch (error) {
       const messageText = error.message || "Инструмент завершился с ошибкой.";
-      result = { ok: false, data: error.details || null, error: messageText, ...(error.code ? { code: error.code } : {}), hint: "Учти структурированные диагностические данные, если они приложены; не делай выводов о DOM без данных инструмента." };
-      actions.push({ name: callName, ok: false, summary: messageText });
+      const errorCode = error.code || (/SNAPSHOT_EXPIRED|SNAPSHOT_STALE|REF_NOT_FOUND|STALE_REF|AMBIGUOUS|INTERNAL_ERROR/.exec(messageText)||[])[0] || "TOOL_ERROR";
+      result = { ok: false, data: error.details || null, error: messageText, code: errorCode, hint: "Учти структурированные диагностические данные, если они приложены; не делай выводов о DOM без данных инструмента." };
+      actions.push({ name: callName, ok: false, summary: messageText, code: errorCode, details: error.details || null });
+      const failureKey = callName + ":" + errorCode;
+      const failureCount = (repeatedFailures.get(failureKey) || 0) + 1;
+      repeatedFailures.set(failureKey, failureCount);
+      const threshold = errorCode === "INTERNAL_ERROR" ? 2 : 3;
+      if (failureCount >= threshold) stopReason = "Остановка повторов: инструмент " + callName + " вернул " + errorCode + " " + failureCount + " раза за один ход. Этот путь заблокирован до следующего запроса.";
     }
     if (modernCall) {
       transcript.push({ ...message });
@@ -1223,9 +1249,11 @@ async function runAssistantTurn(messages) {
         ...(message.functions_state_id ? { functions_state_id: message.functions_state_id } : {}) });
       transcript.push({ role: "function", name: callName, content: JSON.stringify(result) });
     }
+    if (stopReason) break;
   }
 
   const finalTranscript = normalizeTranscript(transcript);
+  if (stopReason) finalTranscript.push({ role: "user", content: "[Защита от цикла] " + stopReason + " Не вызывай повторно этот инструмент в текущем ходе. Подведи итог по подтверждённым действиям и ошибкам." });
   finalTranscript.push({
     role: "user",
     content: "[Завершение задачи] Лимит инструментальных шагов исчерпан. Сформируй итог только из уже полученных результатов. Перечисли подтверждённо выполненные действия, отдельно укажи ошибки и незавершённые шаги. Не вызывай инструменты и не утверждай, что непроверенное действие выполнено."
@@ -1238,7 +1266,7 @@ async function runAssistantTurn(messages) {
     totalUsage.completion_tokens += Number(finalUsage.completion_tokens || 0);
     totalUsage.total_tokens += Number(finalUsage.total_tokens || 0);
     return {
-      text: finalMessage.content || fallbackFromTrace(actions),
+      text: (finalMessage.content || fallbackFromTrace(actions)) + (stopReason ? "\n\n" + stopReason : ""),
       model: finalData.model || modelConfig.model,
       usage: totalUsage,
       provider: modelConfig.provider,
