@@ -222,7 +222,7 @@ const LOCAL_FUNCTIONS = [
   { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле по точной подписи, placeholder, aria-label или name. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current, hh, avito, telegram, vk, github или домен сайта" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
   { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio по подписи. Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
   { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "hh, avito, telegram, vk, github или current для активного сайта" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
-  { name: "search_internet", description: "Найти информацию в открытом интернете и вернуть заголовки и прямые ссылки.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "search_internet", description: "Искать информацию в интернете. Возвращать заголовок, прямую ссылку и доступный текстовый сниппет. Сначала анализируй сниппеты; открывай страницу в Edge только если данных недостаточно, нужно проверить первоисточник или выполнить действие на сайте.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "send_telegram_message", description: "Отправить сообщение в открытый чат Telegram только после отдельного явного подтверждения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["recipient", "text", "confirmed"] } },
   { name: "upload_browser_file", description: "Прикрепить файл из рабочих папок Cosmos к полю загрузки на открытом сайте. Не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
   { name: "read_pc_document", description: "Прочитать текстовый документ или извлечь текст из DOCX/DOC, PDF, XLSX/XLS и PPTX/PPT на компьютере.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
@@ -550,7 +550,7 @@ function extractSearchResults(html, engine) {
       const tag = match[0], attrs = searchAnchorAttributes(tag);
       if (!/(^|\s)result__a(\s|$)/i.test(attrs.class || "")) continue;
       const title = stripSearchMarkup(tag.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>\s*$/i, ""));
-      if (attrs.href && title) candidates.push({ href: attrs.href, title });
+      if (attrs.href && title) candidates.push({ href: attrs.href, title, index: match.index });
     }
   } else if (engine === "bing") {
     const blocks = html.match(/<li\b[^>]*class=["'][^"']*\bb_algo\b[^"']*["'][\s\S]*?<\/li>/gi) || [];
@@ -560,7 +560,9 @@ function extractSearchResults(html, engine) {
       const anchor = match[0].match(/<a\b[^>]*>/i)?.[0] || "";
       const attrs = searchAnchorAttributes(anchor);
       const title = stripSearchMarkup(match[0].replace(/^<h2\b[^>]*>\s*<a\b[^>]*>/i, "").replace(/<\/a>[\s\S]*$/i, ""));
-      if (attrs.href && title) candidates.push({ href: attrs.href, title });
+      const caption = block.match(/<div\b[^>]*class=["'][^"']*b_caption[^"']*["'][^>]*>[\s\S]*?<p\b[^>]*>([\s\S]*?)<\/p>/i);
+      const snippet = caption ? stripSearchMarkup(caption[1]).slice(0, 600) : "";
+      if (attrs.href && title) candidates.push({ href: attrs.href, title, snippet });
     }
   }
 
@@ -573,7 +575,15 @@ function extractSearchResults(html, engine) {
         href = parsed.searchParams.get("uddg");
       }
       const valid = validatePublicUrl(href);
-      if (!results.some(result => result.url === valid.href)) results.push({ title: item.title, url: valid.href });
+      if (!results.some(result => result.url === valid.href)) {
+        let snippet = item.snippet || "";
+        if (!snippet && engine === "duckduckgo") {
+          const nearby = html.slice(Math.max(0, item.index - 1800), Math.min(html.length, item.index + 2600));
+          const found = nearby.match(/<(?:a|div)\b[^>]*class=["'][^"']*\bresult__snippet\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div)>/i);
+          if (found) snippet = stripSearchMarkup(found[1]).slice(0, 600);
+        }
+        results.push({ title: item.title, url: valid.href, snippet });
+      }
       if (results.length >= 12) break;
     } catch {}
   }
