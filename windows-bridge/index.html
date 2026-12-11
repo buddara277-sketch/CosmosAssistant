@@ -49,6 +49,7 @@ button:disabled{opacity:.5;cursor:wait}
 .field{margin:8px 0}.field label{display:block;color:#a9bdd8;font-size:11px;margin-bottom:4px}
 .field input,.field select{width:100%;padding:8px;color:#eaf3ff;border:1px solid #344e70;background:#0a1728;border-radius:8px}
 .actions{display:flex;gap:7px}.actions button{flex:1}
+.monitorrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:2px 0 6px}.monitorrow .hint{flex:1;min-width:190px}.monitorrow button{font-size:11px;padding:6px 9px}
 .modelstatus,.note{font-size:10px;color:#9eb4d0;margin-top:7px}
 @media(max-width:650px){.shell{padding:5px}.workspace{padding:7px}.tools{max-height:32vh}.msg{max-width:98%}.resultItem{align-items:flex-start}.toolrow input{width:100%;flex:1}}
 </style>
@@ -85,6 +86,11 @@ button:disabled{opacity:.5;cursor:wait}
     <button class="secondary" data-site="vk">VK</button>
     <button class="secondary" data-site="github">GitHub</button>
    </div>
+   <div class="monitorrow" aria-label="Мониторинг GitHub Actions">
+    <span id="githubMonitorStatus" class="hint">GitHub Actions: подключи Bridge</span>
+    <button id="githubCheck" class="secondary" type="button">Проверить</button>
+    <button id="githubToggle" class="secondary" type="button">Мониторинг: вкл.</button>
+   </div>
    <div class="toolrow">
     <button id="findFolder" class="secondary">Найти папку «Ai»</button>
     <input id="fileQuery" placeholder="Название документа или часть имени…">
@@ -119,6 +125,46 @@ function addResults(title,items){
  if(items.length>40){const tail=document.createElement("div");tail.className="hint";tail.textContent="Показаны первые 40 результатов.";box.appendChild(tail)}
  $("chat").appendChild(box);$("chat").scrollTop=$("chat").scrollHeight;
 }
+async function refreshGitHubMonitor(){
+ if(!accessToken)return;
+ try{
+  const d=await api("/api/github-monitor/status");
+  const status=$("githubMonitorStatus");
+  status.textContent="GitHub Actions · "+d.repositoryCount+" репозиториев · "+d.activeRuns+" активных · "+(d.lastCheckAt?"проверено "+new Date(d.lastCheckAt).toLocaleTimeString("ru-RU"):"ожидание первой проверки");
+  status.title=d.lastError||("Интервал: "+d.intervalMinutes+" минут");
+  $("githubToggle").textContent="Мониторинг: "+(d.enabled?"вкл.":"выкл.");
+  $("githubToggle").title=d.enabled?"Остановить автоматические проверки":"Включить автоматические проверки";
+  const events=d.recentEvents||[];
+  if(events.length){
+   const latest=String(events[0].id);
+   const lastSeen=localStorage.getItem("cosmos-gh-last-event");
+   if(!lastSeen){localStorage.setItem("cosmos-gh-last-event",latest)}
+   else if(latest!==lastSeen){
+    const fresh=[];
+    for(const event of events){if(String(event.id)===lastSeen)break;if(event.conclusion!=="baseline")fresh.push(event)}
+    for(const event of fresh.slice().reverse()){
+     const outcome=event.conclusion==="success"?"УСПЕШНО":event.conclusion==="failure"?"ОШИБКА":String(event.conclusion||"ЗАВЕРШЕНО").toUpperCase();
+     addMessage("ai","GitHub Actions · "+outcome+"\n"+event.repository+" · "+event.name+"\nВетка: "+event.branch+"\n"+event.url);
+    }
+    if(fresh.length){const e=fresh[0];speakText("Завершилась сборка GitHub в репозитории "+e.repository+". Результат: "+(e.conclusion==="success"?"успешно":"ошибка")+".")}
+    localStorage.setItem("cosmos-gh-last-event",latest);
+   }
+  }
+ }catch(e){$("githubMonitorStatus").textContent="GitHub Actions · "+e.message;$("githubMonitorStatus").title=e.message}
+}
+$("githubCheck").onclick=async()=>{
+ const b=$("githubCheck");b.disabled=true;b.textContent="Проверка…";
+ try{await api("/api/github-monitor/check",{method:"POST"});await refreshGitHubMonitor()}
+ catch(e){$("githubMonitorStatus").textContent="Ошибка: "+e.message}
+ finally{b.disabled=false;b.textContent="Проверить"}
+};
+$("githubToggle").onclick=async()=>{
+ const b=$("githubToggle");b.disabled=true;
+ try{const current=await api("/api/github-monitor/status");await api("/api/github-monitor/enabled",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:!current.enabled})});await refreshGitHubMonitor()}
+ catch(e){$("githubMonitorStatus").textContent="Ошибка: "+e.message}
+ finally{b.disabled=false}
+};
+setInterval(()=>{if(accessToken)refreshGitHubMonitor()},60000);
 async function loadRoots(){
  const d=await api("/api/drives"),host=$("workspaceRoots");host.innerHTML="";
  const labels=["Ai","проекты","ЛИЗА","Ai проекты (D:)"];
@@ -128,7 +174,7 @@ async function loadRoots(){
 async function connectBridge(){
  accessToken=$("token").value.trim();if(!accessToken){setStatus("Нужен токен Bridge","bad");$("token").focus();return}
  const b=$("connect");b.disabled=true;b.textContent="Проверка…";
- try{const d=await api("/api/status");setStatus("Bridge подключён · "+d.platform+" · "+d.node,"good");const c=await api("/api/assistant/config");$("provider").value=c.provider;$("model").value=c.model;$("modelStatus").textContent=c.configured?"Модель настроена":"Добавь ключ модели";await loadRoots()}
+ try{const d=await api("/api/status");setStatus("Bridge подключён · "+d.platform+" · "+d.node,"good");const c=await api("/api/assistant/config");$("provider").value=c.provider;$("model").value=c.model;$("modelStatus").textContent=c.configured?"Модель настроена":"Добавь ключ модели";await loadRoots();await refreshGitHubMonitor()}
  catch(e){setStatus("Ошибка подключения: "+e.message,"bad")}
  finally{b.disabled=false;b.textContent="Подключить Bridge"}
 }
