@@ -258,7 +258,7 @@ async function loadJournal(){
  try{
   const d=await api("/api/assistant/logs");
   const entries=d.entries||[];
-  const totals=entries.filter(x=>x.type==="model_usage"||x.type==="model_final_usage").reduce((a,x)=>({prompt:a.prompt+(x.promptTokens||0),completion:a.completion+(x.completionTokens||0),total:a.total+(x.totalTokens||0)}),{prompt:0,completion:0,total:0});
+  const totals=entries.filter(x=>x.type==="model_usage"||x.type==="model_final_usage"||x.type==="vision_usage").reduce((a,x)=>({prompt:a.prompt+(x.promptTokens||0),completion:a.completion+(x.completionTokens||0),total:a.total+(x.totalTokens||0)}),{prompt:0,completion:0,total:0});
   summary.textContent="Записей: "+entries.length+" · Токены: "+totals.total+" (вход: "+totals.prompt+", выход: "+totals.completion+") · "+(d.balance?.message||"Баланс не получен");
   box.textContent="";
   if(!entries.length){box.textContent="Журнал пока пуст.";return}
