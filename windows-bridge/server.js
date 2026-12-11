@@ -70,6 +70,28 @@ function localRoots() {
   return roots;
 }
 
+function searchRoots() {
+  if (process.platform !== "win32") return [os.homedir()];
+  const desktop = path.join(os.homedir(), "Desktop");
+  const candidates = [
+    path.join(desktop, "Ai"),
+    path.join(desktop, "проекты"),
+    path.join(desktop, "ЛИЗА"),
+    "D:\\Ai проекты"
+  ];
+  return candidates.filter(root => {
+    try { return fs.statSync(root).isDirectory(); } catch { return false; }
+  });
+}
+
+function isInsideSearchRoots(target) {
+  const resolved = path.resolve(target);
+  return searchRoots().some(root => {
+    const relative = path.relative(path.resolve(root), resolved);
+    return relative === "" || (!relative.startsWith(".."+path.sep) && relative !== ".." && !path.isAbsolute(relative));
+  });
+}
+
 function safePath(input) {
   if (typeof input !== "string" || !path.isAbsolute(input)) throw new Error("Укажите абсолютный путь.");
   return path.resolve(input);
@@ -83,7 +105,7 @@ function ignoredDirectory(fullPath) {
 
 async function searchFolders(query, folderNameOnly) {
   const needle = query.toLocaleLowerCase();
-  const queue = localRoots();
+  const queue = searchRoots();
   const found = [];
   let visited = 0;
   const maxVisited = 150000;
@@ -174,7 +196,8 @@ const LOCAL_FUNCTIONS = [
   { name: "search_pc_files", description: "Найти файлы на локальных дисках Windows по части имени. Только поиск, без изменения файлов.", parameters: { type: "object", properties: { query: { type: "string", description: "Часть имени файла, например резюме или договор" } }, required: ["query"] } },
   { name: "search_pc_folders", description: "Найти папки на локальных дисках Windows по точному имени.", parameters: { type: "object", properties: { name: { type: "string", description: "Имя папки, например 1" } }, required: ["name"] } },
   { name: "list_directory", description: "Показать содержимое указанной папки. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
-  { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
+  { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ из рабочих папок Cosmos. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
+  { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
   { name: "open_website", description: "Открыть обычный HTTP или HTTPS адрес в браузере по умолчанию. Не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный адрес сайта, начинающийся с https:// или http://" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
@@ -202,6 +225,7 @@ async function executeLocalFunction(name, args) {
   }
   if (name === "list_directory") {
     const target = safePath(args.path);
+    if (!isInsideSearchRoots(target)) throw new Error("Доступ разрешён только к рабочим папкам Cosmos.");
     const stat = await fs.promises.stat(target);
     if (!stat.isDirectory()) throw new Error("Указанный путь не является папкой.");
     const entries = await fs.promises.readdir(target, { withFileTypes: true });
@@ -212,6 +236,7 @@ async function executeLocalFunction(name, args) {
   }
   if (name === "read_text_file") {
     const target = safePath(args.path);
+    if (!isInsideSearchRoots(target)) throw new Error("Доступ разрешён только к рабочим папкам Cosmos.");
     const stat = await fs.promises.stat(target);
     if (!stat.isFile()) throw new Error("Указанный путь не является файлом.");
     const extension = path.extname(target).toLowerCase();
@@ -220,6 +245,15 @@ async function executeLocalFunction(name, args) {
     }
     if (stat.size > MAX_READ_BYTES) throw new Error("Файл больше 1 МБ.");
     return { path: target, bytes: stat.size, content: (await fs.promises.readFile(target, "utf8")).slice(0, MAX_TOOL_TEXT) };
+  }
+  if (name === "open_file") {
+    if (process.platform !== "win32") throw new Error("Открытие файлов доступно только в Windows.");
+    const target = safePath(args.path);
+    if (!isInsideSearchRoots(target)) throw new Error("Открывать можно только файлы из рабочих папок Cosmos.");
+    const stat = await fs.promises.stat(target);
+    if (!stat.isFile()) throw new Error("Указанный путь не является файлом.");
+    await launchDetached("explorer.exe", [target]);
+    return { success: true, path: target, message: "Документ открыт в приложении Windows по умолчанию." };
   }
   if (name === "open_application") {
     if (process.platform !== "win32") throw new Error("Открытие приложений доступно только в Windows.");
@@ -235,6 +269,7 @@ async function executeLocalFunction(name, args) {
     const extra = [];
     if (app === "explorer" && args.path) {
       const target = safePath(args.path);
+      if (!isInsideSearchRoots(target)) throw new Error("Проводник можно открывать только в рабочих папках Cosmos.");
       await fs.promises.access(target);
       extra.push(target);
     }
@@ -338,7 +373,7 @@ const server = http.createServer(async (req, res) => {
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
-    if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots() });
+    if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots(), searchRoots: searchRoots() });
     if (req.method === "GET" && url.pathname === "/api/list") {
       const target = safePath(url.searchParams.get("path") || "");
       const stat = await fs.promises.stat(target);
@@ -350,6 +385,15 @@ const server = http.createServer(async (req, res) => {
           bytes: entry.isFile() ? safeSize(full) : null };
       });
       return send(res, 200, { path: target, items, truncated: entries.length > MAX_RESULTS });
+    }
+    if (req.method === "POST" && url.pathname === "/api/open-file") {
+      const body = await readJson(req, 4000);
+      const target = safePath(body.path);
+      if (!isInsideSearchRoots(target)) return send(res, 403, { error: "Открывать можно только документы из рабочих папок Cosmos." });
+      const stat = await fs.promises.stat(target);
+      if (!stat.isFile()) return send(res, 400, { error: "Указанный путь не является файлом." });
+      await launchDetached("explorer.exe", [target]);
+      return send(res, 200, { ok: true, path: target, message: "Документ открыт." });
     }
     if (req.method === "GET" && url.pathname === "/api/search-folders") {
       const name = (url.searchParams.get("name") || "").trim();
@@ -363,6 +407,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/read") {
       const target = safePath(url.searchParams.get("path") || "");
+      if (!isInsideSearchRoots(target)) return send(res, 403, { error: "Чтение разрешено только в рабочих папках Cosmos." });
       const stat = await fs.promises.stat(target);
       if (!stat.isFile()) return send(res, 400, { error: "Путь не является файлом." });
       if (stat.size > MAX_READ_BYTES) return send(res, 413, { error: "Файл больше 1 МБ." });
