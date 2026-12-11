@@ -207,7 +207,7 @@ async function send(){
    const role=x.classList.contains("user")?"user":"assistant";
    let content=x.dataset.context??x.textContent;
    if(role==="assistant"&&content.startsWith("Действия:\n")&&content.includes("\n\n"))content=content.slice(content.indexOf("\n\n")+2);
-   return {role,content:String(content).slice(-12000)};
+   return {role,content:String(content).slice(-12000),...(x.dataset.functionsStateId?{functions_state_id:x.dataset.functionsStateId}: {})};
   });
   const history=[];let historyChars=0;
   for(let n=historyItems.length-1;n>=0;n--){
@@ -219,6 +219,7 @@ async function send(){
   const d=attachedImage?await api("/api/assistant/vision",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt,base64:attachedImage.base64,mime:attachedImage.mime,name:attachedImage.name})}):await api("/api/assistant/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:[{role:"system",content:system},...history]})});
   if(attachedImage){attachedImage=null;$("imageStatus").textContent="";}
   pending.dataset.context=d.text||"(Пустой ответ)";
+  if(d.functionsStateId)pending.dataset.functionsStateId=d.functionsStateId;
   const contextForHeader=String(d.text||"")+" "+JSON.stringify(d.actions||[]);
   const urlForHeader=contextForHeader.match(/https?:\/\/[^\s"<>]+/i);
   if(urlForHeader){try{$("domainStatus").textContent=new URL(urlForHeader[0]).hostname;setSession("Сессия активна","good")}catch{}}
