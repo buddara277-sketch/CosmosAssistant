@@ -4,65 +4,57 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Cosmos Assistant</title>
 <style>
-:root{color-scheme:light;font-family:Segoe UI,Arial,sans-serif;background:#fff;color:#111}
-*{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden}
-body{background-color:#fff;background-image:radial-gradient(circle,#111 1.15px,transparent 1.45px);background-size:19px 19px}
-button,input,select,textarea{font:inherit;color:#111}
-.shell{height:100dvh;max-width:1600px;margin:auto;padding:8px;display:flex;flex-direction:column;gap:7px}
-.top{height:24px;flex:none;display:flex;align-items:center;justify-content:space-between}
-.topright{display:flex;align-items:center;gap:9px}
-.status{display:flex;align-items:center;gap:7px;color:#333;font-size:13px}.status span:last-child{display:none}
-.dot{width:9px;height:9px;border-radius:50%;background:#777;box-shadow:0 0 0 3px #1112}
-.status.good .dot{background:#d71920;box-shadow:0 0 0 3px #d7192022}
-.status.bad .dot{background:#d71920;box-shadow:0 0 0 3px #d7192033}
-.gear{padding:5px 10px;background:#fff;border:1.5px solid #d71920;font-size:14px}
+:root{color-scheme:dark;font-family:Segoe UI,Arial,sans-serif;background:#000;color:#fff}
+*{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden}body{background:#000}
+button,input,select,textarea{font:inherit}
+.shell{height:100dvh;max-width:1600px;margin:auto;padding:3px;display:flex;flex-direction:column;gap:0}
+.top{display:none}.topright{display:flex;align-items:center;gap:9px}
+.status{position:absolute;z-index:4;top:12px;right:17px;display:flex;align-items:center;gap:7px;padding:4px 8px;background:#000;color:#fff;font-size:12px;font-weight:800;border:2px solid #fff;border-radius:8px}
+.status span:last-child{display:none}.dot{width:9px;height:9px;border-radius:50%;background:#888;box-shadow:0 0 0 3px #fff2}
+.status.good .dot{background:#20c060;box-shadow:0 0 0 3px #20c06033}.status.bad .dot{background:#f33;box-shadow:0 0 0 3px #f333}
+.gear{padding:5px 10px;background:#fff;color:#000;border:3px solid #000;font-size:14px;font-weight:800}
 .layout{flex:1;min-height:0;position:relative}
-.workspace{height:100%;display:flex;flex-direction:column;gap:8px;min-height:0;background:#fff;border:2px solid #d71920;border-radius:13px;padding:10px;box-shadow:0 8px 26px #0002}
-.chathead{height:34px;flex:none;display:flex;align-items:center;justify-content:flex-end}
-button{cursor:pointer;color:#111;border:1.5px solid #d71920;border-radius:8px;padding:8px 11px;background:#fff;font-weight:650;white-space:nowrap}
-button:hover{background:#ffe9e9;border-color:#a90008}
-button.secondary{background:#fff;border:1.5px solid #d71920}
-button:disabled{opacity:.5;cursor:wait}
-.voice{background:#fff;border:1.5px solid #d71920;padding:6px 12px}
-.voice.listening{background:#d71920;color:#fff;border-color:#a90008;animation:pulse 1.2s infinite}
-@keyframes pulse{50%{box-shadow:0 0 0 5px #d7192033}}
-.chat{flex:1;min-height:80px;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:3px 4px 9px}
-.msg{max-width:92%;padding:10px 13px;border:1.5px solid #d71920;border-radius:11px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;font-size:15px}
-.msg.user{align-self:flex-end;background:#111;color:#fff;border-color:#d71920}
-.msg.ai{align-self:flex-start;background:#fff;color:#111;border-color:#d71920}
+.workspace{height:100%;position:relative;display:flex;flex-direction:column;gap:8px;min-height:0;background:#000;border:3px solid #fff;border-radius:12px;padding:9px;box-shadow:none}
+.chathead{height:8px;flex:none;display:flex;align-items:center;justify-content:flex-end}
+button{cursor:pointer;color:#000;border:3px solid #000;border-radius:8px;padding:8px 11px;background:#fff;font-weight:800;white-space:nowrap}
+button:hover{background:#e8e8e8;border-color:#333}button.secondary{background:#fff;color:#000;border:3px solid #000}
+button:disabled{opacity:.5;cursor:wait}.voice{background:#fff;color:#000;border:3px solid #000;padding:6px 12px}
+.voice.listening{background:#fff;color:#000;border-color:#000;outline:2px solid #fff;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 5px #fff5}}
+.chat{flex:1;min-height:80px;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:32px 4px 9px;background:#000}
+.msg{max-width:92%;padding:10px 13px;border:3px solid #000;border-radius:11px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;font-size:16px;font-weight:800}
+.msg.user{align-self:flex-end;background:#000;color:#fff;border-color:#fff}
+.msg.ai{align-self:flex-start;background:#fff;color:#000;border-color:#000}
 .msg.resultMsg{width:min(100%,1000px);max-width:100%;white-space:normal}
-.resultTitle{font-weight:750;margin-bottom:8px}
-.resultItem{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid #d71920;font-size:14px}
-.resultPath{min-width:0;overflow-wrap:anywhere;color:#111}
-.resultItem button{font-size:13px;padding:6px 9px;flex:none}
+.resultTitle{font-weight:900;margin-bottom:8px}.resultItem{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-top:2px solid #000;font-size:14px;font-weight:800}
+.resultPath{min-width:0;overflow-wrap:anywhere;color:#000;font-weight:800}.resultItem button{font-size:13px;padding:6px 9px;flex:none}
 .compose{display:flex;gap:8px;align-items:stretch;flex:none}
-.compose textarea{resize:none;height:46px;min-height:46px;max-height:80px;flex:1;color:#111;border:1.5px solid #d71920;background:#fff;border-radius:8px;padding:10px;font-size:15px;outline:none}
-.compose textarea::placeholder,.toolrow input::placeholder,.field input::placeholder{color:#666}
-.compose textarea:focus,.toolrow input:focus,.field input:focus,.field select:focus{outline:2px solid #d7192033;outline-offset:1px}
-.compose button{width:49px;height:46px;min-width:49px;padding:0;display:grid;place-items:center;font-size:20px}.compose .voice,.compose .tts{font-size:20px}.compose .voice{background:#fff;border:1.5px solid #d71920}.compose .voice.listening{background:#d71920;color:#fff;border-color:#a90008;animation:pulse 1.2s infinite}.compose .tts.off{background:#fff;border:1.5px solid #d71920;color:#555}
-.tools{flex:none;border-top:1.5px solid #d71920;padding-top:8px;max-height:28vh;overflow:auto}
+.compose textarea{resize:none;height:48px;min-height:48px;max-height:80px;flex:1;color:#000;border:3px solid #000;background:#fff;border-radius:8px;padding:10px;font-size:16px;font-weight:800;outline:none}
+.compose textarea::placeholder,.toolrow input::placeholder,.field input::placeholder{color:#555;font-weight:700}
+.compose textarea:focus,.toolrow input:focus,.field input:focus,.field select:focus{outline:2px solid #fff;outline-offset:1px}
+.compose button{width:49px;height:48px;min-width:49px;padding:0;display:grid;place-items:center;font-size:20px}
+.compose .voice,.compose .tts{font-size:20px}.compose .voice{background:#fff;color:#000;border:3px solid #000}
+.compose .voice.listening{background:#fff;color:#000;border-color:#000}.compose .tts.off{background:#fff;border:3px solid #000;color:#000}
+.tools{flex:none;background:#000;color:#fff;border-top:2px solid #fff;padding:9px 4px 2px;max-height:28vh;overflow:auto}
 .tools-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px}
-.tools-head h2{font-size:14px;margin:0}.hint{font-size:12px;color:#444}
+.tools-head h2{font-size:15px;margin:0;color:#fff;font-weight:900}.hint{font-size:13px;color:#fff;font-weight:800}
 .rootrow,.toolrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:7px}
-.rootrow button,.toolrow button{font-size:13px;padding:7px 10px}
-.toolrow input{width:min(240px,36vw);padding:7px 10px;font-size:14px;color:#111;border:1.5px solid #d71920;background:#fff;border-radius:8px}
-.settings{display:none;position:absolute;z-index:5;right:4px;top:3px;width:min(390px,calc(100vw - 28px));max-height:calc(100% - 8px);overflow:auto;background:#fff;color:#111;border:2px solid #d71920;border-radius:12px;padding:13px;box-shadow:0 16px 50px #0003}
-.settings.open{display:block}
-.settings h2{font-size:16px;margin:0 0 9px}
-.field{margin:9px 0}.field label{display:block;color:#222;font-size:13px;margin-bottom:5px}
-.field input,.field select{width:100%;padding:9px;color:#111;border:1.5px solid #d71920;background:#fff;border-radius:8px;font-size:14px}
+.rootrow button,.toolrow button{font-size:13px;padding:7px 10px;background:#fff;color:#000;border:3px solid #fff;font-weight:800}
+.toolrow input{width:min(240px,36vw);padding:7px 10px;font-size:14px;color:#000;border:3px solid #fff;background:#fff;border-radius:8px;font-weight:800}
+.settings{display:none;position:absolute;z-index:5;right:4px;top:3px;width:min(390px,calc(100vw - 28px));max-height:calc(100% - 8px);overflow:auto;background:#fff;color:#000;border:3px solid #000;border-radius:12px;padding:13px;box-shadow:0 16px 50px #0008}
+.settings.open{display:block}.settings h2{font-size:16px;margin:0 0 9px;font-weight:900}
+.field{margin:9px 0}.field label{display:block;color:#000;font-size:13px;margin-bottom:5px;font-weight:800}
+.field input,.field select{width:100%;padding:9px;color:#000;border:3px solid #000;background:#fff;border-radius:8px;font-size:14px;font-weight:800}
 .actions{display:flex;gap:7px}.actions button{flex:1}
-.monitorrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:2px 0 7px}.monitorrow .hint{flex:1;min-width:190px}.monitorrow button{font-size:13px;padding:7px 10px}
-.modelstatus,.note{font-size:12px;color:#333;margin-top:8px}
-@media(max-width:650px){.shell{padding:5px}.workspace{padding:7px}.tools{max-height:32vh}.msg{max-width:98%}.resultItem{align-items:flex-start}.toolrow input{width:100%;flex:1}}
+.monitorrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:2px 0 7px}.monitorrow .hint{flex:1;min-width:190px}
+.monitorrow button{font-size:13px;padding:7px 10px;background:#fff;color:#000;border:3px solid #fff}
+.modelstatus,.note{font-size:12px;color:#000;margin-top:8px;font-weight:800}
+@media(max-width:650px){.shell{padding:2px}.workspace{padding:6px}.tools{max-height:32vh}.msg{max-width:98%}.resultItem{align-items:flex-start}.toolrow input{width:100%;flex:1}.status{top:8px;right:10px}}
 </style>
 </head>
 <body>
 <main class="shell">
-<header class="top">
- <div id="bridgeStatus" class="status"><span class="dot"></span><span id="statusText">Проверка Bridge…</span></div>
- 
-</header>
+<header class="top"></header>
 <div class="layout">
  <aside id="settings" class="settings">
   <h2>Подключение Cosmos Assistant</h2>
@@ -76,6 +68,7 @@ button:disabled{opacity:.5;cursor:wait}
   <div class="note">API-ключ не сохраняется на диск. После перезапуска Bridge его нужно ввести снова. Не отправляй ключ в чат и не добавляй в GitHub.</div>
  </aside>
  <section class="workspace">
+  <div id="bridgeStatus" class="status"><span class="dot"></span><span id="statusText">Проверка Bridge…</span></div>
   <div id="chat" class="chat"><div class="msg ai">Привет! Я Cosmos. Работаю с файлами и приложениями Windows, документами и презентациями, интернетом и активной вкладкой Edge: могу искать информацию, заполнять формы, управлять VK и Telegram и выполнять многошаговые задачи с подтверждением важных отправок.</div></div>
   <div class="compose"><textarea id="prompt" placeholder="Скажи или напиши команду…"></textarea><button id="voice" class="voice" title="Начать голосовой вызов" aria-label="Голосовой вызов">🎙</button><button id="ttsToggle" class="tts" title="Отключить озвучивание ответов" aria-label="Озвучивание ответов включено">🔊</button><button id="send" title="Отправить" aria-label="Отправить">➤</button></div>
   <section class="tools">
