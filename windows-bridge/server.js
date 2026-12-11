@@ -602,7 +602,7 @@ async function clickBrowserElement(site,text,confirmed) {
       return {ok:false,error:"Найдено несколько подходящих элементов.",diagnostic:{error:"AMBIGUOUS",wanted:norm(wanted),debugEnabled:!!debugEnabled,candidates,pairs}};
     }
     const selected=ranked[0],el=selected.el;
-    return {ok:true,href:el.tagName==="A"&&el.href?el.href:null,tag:el.tagName.toLowerCase(),text:(el.innerText||el.textContent||el.value||"").trim().slice(0,180),candidate:describe(selected,0,false)};
+    return {ok:true,href:el.tagName==="A"&&el.href?el.href:null,tag:el.tagName.toLowerCase(),text:(el.innerText||el.textContent||el.value||"").trim().slice(0,180),candidate:describe(selected,0,!!debugEnabled)};
   };
   const debugEnabled=process.env.COSMOS_BROWSER_DEBUG==="1";
   const inspected=await edgeEvaluate(target,"("+inspect.toString()+")("+JSON.stringify(label)+","+JSON.stringify(debugEnabled)+")");
@@ -633,6 +633,7 @@ async function clickBrowserElement(site,text,confirmed) {
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+")");
   if(!result||!result.ok)throw new Error(result&&result.error?result.error:"Не удалось нажать элемент.");
+  if(inspected.candidate)result.candidate=inspected.candidate;
   return result;
 }
 async function typeBrowserText(site,field,value) {
