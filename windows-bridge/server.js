@@ -266,7 +266,6 @@ function validatePublicUrl(input) {
 function normalizeAllowedUrl(input){return validatePublicUrl(input).href;}
 
 async function openBrowserSite(input) {
-async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
   const targetUrl = normalizeAllowedUrl(input);
   await fs.promises.mkdir(BROWSER_PROFILE_DIR, { recursive: true });
@@ -359,7 +358,6 @@ async function openBrowserUrl(input) {
 }
 
 function findGitProjectRoot(target) {
-function findGitProjectRoot(target) {
   let current = path.dirname(target);
   while (true) {
     if (!isInsideSearchRoots(current)) throw new Error("Путь находится вне рабочих папок Cosmos.");
@@ -423,7 +421,6 @@ async function activeSiteTarget(site) {
   const t=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];if(!t)throw new Error("Не найдена активная вкладка сайта: "+site+".");activeBrowserTargetId=t.id;return t;
 }
 
-async function clickBrowserElement(site,text,confirmed) {
 async function clickBrowserElement(site,text,confirmed) {
   const label=String(text||"").trim();
   if(!label||label.length>200) throw new Error("Укажи точную подпись элемента (до 200 символов).");
