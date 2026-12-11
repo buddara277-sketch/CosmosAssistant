@@ -132,10 +132,11 @@ async function checkNow() {
             updatedAt: run.updated_at || ""
           };
           if (run.status === "completed") {
-            if (state.initialized && (!previous || previous.status !== "completed")) {
-              await addEvent(run, repository);
-              newlyCompleted++;
-            }
+            const updated = Date.parse(run.updated_at || run.created_at || "");
+            const completedInWindow = Number.isFinite(updated) && Date.now() - updated <= 15 * 60 * 1000;
+            const hasDetails = state.events.some(event => String(event.id) === id);
+            if (completedInWindow && !hasDetails) await addEvent(run, repository);
+            if (state.initialized && (!previous || previous.status !== "completed")) newlyCompleted++;
           } else {
             activeRuns++;
           }
@@ -181,6 +182,14 @@ async function checkNow() {
 
 function status() {
   const runs = Object.values(state.runs);
+  const recentActivity = runs.filter(run => {
+    if (run.status !== "completed") return true;
+    const updated = Date.parse(run.updatedAt || run.createdAt || "");
+    return Number.isFinite(updated) && Date.now() - updated <= 15 * 60 * 1000;
+  }).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).map(run => {
+    const details = state.events.find(event => String(event.id) === String(run.id));
+    return { ...run, artifacts: details?.artifacts || [], logPath: details?.logPath || "", detailsError: details?.detailsError || "" };
+  });
   return {
     enabled: Boolean(state.enabled),
     initialized: Boolean(state.initialized),
@@ -190,6 +199,7 @@ function status() {
     lastError: state.lastError,
     repositoryCount: state.repositories.length,
     activeRuns: runs.filter(run => run.status !== "completed").length,
+    recentActivity,
     recentEvents: state.events.slice(0, 12),
     repositories: state.repositories
   };
