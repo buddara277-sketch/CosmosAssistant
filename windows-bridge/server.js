@@ -604,7 +604,13 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     el.click();return {ok:true,message:"Нажат элемент по свежему ref: "+label.slice(0,160)};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+(confirmed===true?"true":"false")+")");
-  if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось выполнить клик по ref.");
+  if(!result||!result.ok){
+    const message=result&&result.error||"Не удалось выполнить клик по ref.";
+    const error=new Error(message);
+    error.code=(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
+    error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};
+    throw error;
+  }
   browserSnapshots.delete(snapshotId);
   return result;
 }
@@ -625,7 +631,13 @@ async function typeBrowserRef(site,snapshotId,ref,value){
     return {ok:readBack===text,readBack,verified:readBack===text,message:readBack===text?"Текст введён и проверен чтением обратно.":"Значение после ввода не совпало."};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+JSON.stringify(content)+")");
-  if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось ввести текст по ref.");
+  if(!result||!result.ok){
+    const message=result&&result.error||"Не удалось ввести текст по ref.";
+    const error=new Error(message);
+    error.code=(/STALE_REF/.exec(message)||[])[0]||"REF_ACTION_ERROR";
+    error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};
+    throw error;
+  }
   browserSnapshots.delete(snapshotId);
   return result;
 }
