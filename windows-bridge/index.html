@@ -77,6 +77,14 @@ button:disabled{opacity:.5;cursor:wait}
   <section class="tools">
    <div class="tools-head"><h2>Рабочие папки и документы</h2><div style="display:flex;align-items:center;gap:8px"><span class="hint">Поиск только в выбранных папках</span><button id="settingsToggle" class="gear" title="Настройки подключения">⚙</button></div></div>
    <div id="workspaceRoots" class="rootrow"><span class="hint">Подключи Bridge, чтобы загрузить рабочие папки.</span></div>
+   <div class="rootrow" aria-label="Разрешённые сайты">
+    <span class="hint">Сайты:</span>
+    <button class="secondary" data-site="hh">hh.ru</button>
+    <button class="secondary" data-site="avito">Авито</button>
+    <button class="secondary" data-site="telegram">Telegram</button>
+    <button class="secondary" data-site="vk">VK</button>
+    <button class="secondary" data-site="github">GitHub</button>
+   </div>
    <div class="toolrow">
     <button id="findFolder" class="secondary">Найти папку «Ai»</button>
     <input id="fileQuery" placeholder="Название документа или часть имени…">
@@ -125,6 +133,15 @@ async function connectBridge(){
  finally{b.disabled=false;b.textContent="Подключить Bridge"}
 }
 $("connect").onclick=connectBridge;
+document.querySelectorAll("[data-site]").forEach(button=>{
+ button.onclick=async()=>{
+  if(!accessToken){addMessage("ai","Сначала подключи Bridge.");return}
+  button.disabled=true;
+  try{const d=await api("/api/browser/open",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({site:button.dataset.site})});addMessage("ai",d.message+"\\n"+d.url)}
+  catch(e){addMessage("ai","Не удалось открыть сайт: "+e.message)}
+  finally{button.disabled=false}
+ };
+});
 $("settingsToggle").onclick=()=>$("settings").classList.toggle("open");
 $("token").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();connectBridge()}});
 async function checkBridge(){try{const r=await fetch("/api/ping",{cache:"no-store"});const d=await r.json();setStatus(d.ok?"Bridge отвечает":"Bridge не отвечает",d.ok?"good":"bad")}catch(e){setStatus("Bridge не отвечает","bad")}}
@@ -137,7 +154,7 @@ async function send(){
  try{
   const cfg=await api("/api/assistant/config");if(!cfg.configured)throw Error("Сначала подключи ключ модели в настройках.");
   const history=[...$("chat").querySelectorAll(".msg:not(.resultMsg)")].filter(x=>x!==pending).slice(-16).map(x=>({role:x.classList.contains("user")?"user":"assistant",content:x.textContent}));
-  const system="Ты Cosmos Assistant — русскоязычный агент Windows. Рабочие папки ограничены каталогами рабочего пространства, которые доступны локальным инструментам. Используй инструменты, когда пользователь просит выполнить действие. Поиск папки не означает её открытие: для открытия используй open_folder. Для открытия найденного документа используй open_file. Не утверждай, что действие выполнено без успешного результата инструмента. Не пытайся выполнять команды PowerShell, CMD, удаление файлов, отправку сообщений, покупки, ввод паролей или обход CAPTCHA. Для сайтов пока доступно только открытие HTTP/HTTPS адреса, не клики и не заполнение форм. Для чтения текста используй read_text_file. Сообщай кратко о каждом выполненном действии.";
+  const system="Ты Cosmos Assistant — русскоязычный агент Windows. Рабочие папки ограничены каталогами рабочего пространства, которые доступны локальным инструментам. Используй инструменты, когда пользователь просит выполнить действие. Поиск папки не означает её открытие: для открытия используй open_folder. Для открытия найденного документа используй open_file. Не утверждай, что действие выполнено без успешного результата инструмента. Не пытайся выполнять команды PowerShell, CMD, удаление файлов, отправку сообщений, покупки, ввод паролей или обход CAPTCHA. Для сайтов доступно только открытие пяти разрешённых площадок (hh.ru, Авито, Telegram, ВКонтакте, GitHub) в отдельном постоянном профиле Edge Cosmos. Пока не нажимай кнопки, не заполняй формы и не отправляй сообщения; это будет добавлено отдельным этапом. Никогда не проси пользователя присылать пароли. Для чтения текста используй read_text_file. Сообщай кратко о каждом выполненном действии.";
   const d=await api("/api/assistant/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:[{role:"system",content:system},...history]})});
   const actions=(d.actions||[]).map(a=>(a.ok?"✓ ":"Не удалось: ")+a.summary).join("\n");
   pending.textContent=(actions?"Действия:\n"+actions+"\n\n":"")+(d.text||"(Пустой ответ)");
