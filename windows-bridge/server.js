@@ -38,6 +38,7 @@ function safeLogValue(value, key = "") {
   if (value == null || typeof value === "number" || typeof value === "boolean") return value;
   if (typeof value === "string") {
     if (/^(text|content|message|body|html|pageText)$/i.test(key)) return `[содержимое скрыто; ${value.length} символов]`;
+    if (/^(url|href)$/i.test(key)) { try { const url = new URL(value); for (const name of [...url.searchParams.keys()]) if (/token|key|auth|code|secret|signature|session|password/i.test(name)) url.searchParams.set(name, "[скрыто]"); return url.toString().slice(0, 1200); } catch {} }
     return value.slice(0, 1200);
   }
   if (Array.isArray(value)) return value.slice(0, 20).map(item => safeLogValue(item));
