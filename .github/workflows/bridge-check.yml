@@ -34,7 +34,7 @@ jobs:
           const fs = require('node:fs');
           const { spawnSync } = require('node:child_process');
           const html = fs.readFileSync('windows-bridge/index.html', 'utf8');
-          const scripts = [...html.matchAll(/<script\b[^>]*>([[\s\S]s[\s\S]S]*?)<[\s\S]/script>/gi)].map(match => match[1]).filter(x => x.trim());
+          const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(match => match[1]).filter(x => x.trim());
           if (!scripts.length) throw new Error('No inline scripts found');
           for (let i = 0; i < scripts.length; i++) {
             const file = '.bridge-inline-' + i + '.js';
