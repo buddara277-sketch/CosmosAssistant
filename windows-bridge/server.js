@@ -38,6 +38,7 @@ let modelConfig = { provider: "openrouter", model: "openrouter/free", apiKey: ""
 let gigaAccessToken = "";
 let gigaAccessTokenExpiresAt = 0;
 let activeBrowserTargetId = null;
+const browserSnapshots = new Map();
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 let token;
@@ -218,6 +219,10 @@ const LOCAL_FUNCTIONS = [
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
+  { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
+  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Проверяет сигнатуру, видимость и перекрытие в точке клика; после изменения DOM нужен новый снапшот. Для рискованных действий нужно подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "snapshotId", "ref", "confirmed"] } },
+  { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего снапшота и проверить значение чтением обратно.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
+  { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" } }, required: ["site", "key"] } },
   { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на любом открытом публичном сайте.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
   { name: "scroll_browser_page", description: "Прокрутить любую открытую страницу вверх или вниз для загрузки дополнительного динамического содержимого.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
   { name: "wait_browser_page", description: "Подождать загрузку динамического содержимого страницы и затем повторно прочитать её.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
@@ -466,6 +471,97 @@ async function edgeCommand(target,method,params={}) {
     ws.addEventListener("message",event=>{let packet;try{packet=JSON.parse(String(event.data));}catch{return;}if(packet.id!==id)return;clearTimeout(timer);ws.close();if(packet.error)return reject(new Error(packet.error.message||"Ошибка DevTools."));resolve(packet.result||{});});
     ws.addEventListener("error",()=>{clearTimeout(timer);reject(new Error("Не удалось подключиться к Edge."));});
   });
+}
+
+
+async function getBrowserSnapshot(site) {
+  const target=await activeSiteTarget(site||"current");
+  const collect=function(){
+    const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
+    const visible=function(el){const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.display!=="none"&&s.visibility!=="hidden"&&Number(s.opacity||1)>0&&r.width>0&&r.height>0;};
+    const selector="button,a,input,textarea,select,[role='button'],[role='link'],[role='tab'],[role='checkbox'],[role='radio'],[role='switch'],[role='menuitem'],[role='option'],[role='searchbox'],[contenteditable='true'],[tabindex]:not([tabindex='-1']),[onclick],[data-testid]";
+    const nodes=[...new Set(document.querySelectorAll(selector))].filter(visible).slice(0,250);
+    const pathOf=function(el){
+      if(el.id)return "#"+CSS.escape(el.id);
+      const parts=[];let n=el;
+      while(n&&n.nodeType===1&&n!==document.documentElement){
+        let part=n.tagName.toLowerCase(),parent=n.parentElement;
+        if(n.id){part+="#"+CSS.escape(n.id);parts.unshift(part);break;}
+        if(parent){const same=[...parent.children].filter(x=>x.tagName===n.tagName);if(same.length>1)part+=":nth-of-type("+(same.indexOf(n)+1)+")";}
+        parts.unshift(part);n=parent;
+      }
+      return parts.join(">");
+    };
+    return nodes.map(function(el,index){
+      const r=el.getBoundingClientRect(),labels=el.labels?[...el.labels].map(x=>norm(x.innerText)).filter(Boolean):[];
+      const type=(el.getAttribute("type")||"").toLowerCase();
+      return {index,selector:pathOf(el),tag:el.tagName.toLowerCase(),role:el.getAttribute("role")||"",text:norm(el.innerText||el.textContent||el.value),ariaLabel:norm(el.getAttribute("aria-label")),title:norm(el.getAttribute("title")),placeholder:norm(el.getAttribute("placeholder")),name:el.getAttribute("name")||"",type,value:("value" in el)?String(el.value||"").slice(0,300):null,checked:("checked" in el)?!!el.checked:null,disabled:!!el.disabled,readOnly:!!el.readOnly,labels,rect:{x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)},inViewport:r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight,signature:[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||""].join("|")};
+    });
+  };
+  const page=await edgeEvaluate(target,"("+collect.toString()+")()");
+  const snapshotId=crypto.randomUUID(),elements=(page||[]).map(function(item,i){return Object.assign({ref:"e"+(i+1)},item);});
+  browserSnapshots.set(snapshotId,{targetId:target.id,url:target.url,createdAt:Date.now(),elements});
+  for(const [id,snap] of browserSnapshots){if(Date.now()-snap.createdAt>120000)browserSnapshots.delete(id);}
+  return {snapshotId,url:target.url,count:elements.length,elements:elements.map(function(item){const copy=Object.assign({},item);delete copy.signature;return copy;}),message:"Создан свежий каталог интерактивных элементов. Ref действуют только для этого снапшота."};
+}
+function getSnapshotEntry(snapshotId,ref,target){
+  const snap=browserSnapshots.get(String(snapshotId||""));
+  if(!snap||Date.now()-snap.createdAt>120000)throw new Error("SNAPSHOT_EXPIRED: снапшот отсутствует или устарел. Создай новый.");
+  if(snap.targetId!==target.id||snap.url!==target.url)throw new Error("SNAPSHOT_STALE: вкладка изменилась. Создай новый снапшот.");
+  const item=snap.elements.find(function(x){return x.ref===String(ref||"");});
+  if(!item)throw new Error("REF_NOT_FOUND: ref отсутствует в этом снапшоте.");
+  return item;
+}
+async function clickBrowserRef(site,snapshotId,ref,confirmed){
+  const target=await activeSiteTarget(site||"current"),entry=getSnapshotEntry(snapshotId,ref,target);
+  const action=function(selector,signature,approved){
+    const el=document.querySelector(selector);
+    if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
+    const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
+    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||""].join("|");
+    if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура элемента изменилась. Создай новый снапшот."};
+    const s=getComputedStyle(el),r=el.getBoundingClientRect();
+    if(s.display==="none"||s.visibility==="hidden"||r.width<=0||r.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
+    const x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2)),top=document.elementFromPoint(x,y);
+    if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
+    const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
+    const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
+    if(risky&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
+    el.click();return {ok:true,message:"Нажат элемент по свежему ref: "+label.slice(0,160)};
+  };
+  const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+(confirmed===true?"true":"false")+")");
+  if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось выполнить клик по ref.");
+  browserSnapshots.delete(snapshotId);
+  return result;
+}
+async function typeBrowserRef(site,snapshotId,ref,value){
+  const target=await activeSiteTarget(site||"current"),entry=getSnapshotEntry(snapshotId,ref,target),content=String(value==null?"":value);
+  if(content.length>12000)throw new Error("Текст превышает 12000 символов.");
+  const action=function(selector,signature,text){
+    const el=document.querySelector(selector);if(!el)return {ok:false,error:"STALE_REF: поле исчезло."};
+    const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
+    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||""].join("|");
+    if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура поля изменилась. Создай новый снапшот."};
+    if(el.disabled||el.readOnly||el.getAttribute("aria-disabled")==="true")return {ok:false,error:"Поле недоступно для ввода."};
+    el.focus();
+    if(el.isContentEditable){el.textContent=text;el.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:text}));}
+    else {const proto=el.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,set=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(set)set.call(el,text);else el.value=text;el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));}
+    const readBack=String(el.isContentEditable?el.textContent:el.value==null?"":el.value);
+    return {ok:readBack===text,readBack,verified:readBack===text,message:readBack===text?"Текст введён и проверен чтением обратно.":"Значение после ввода не совпало."};
+  };
+  const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+JSON.stringify(content)+")");
+  if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось ввести текст по ref.");
+  browserSnapshots.delete(snapshotId);
+  return result;
+}
+async function pressBrowserKey(site,key){
+  const target=await activeSiteTarget(site||"current"),value=String(key||"").trim();
+  const keys={"Enter":{key:"Enter",code:"Enter",keyCode:13},"Tab":{key:"Tab",code:"Tab",keyCode:9},"Escape":{key:"Escape",code:"Escape",keyCode:27},"ArrowUp":{key:"ArrowUp",code:"ArrowUp",keyCode:38},"ArrowDown":{key:"ArrowDown",code:"ArrowDown",keyCode:40},"ArrowLeft":{key:"ArrowLeft",code:"ArrowLeft",keyCode:37},"ArrowRight":{key:"ArrowRight",code:"ArrowRight",keyCode:39},"Space":{key:" ",code:"Space",keyCode:32},"Ctrl+A":{key:"a",code:"KeyA",keyCode:65,modifiers:2}};
+  const spec=keys[value];if(!spec)throw new Error("Клавиша не разрешена. Используй Enter, Tab, Escape, стрелки, Space или Ctrl+A.");
+  await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
+  await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyUp"},spec));
+  browserSnapshots.clear();
+  return {success:true,key:value,message:"Клавиша "+value+" отправлена активному элементу страницы через DevTools."};
 }
 
 async function readActiveBrowserPage(site) {
@@ -962,6 +1058,10 @@ async function executeLocalFunction(name, args) {
     await launchDetached(executable, extra);
     return { success: true, message: "Запущено приложение: " + app };
   }
+  if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
+  if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,args.confirmed===true);
+  if (name === "type_browser_ref") return await typeBrowserRef(args.site,args.snapshotId,args.ref,args.text);
+  if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key);
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
   if (name === "scroll_browser_page") return await scrollBrowserPage(args.site || "current", args.direction, args.pixels);
   if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
@@ -1116,7 +1216,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.8",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.9",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
