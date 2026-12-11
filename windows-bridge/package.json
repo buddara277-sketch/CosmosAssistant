@@ -5,7 +5,7 @@
   "description": "Local Windows bridge for Cosmos Assistant",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node --use-system-ca server.js"
   },
   "engines": {
     "node": ">=20"
