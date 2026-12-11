@@ -520,8 +520,123 @@ async function controlBrowserMedia(site,mode) {
 
 
 
-function decodeHtml(v){return String(v||"").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">");}
-async function searchInternet(query){const q=String(query||"").trim();if(!q||q.length>300)throw new Error("Поисковый запрос должен содержать от 1 до 300 символов.");const r=await fetch("https://html.duckduckgo.com/html/?q="+encodeURIComponent(q),{headers:{"User-Agent":"Mozilla/5.0 Chrome/120 Safari/537.36"},signal:AbortSignal.timeout(25000)});if(!r.ok)throw new Error("Поиск вернул HTTP "+r.status);const html=(await r.text()).slice(0,1200000),out=[],re=/<a[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;for(const m of html.matchAll(re)){let href=decodeHtml(m[1]),title=decodeHtml(m[2].replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim());try{const u=new URL(href,"https://duckduckgo.com");if(u.hostname.includes("duckduckgo.com")&&u.searchParams.has("uddg"))href=u.searchParams.get("uddg");const valid=validatePublicUrl(href);if(title&&!out.some(x=>x.url===valid.href))out.push({title,url:valid.href});}catch{}if(out.length>=12)break;}return {query:q,results:out,message:out.length?"Найдены веб-результаты; открой первоисточники для проверки.":"Поисковая система не вернула распознаваемые результаты."};}
+function decodeHtml(value) {
+  return String(value || "")
+    .replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&nbsp;/gi, " ")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
+}
+
+function stripSearchMarkup(value) {
+  return decodeHtml(String(value || "").replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " "))
+    .replace(/\s+/g, " ").trim();
+}
+
+function searchAnchorAttributes(tag) {
+  const attrs = {};
+  for (const match of tag.matchAll(/([a-z_:][-a-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+    attrs[match[1].toLowerCase()] = decodeHtml(match[2] ?? match[3] ?? match[4] ?? "");
+  }
+  return attrs;
+}
+
+function extractSearchResults(html, engine) {
+  const candidates = [];
+  if (engine === "duckduckgo") {
+    const re = /<a\b[^>]*>[\s\S]*?<\/a>/gi;
+    for (const match of html.matchAll(re)) {
+      const tag = match[0], attrs = searchAnchorAttributes(tag);
+      if (!/(^|\s)result__a(\s|$)/i.test(attrs.class || "")) continue;
+      const title = stripSearchMarkup(tag.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>\s*$/i, ""));
+      if (attrs.href && title) candidates.push({ href: attrs.href, title });
+    }
+  } else if (engine === "bing") {
+    const blocks = html.match(/<li\b[^>]*class=["'][^"']*\bb_algo\b[^"']*["'][\s\S]*?<\/li>/gi) || [];
+    for (const block of blocks) {
+      const match = block.match(/<h2\b[^>]*>\s*<a\b[^>]*>[\s\S]*?<\/a>/i);
+      if (!match) continue;
+      const anchor = match[0].match(/<a\b[^>]*>/i)?.[0] || "";
+      const attrs = searchAnchorAttributes(anchor);
+      const title = stripSearchMarkup(match[0].replace(/^<h2\b[^>]*>\s*<a\b[^>]*>/i, "").replace(/<\/a>[\s\S]*$/i, ""));
+      if (attrs.href && title) candidates.push({ href: attrs.href, title });
+    }
+  }
+
+  const results = [];
+  for (const item of candidates) {
+    try {
+      let href = item.href;
+      const parsed = new URL(href, engine === "bing" ? "https://www.bing.com" : "https://duckduckgo.com");
+      if (engine === "duckduckgo" && /(^|\.)duckduckgo\.com$/i.test(parsed.hostname) && parsed.searchParams.has("uddg")) {
+        href = parsed.searchParams.get("uddg");
+      }
+      const valid = validatePublicUrl(href);
+      if (!results.some(result => result.url === valid.href)) results.push({ title: item.title, url: valid.href });
+      if (results.length >= 12) break;
+    } catch {}
+  }
+  return results;
+}
+
+async function searchInternet(query) {
+  const q = String(query || "").trim();
+  if (!q || q.length > 300) throw new Error("Поисковый запрос должен содержать от 1 до 300 символов.");
+
+  const engines = [
+    { name: "duckduckgo", url: "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(q) },
+    { name: "bing", url: "https://www.bing.com/search?q=" + encodeURIComponent(q) }
+  ];
+  const diagnostics = [];
+
+  for (const engine of engines) {
+    try {
+      const response = await fetch(engine.url, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8"
+        },
+        redirect: "follow",
+        signal: AbortSignal.timeout(20000)
+      });
+      const html = (await response.text()).slice(0, 1500000);
+      const challenge = /captcha|unusual traffic|automated queries|verify you are human|вы не робот/i.test(html.slice(0, 30000));
+      diagnostics.push({
+        engine: engine.name,
+        status: response.status,
+        finalUrl: response.url,
+        bytes: Buffer.byteLength(html),
+        challenge
+      });
+      if (!response.ok || challenge) continue;
+
+      const results = extractSearchResults(html, engine.name);
+      if (results.length) {
+        return {
+          query: q,
+          searchEngine: engine.name,
+          results,
+          diagnostics,
+          message: "Найдены веб-результаты; проверь первоисточники перед использованием."
+        };
+      }
+    } catch (error) {
+      diagnostics.push({
+        engine: engine.name,
+        error: String(error?.name || "Error") + ": " + String(error?.message || error).slice(0, 240)
+      });
+    }
+  }
+
+  return {
+    query: q,
+    results: [],
+    diagnostics,
+    message: "Поисковые источники не вернули распознаваемые результаты. Проверь статус, перенаправление и доступность сети."
+  };
+}
 async function runPowerShellTask(script,payload){if(process.platform!=="win32")throw new Error("Office-действия доступны только в Windows.");const id=crypto.randomUUID(),sp=path.join(DATA_DIR,"task-"+id+".ps1"),pp=path.join(DATA_DIR,"task-"+id+".json");await fs.promises.writeFile(sp,script,{encoding:"utf8",flag:"wx"});await fs.promises.writeFile(pp,JSON.stringify(payload),{encoding:"utf8",flag:"wx"});try{const out=await new Promise((resolve,reject)=>{const c=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass","-File",sp,pp],{windowsHide:true});let stdout="",stderr="",done=false;const timer=setTimeout(()=>{if(!done){done=true;c.kill();reject(new Error("Office не завершил задачу за 120 секунд."));}},120000);c.stdout.on("data",x=>stdout+=x.toString("utf8"));c.stderr.on("data",x=>stderr+=x.toString("utf8"));c.on("error",e=>{if(!done){done=true;clearTimeout(timer);reject(e);}});c.on("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0)return reject(new Error((stderr||stdout||"Ошибка PowerShell").trim().slice(0,2000)));resolve(stdout.trim());});});const line=out.split(/\r?\n/).filter(Boolean).pop();return JSON.parse(line.replace(/^\uFEFF/,""));}finally{await fs.promises.rm(sp,{force:true}).catch(()=>{});await fs.promises.rm(pp,{force:true}).catch(()=>{});}}
 async function prepareWorkingOutput(inputPath,exts){const target=safePath(inputPath),ext=path.extname(target).toLowerCase();if(!exts.includes(ext))throw new Error("Формат должен быть: "+exts.join(", "));const parent=path.dirname(target);if(!isInsideSearchRoots(parent))throw new Error("Путь должен находиться в рабочей папке Cosmos.");await fs.promises.mkdir(parent,{recursive:true});if(!isInsideSearchRoots(await fs.promises.realpath(parent)))throw new Error("Папка назначения вне рабочих каталогов.");let backupPath=null;try{const st=await fs.promises.lstat(target);if(st.isSymbolicLink()||!st.isFile())throw new Error("Целевой путь не является обычным файлом.");const dir=path.join(DATA_DIR,"backups");await fs.promises.mkdir(dir,{recursive:true});backupPath=path.join(dir,Date.now()+"-"+crypto.randomUUID().slice(0,8)+"-"+path.basename(target)+".bak");await fs.promises.copyFile(target,backupPath);}catch(e){if(e.code!=="ENOENT")throw e;}return {target,ext,backupPath};}
 const READ_OFFICE_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop'\n$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json\n$ext=[IO.Path]::GetExtension($p.path).ToLowerInvariant();$text=''\nswitch($ext){\n {$_ -in '.docx','.doc','.rtf','.pdf'} {$app=New-Object -ComObject Word.Application;try{$app.Visible=$false;$app.DisplayAlerts=0;$doc=$app.Documents.Open($p.path,$false,$true,$false);$text=$doc.Content.Text;$doc.Close($false)}finally{$app.Quit()}}\n {$_ -in '.pptx','.ppt'} {$app=New-Object -ComObject PowerPoint.Application;try{$pres=$app.Presentations.Open($p.path,$true,$false,$false);$list=New-Object System.Collections.Generic.List[string];foreach($slide in $pres.Slides){$list.Add('СЛАЙД '+$slide.SlideNumber);foreach($shape in $slide.Shapes){try{if($shape.HasTextFrame -and $shape.TextFrame.HasText){$list.Add($shape.TextFrame.TextRange.Text)}}catch{}}};$text=$list -join [Environment]::NewLine;$pres.Close()}finally{$app.Quit()}}\n {$_ -in '.xlsx','.xls'} {$app=New-Object -ComObject Excel.Application;try{$app.Visible=$false;$app.DisplayAlerts=$false;$book=$app.Workbooks.Open($p.path,0,$true);$list=New-Object System.Collections.Generic.List[string];foreach($sheet in $book.Worksheets){$list.Add('ЛИСТ '+$sheet.Name);$used=$sheet.UsedRange;for($r=1;$r -le [Math]::Min($used.Rows.Count,200);$r++){$row=New-Object System.Collections.Generic.List[string];for($c=1;$c -le [Math]::Min($used.Columns.Count,30);$c++){$v=[string]$used.Cells.Item($r,$c).Text;if($v){$row.Add($v)}};if($row.Count){$list.Add($row -join ' | ')}}};$text=$list -join [Environment]::NewLine;$book.Close($false)}finally{$app.Quit()}}\n default{throw 'Формат не поддерживается.'}\n}\n[Console]::WriteLine((ConvertTo-Json -Compress @{path=$p.path;content=$text.Substring(0,[Math]::Min($text.Length,45000))}))";
