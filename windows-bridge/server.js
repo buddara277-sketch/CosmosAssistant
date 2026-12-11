@@ -1192,6 +1192,29 @@ async function executeLocalFunction(name, args) {
   throw new Error("Инструмент не разрешён: " + name);
 }
 
+async function saveGeneratedImagesFromText(content) {
+  if (modelConfig.provider !== "gigachat") return [];
+  const ids = [...String(content || "").matchAll(/<img\\b[^>]*\\bsrc=["']([0-9a-f-]{36})["'][^>]*>/gi)].map(match => match[1]);
+  if (!ids.length) return [];
+  const directory = path.join(DATA_DIR, "generated");
+  await fs.promises.mkdir(directory, { recursive: true });
+  const authorization = await providerAuthorization("gigachat");
+  const saved = [];
+  for (const id of ids.slice(0, 4)) {
+    const response = await fetch(providerUrl("gigachat", "/files/" + id + "/content"), { headers: { Authorization: authorization, Accept: "image/png, image/jpeg" }, signal: AbortSignal.timeout(90000) });
+    if (!response.ok) throw new Error("GigaChat не смог скачать созданное изображение: HTTP " + response.status);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (!bytes.length || bytes.length > 20 * 1024 * 1024) throw new Error("Созданное изображение пустое или превышает 20 МБ.");
+    const mime = response.headers.get("content-type") || "image/png";
+    const extension = /jpe?g/i.test(mime) ? "jpg" : "png";
+    const name = crypto.randomUUID() + "." + extension;
+    await fs.promises.writeFile(path.join(directory, name), bytes, { flag: "wx" });
+    saved.push({ name, mime: extension === "jpg" ? "image/jpeg" : "image/png" });
+    addDiagnosticLog("image_generated", { file: name, bytes: bytes.length, mime });
+  }
+  return saved;
+}
+
 async function requestProvider(messages, includeFunctions) {
   const authorization = await providerAuthorization(modelConfig.provider);
   const headers = { Authorization: authorization, "Content-Type": "application/json" };
@@ -1199,7 +1222,7 @@ async function requestProvider(messages, includeFunctions) {
   const payload = { model: modelConfig.model, messages, temperature: 0.3, stream: false };
   if (includeFunctions) {
     if (modelConfig.provider === "gigachat") {
-      payload.functions = LOCAL_FUNCTIONS;
+      payload.functions = [{ name: "text2image" }, ...LOCAL_FUNCTIONS];
       payload.function_call = "auto";
     } else {
       payload.tools = LOCAL_FUNCTIONS.map(fn => ({ type: "function", function: fn }));
@@ -1254,7 +1277,9 @@ async function runAssistantTurn(messages) {
     const call = modernCall ? modernCall.function : message.function_call;
     const callName = call?.name;
     if (!callName || (!modernCall && choice?.finish_reason !== "function_call") || (modernCall && choice?.finish_reason !== "tool_calls")) {
-      return { text: message.content || "", model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
+      const images = await saveGeneratedImagesFromText(message.content || "");
+      const cleanText = String(message.content || "").replace(/<img\\b[^>]*\\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
+      return { text: cleanText, images, model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
     }
     let args = call.arguments || {};
     if (typeof args === "string") {
@@ -1321,8 +1346,11 @@ async function runAssistantTurn(messages) {
     totalUsage.prompt_tokens += Number(finalUsage.prompt_tokens || 0);
     totalUsage.completion_tokens += Number(finalUsage.completion_tokens || 0);
     totalUsage.total_tokens += Number(finalUsage.total_tokens || 0);
+    const finalImages = await saveGeneratedImagesFromText(finalMessage.content || "");
+    const finalText = String(finalMessage.content || fallbackFromTrace(actions)).replace(/<img\\b[^>]*\\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
     return {
-      text: (finalMessage.content || fallbackFromTrace(actions)) + (stopReason ? "\n\n" + stopReason : ""),
+      text: finalText + (stopReason ? "\n\n" + stopReason : ""),
+      images: finalImages,
       model: finalData.model || modelConfig.model,
       usage: totalUsage,
       provider: modelConfig.provider,
@@ -1385,6 +1413,14 @@ const server = http.createServer(async (req, res) => {
         addDiagnosticLog("confirmed_action_error", { tool: pending.name, confirmationId: id, durationMs: Date.now() - startedAt, error: error.message || "Ошибка подтверждённого действия.", code: error.code || "CONFIRMED_ACTION_ERROR" });
         return send(res, 400, { error: error.message || "Не удалось выполнить подтверждённое действие." });
       }
+    }
+    if (req.method === "GET" && url.pathname === "/api/assistant/generated-image") {
+      const name = String(url.searchParams.get("name") || "");
+      if (!/^[0-9a-f-]{36}\\.(?:png|jpg)$/.test(name)) return send(res, 400, { error: "Некорректное имя изображения." });
+      const target = path.join(DATA_DIR, "generated", name);
+      const bytes = await fs.promises.readFile(target);
+      res.writeHead(200, { "content-type": name.endsWith(".jpg") ? "image/jpeg" : "image/png", "content-length": bytes.length, "cache-control": "private, no-store", "x-content-type-options": "nosniff" });
+      return res.end(bytes);
     }
     if (req.method === "GET" && url.pathname === "/api/assistant/logs") {
       return send(res, 200, { entries: diagnosticLogs.slice(-200), limit: DIAGNOSTIC_LOG_LIMIT, balance: { available: false, message: "Остаток квоты не предоставляется доступным API-методом." } });
