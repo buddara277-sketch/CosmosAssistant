@@ -107,7 +107,7 @@ function persistChat(){
  try{
   const items=[...$("chat").querySelectorAll(".msg:not(.resultMsg)")].slice(-40).map(el=>{
    let content=String(el.dataset.context??el.textContent??"").slice(-12000);
-   content=content.replace(/(Bearer\\s+)[A-Za-z0-9._-]+/gi,"$1[скрыто]").replace(/((?:api[_-]?key|password|пароль)\\s*[:=]\\s*)[^\\s,;]+/gi,"$1[скрыто]");
+   content=content.replace(/(Bearer\s+)[A-Za-z0-9._-]+/gi,"$1[скрыто]").replace(/((?:api[_-]?key|password|пароль)\s*[:=]\s*)[^\s,;]+/gi,"$1[скрыто]");
    return {role:el.classList.contains("user")?"user":"ai",content,functionsStateId:el.dataset.functionsStateId||""};
   });
   localStorage.setItem(CHAT_STORAGE_KEY,JSON.stringify(items));
