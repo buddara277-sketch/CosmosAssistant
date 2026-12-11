@@ -212,7 +212,7 @@ const LOCAL_FUNCTIONS = [
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
   { name: "read_browser_page", description: "Прочитать заголовок, адрес и видимый текст вкладки Microsoft Edge на выбранном разрешённом сайте. Только чтение: не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { site: { type: "string", enum: ["hh", "avito", "telegram", "vk", "github"], description: "Сайт, открытую вкладку которого нужно прочитать" } }, required: ["site"] } },
   { name: "open_browser_url", description: "Открыть конкретную ссылку на одном из разрешённых сайтов в соответствующей вкладке Edge. Разрешена только навигация по URL, без нажатия кнопок и отправки форм.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная ссылка на вакансию или страницу на hh.ru либо avito.ru" } }, required: ["url"] } },
-  { name: "open_website", description: "Открыть сайт в постоянном отдельном профиле Microsoft Edge Cosmos. Разрешены только hh.ru, avito.ru, Telegram, vk.com и github.com. Авторизация пользователя сохраняется в профиле. Пока только открывает сайт, не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { url: { type: "string", description: "Адрес одного из пяти разрешённых сайтов" } }, required: ["url"] } },
+  { name: "open_website", description: "Открыть сайт в постоянном отдельном профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, обязательно используй существующую вкладку и перейди в ней по адресу; не создавай новое окно или вкладку. Разрешены только hh.ru, avito.ru, Telegram, vk.com и github.com. Авторизация пользователя сохраняется в профиле. Не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { url: { type: "string", description: "Адрес одного из пяти разрешённых сайтов" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
 
@@ -251,21 +251,32 @@ function normalizeAllowedUrl(input) {
 
 async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
-  const target = normalizeAllowedUrl(input);
+  const targetUrl = normalizeAllowedUrl(input);
   await fs.promises.mkdir(BROWSER_PROFILE_DIR, { recursive: true });
+
+  // Reuse an existing CDP page so repeated searches do not create new tabs/windows.
+  let existing = [];
+  try { existing = await edgeTargets(); } catch {}
+  if (existing.length) {
+    const target = existing[0];
+    await edgeEvaluate(target, "location.href = " + JSON.stringify(targetUrl));
+    return {
+      success: true, url: targetUrl, reusedTab: true, profile: BROWSER_PROFILE_DIR,
+      message: "Переход выполнен в уже открытой вкладке Edge Cosmos. Новая вкладка не создавалась."
+    };
+  }
+
   const edge = findEdgeExecutable();
   await launchDetached(edge, [
     "--user-data-dir=" + BROWSER_PROFILE_DIR,
     "--remote-debugging-port=9222",
     "--no-first-run",
     "--no-default-browser-check",
-    target
+    targetUrl
   ]);
   return {
-    success: true,
-    url: target,
-    profile: BROWSER_PROFILE_DIR,
-    message: "Сайт открыт в отдельном профиле Edge Cosmos. Авторизация сохраняется в этом профиле."
+    success: true, url: targetUrl, reusedTab: false, profile: BROWSER_PROFILE_DIR,
+    message: "Edge Cosmos запущен с одной вкладкой. Последующие переходы будут использовать её."
   };
 }
 
@@ -325,8 +336,16 @@ async function readActiveBrowserPage(site) {
   if (!matches.length) throw new Error(`Не найдена открытая вкладка выбранного сайта: ${site}.`);
 
   const target = matches[0];
-  const page = await edgeEvaluate(target, "({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title && /^https?:/.test(a.url)).slice(0,100)})");
-  if (!page || !page.text) throw new Error("Страница открыта, но её текст пока недоступен.");
+  const expression = "({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title && /^https?:/.test(a.url)).slice(0,100)})";
+  let page = null;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    page = await edgeEvaluate(target, expression);
+    if (page && page.text && page.text.trim().length > 30) break;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  if (!page || !page.text || page.text.trim().length <= 30) {
+    throw new Error("Страница открыта, но текст не появился за 10 секунд. Возможно, сайт ещё загружается, показывает проверку или требует авторизации.");
+  }
   return { ...page, text: page.text.slice(0, 20000), links: (page.links || []).slice(0, 100), message: "Текст страницы и ссылки прочитаны. Никакие кнопки не нажимались, формы не отправлялись." };
 }
 
