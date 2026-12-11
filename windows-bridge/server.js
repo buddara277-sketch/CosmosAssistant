@@ -566,34 +566,43 @@ async function activeSiteTarget(site) {
 
 async function clickBrowserElement(site,text,confirmed) {
   const label=String(text||"").trim();
-  if(!label||label.length>200) throw new Error("Укажи точную подпись элемента (до 200 символов).");
+  if(!label||label.length>200) throw new Error("Укажи подпись или часть текста элемента (до 200 символов).");
   const target=await activeSiteTarget(site);
   const inspect=function(wanted) {
-    const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
-    const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit']")].filter(visible);
-    const found=nodes.filter(el=>[el.innerText,el.getAttribute("aria-label"),el.getAttribute("title"),el.value].some(v=>norm(v)===norm(wanted)));
-    if(!found.length)return {ok:false,error:"Не найден видимый элемент с точной подписью: "+wanted};
-    if(found.length>1)return {ok:false,error:"Найдено несколько совпадений; уточни подпись."};
-    const el=found[0];return {ok:true,href:el.tagName==="A"&&el.href?el.href:null};
+    const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
+    const ranked=nodes.map(el=>{
+      const names=[el.innerText,el.textContent,el.getAttribute("aria-label"),el.getAttribute("title"),el.getAttribute("alt"),el.value].filter(Boolean).map(norm);
+      const exact=names.some(v=>v===norm(wanted)),partial=names.some(v=>v.includes(norm(wanted)));
+      return {el,score:exact?100:partial?60:0,names};
+    }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
+    if(!ranked.length)return {ok:false,error:"Не найден элемент. Видимые доступные элементы: "+JSON.stringify(nodes.slice(0,15).map(el=>({tag:el.tagName.toLowerCase(),role:el.getAttribute("role")||"",text:(el.innerText||el.textContent||"").trim().slice(0,100),ariaLabel:el.getAttribute("aria-label")||"",title:el.getAttribute("title")||""})))};
+    if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"Найдено несколько подходящих элементов: "+JSON.stringify(ranked.slice(0,8).map(x=>x.names))};
+    const el=ranked[0].el;
+    return {ok:true,href:el.tagName==="A"&&el.href?el.href:null,tag:el.tagName.toLowerCase(),text:(el.innerText||el.textContent||el.value||"").trim().slice(0,180)};
   };
   const inspected=await edgeEvaluate(target,"("+inspect.toString()+")("+JSON.stringify(label)+")");
   if(!inspected||!inspected.ok)throw new Error(inspected&&inspected.error||"Не удалось найти элемент.");
   const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
   const action=function(wanted,approved,expectedHref) {
-    const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
-    const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit']")].filter(visible);
-    const found=nodes.filter(el=>[el.innerText,el.getAttribute("aria-label"),el.getAttribute("title"),el.value].some(v=>norm(v)===norm(wanted)));
-    if(!found.length)return {ok:false,error:"Элемент исчез до нажатия; обнови страницу и повтори."};
-    if(found.length>1)return {ok:false,error:"Найдено несколько совпадений; уточни подпись."};
-    const el=found[0],txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
+    const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
+    const ranked=nodes.map(el=>{
+      const names=[el.innerText,el.textContent,el.getAttribute("aria-label"),el.getAttribute("title"),el.getAttribute("alt"),el.value].filter(Boolean).map(norm);
+      const exact=names.some(v=>v===norm(wanted)),partial=names.some(v=>v.includes(norm(wanted)));
+      return {el,score:exact?100:partial?60:0};
+    }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
+    if(!ranked.length)return {ok:false,error:"Элемент исчез до нажатия; обнови страницу и повтори."};
+    if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"После повторной проверки найдено несколько элементов; нажатие отменено."};
+    const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
     const risky=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|применить|подтверд|заказать|сохран|завершить|send|publish|delete|remove|buy|pay|checkout|apply|submit|confirm|save)/i.test(txt);
     const submit=el.matches("input[type='submit'],button[type='submit']");
     if((risky||submit)&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&expectedHref)el.target="_self";
-    el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180)};
+    el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180),href:expectedHref||null};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+")");
   if(!result||!result.ok)throw new Error(result&&result.error?result.error:"Не удалось нажать элемент.");
