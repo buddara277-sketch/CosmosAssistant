@@ -198,6 +198,7 @@ const LOCAL_FUNCTIONS = [
   { name: "list_directory", description: "Показать содержимое указанной папки. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
   { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ из рабочих папок Cosmos. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
+  { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
   { name: "open_website", description: "Открыть обычный HTTP или HTTPS адрес в браузере по умолчанию. Не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный адрес сайта, начинающийся с https:// или http://" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
@@ -254,6 +255,15 @@ async function executeLocalFunction(name, args) {
     if (!stat.isFile()) throw new Error("Указанный путь не является файлом.");
     await launchDetached("explorer.exe", [target]);
     return { success: true, path: target, message: "Документ открыт в приложении Windows по умолчанию." };
+  }
+  if (name === "open_folder") {
+    if (process.platform !== "win32") throw new Error("Открытие папок доступно только в Windows.");
+    const target = safePath(args.path);
+    if (!isInsideSearchRoots(target)) throw new Error("Открывать можно только папки из рабочих папок Cosmos.");
+    const stat = await fs.promises.stat(target);
+    if (!stat.isDirectory()) throw new Error("Указанный путь не является папкой.");
+    await launchDetached("explorer.exe", [target]);
+    return { success: true, path: target, message: "Папка открыта в Проводнике." };
   }
   if (name === "open_application") {
     if (process.platform !== "win32") throw new Error("Открытие приложений доступно только в Windows.");
@@ -385,6 +395,15 @@ const server = http.createServer(async (req, res) => {
           bytes: entry.isFile() ? safeSize(full) : null };
       });
       return send(res, 200, { path: target, items, truncated: entries.length > MAX_RESULTS });
+    }
+    if (req.method === "POST" && url.pathname === "/api/open-folder") {
+      const body = await readJson(req, 4000);
+      const target = safePath(body.path);
+      if (!isInsideSearchRoots(target)) return send(res, 403, { error: "Открывать можно только папки из рабочих папок Cosmos." });
+      const stat = await fs.promises.stat(target);
+      if (!stat.isDirectory()) return send(res, 400, { error: "Указанный путь не является папкой." });
+      await launchDetached("explorer.exe", [target]);
+      return send(res, 200, { ok: true, path: target, message: "Папка открыта." });
     }
     if (req.method === "POST" && url.pathname === "/api/open-file") {
       const body = await readJson(req, 4000);
