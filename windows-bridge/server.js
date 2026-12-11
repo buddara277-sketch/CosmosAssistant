@@ -1384,6 +1384,39 @@ const server = http.createServer(async (req, res) => {
   if (!authorized(req)) return send(res, 401, { error: "Требуется локальный токен доступа." });
 
   try {
+    if (req.method === "POST" && url.pathname === "/api/assistant/vision") {
+      if (modelConfig.provider !== "gigachat") return send(res, 400, { error: "Анализ изображений сейчас поддерживается через подключённый GigaChat." });
+      if (!modelConfig.apiKey) return send(res, 400, { error: "Сначала подключи GigaChat в настройках." });
+      const body = await readJson(req, 22 * 1024 * 1024);
+      const mime = String(body.mime || "").toLowerCase();
+      if (!["image/jpeg", "image/png", "image/tiff", "image/bmp"].includes(mime)) return send(res, 400, { error: "Поддерживаются JPG, PNG, TIFF и BMP." });
+      const base64 = String(body.base64 || "").replace(/^data:[^;]+;base64,/, "");
+      if (!base64 || base64.length > 21 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return send(res, 400, { error: "Некорректное изображение или слишком большой файл." });
+      const bytes = Buffer.from(base64, "base64");
+      if (!bytes.length || bytes.length > 15 * 1024 * 1024) return send(res, 413, { error: "Размер изображения должен быть не больше 15 МБ." });
+      const prompt = String(body.prompt || "Проанализируй изображение подробно.").trim().slice(0, 12000);
+      const authorization = await providerAuthorization("gigachat");
+      const form = new FormData();
+      form.append("file", new Blob([bytes], { type: mime }), String(body.name || "image").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100));
+      form.append("purpose", "general");
+      const uploadStarted = Date.now();
+      const uploadResponse = await fetch(providerUrl("gigachat", "/files"), { method: "POST", headers: { Authorization: authorization }, body: form, signal: AbortSignal.timeout(90000) });
+      const uploaded = await uploadResponse.json().catch(() => ({}));
+      if (!uploadResponse.ok || !uploaded.id) throw new Error(uploaded.message || uploaded.error?.message || ("Не удалось загрузить изображение в GigaChat: HTTP " + uploadResponse.status));
+      addDiagnosticLog("vision_upload", { fileId: uploaded.id, bytes: bytes.length, mime, durationMs: Date.now() - uploadStarted });
+      const analysisStarted = Date.now();
+      const response = await fetch(providerUrl("gigachat", "/chat/completions"), {
+        method: "POST",
+        headers: { Authorization: authorization, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: modelConfig.model, messages: [{ role: "user", content: prompt, attachments: [uploaded.id] }], temperature: 0.2, stream: false }),
+        signal: AbortSignal.timeout(120000)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error?.message || data.message || ("GigaChat Vision вернул HTTP " + response.status));
+      const usage = data.usage || {};
+      addDiagnosticLog("vision_usage", { model: data.model || modelConfig.model, provider: "gigachat", durationMs: Date.now() - analysisStarted, promptTokens: Number(usage.prompt_tokens || 0), completionTokens: Number(usage.completion_tokens || 0), totalTokens: Number(usage.total_tokens || 0) });
+      return send(res, 200, { text: data.choices?.[0]?.message?.content || "Модель не вернула текстовый анализ.", model: data.model || modelConfig.model, provider: "gigachat", usage });
+    }
     if (req.method === "POST" && url.pathname === "/api/assistant/confirm") {
       const body = await readJson(req, 30000);
       const id = String(body.id || "");
