@@ -837,7 +837,35 @@ async function runAssistantTurn(messages) {
       transcript.push({ role: "function", name: callName, content: JSON.stringify(result) });
     }
   }
-  return { text: "Достигнут лимит последовательных действий за один запрос. Разбей задачу на несколько команд.", model: modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
+  transcript.push({
+    role: "system",
+    content: "Лимит шагов исчерпан. Сформируй финальный ответ из уже полученных данных; если данных не хватает — прямо скажи, на каком шаге и чего не хватило. Не вызывай инструменты."
+  });
+  try {
+    const finalData = await requestProvider(transcript, false);
+    const finalMessage = finalData.choices?.[0]?.message || {};
+    const finalUsage = finalData.usage || {};
+    totalUsage.prompt_tokens += Number(finalUsage.prompt_tokens || 0);
+    totalUsage.completion_tokens += Number(finalUsage.completion_tokens || 0);
+    totalUsage.total_tokens += Number(finalUsage.total_tokens || 0);
+    return {
+      text: finalMessage.content || "Не удалось получить финальный текст после достижения лимита шагов.",
+      model: finalData.model || modelConfig.model,
+      usage: totalUsage,
+      provider: modelConfig.provider,
+      actions,
+      limitReached: true
+    };
+  } catch (error) {
+    return {
+      text: "Достигнут лимит шагов. Не удалось сформировать итоговый ответ: " + (error.message || "ошибка провайдера") + ". Выполненные действия перечислены выше.",
+      model: modelConfig.model,
+      usage: totalUsage,
+      provider: modelConfig.provider,
+      actions,
+      limitReached: true
+    };
+  }
 }
 
 const server = http.createServer(async (req, res) => {
