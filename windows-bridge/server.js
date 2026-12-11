@@ -387,6 +387,7 @@ async function executeLocalFunction(name, args) {
       return { name: entry.name, path: full, type: entry.isDirectory() ? "directory" : "file", bytes: entry.isFile() ? safeSize(full) : null };
     }), truncated: entries.length > MAX_RESULTS };
   }
+  if (name === "write_project_file") return await writeProjectFile(args.path, args.content);
   if (name === "read_text_file") {
     const target = safePath(args.path);
     if (!isInsideSearchRoots(target)) throw new Error("Доступ разрешён только к рабочим папкам Cosmos.");
@@ -439,6 +440,9 @@ async function executeLocalFunction(name, args) {
     return { success: true, message: "Запущено приложение: " + app };
   }
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site);
+  if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, args.confirmed === true);
+  if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
+  if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
   if (name === "open_browser_url") return await openBrowserUrl(args.url);
   if (name === "open_website") return await openBrowserSite(args.url);
   if (name === "show_text_in_notepad") {
@@ -460,7 +464,7 @@ async function requestProvider(messages, includeFunctions) {
   const headers = { Authorization: authorization, "Content-Type": "application/json" };
   if (modelConfig.provider === "gigachat") headers["User-Agent"] = "CosmosAssistant/0.3";
   const payload = { model: modelConfig.model, messages, temperature: 0.3, stream: false };
-  if (includeFunctions && modelConfig.provider === "gigachat") {
+  if (includeFunctions) {
     payload.functions = LOCAL_FUNCTIONS;
     payload.function_call = "auto";
   }
@@ -476,8 +480,8 @@ async function runAssistantTurn(messages) {
   const transcript = messages.slice();
   const actions = [];
   let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-  for (let round = 0; round < (modelConfig.provider === "gigachat" ? MAX_TOOL_ROUNDS : 1); round++) {
-    const data = await requestProvider(transcript, modelConfig.provider === "gigachat");
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const data = await requestProvider(transcript, true);
     const choice = data.choices?.[0];
     const message = choice?.message || {};
     const usage = data.usage || {};
@@ -525,7 +529,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.5.0",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.6.0",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
@@ -647,7 +651,8 @@ server.listen(PORT, HOST, () => {
   console.log("");
   console.log("Cosmos PC Bridge запущен: http://" + HOST + ":" + PORT);
   console.log("Токен доступа (не публикуйте и не отправляйте его): " + token);
-  console.log("Доступ к локальным дискам: чтение и поиск.");
+  console.log("Локальные файлы: чтение, поиск и редактирование внутри Git-проектов с резервными копиями.");
+  console.log("Edge Cosmos: чтение страниц, безопасные клики, ввод текста и управление media.");
   console.log("Остановка: Ctrl+C.");
   console.log("");
 });
