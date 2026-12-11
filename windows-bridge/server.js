@@ -6,6 +6,7 @@ const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const { spawn, spawnSync } = require("node:child_process");
+const net = require("node:net");
 const githubMonitor = require("./github-monitor");
 
 const HOST = "127.0.0.1";
@@ -25,7 +26,7 @@ const MAX_READ_BYTES = 1024 * 1024;
 const MAX_WRITE_BYTES = 256 * 1024;
 const EDITABLE_EXTENSIONS = new Set([".js", ".cjs", ".mjs", ".json", ".html", ".htm", ".css", ".md", ".txt", ".bat", ".ps1", ".yml", ".yaml"]);
 const MAX_RESULTS = 200;
-const MAX_TOOL_ROUNDS = 5;
+const MAX_TOOL_ROUNDS = 12;
 const MAX_TOOL_TEXT = 12000;
 const MODEL_PROVIDERS = {
   openrouter: { baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter" },
@@ -214,11 +215,17 @@ const LOCAL_FUNCTIONS = [
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
-  { name: "read_browser_page", description: "Прочитать заголовок, адрес и видимый текст активной вкладки Microsoft Edge на выбранном разрешённом сайте.", parameters: { type: "object", properties: { site: { type: "string", enum: ["hh", "avito", "telegram", "vk", "github"] } }, required: ["site"] } },
-  { name: "click_browser_element", description: "Нажать один видимый элемент по точной подписи. Для отправки, публикации, отклика, удаления или оплаты confirmed=true только после явного подтверждения пользователя.", parameters: { type: "object", properties: { site: { type: "string", enum: ["hh", "avito", "telegram", "vk", "github"] }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "text", "confirmed"] } },
-  { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле по точной подписи или placeholder. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", enum: ["hh", "avito", "telegram", "vk", "github"] }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
-  { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", enum: ["hh", "avito", "telegram", "vk", "github"] }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
-  { name: "open_browser_url", description: "Открыть конкретную ссылку на одном из разрешённых сайтов в соответствующей вкладке Edge. Разрешена только навигация по URL, без нажатия кнопок и отправки форм.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная ссылка на вакансию или страницу на hh.ru либо avito.ru" } }, required: ["url"] } },
+  { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Используй current для любого открытого сайта либо название поддерживаемого сайта.", parameters: { type: "object", properties: { site: { type: "string", description: "current, hh, avito, telegram, vk, github или домен сайта" } }, required: ["site"] } },
+  { name: "click_browser_element", description: "Нажать один видимый элемент по точной подписи на активном или выбранном сайте. Для отправки, публикации, отклика, удаления или оплаты confirmed=true только после явного подтверждения пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current, hh, avito, telegram, vk, github или домен сайта" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "text", "confirmed"] } },
+  { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле по точной подписи, placeholder, aria-label или name. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current, hh, avito, telegram, vk, github или домен сайта" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
+  { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "hh, avito, telegram, vk, github или current для активного сайта" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
+  { name: "search_internet", description: "Найти информацию в открытом интернете и вернуть заголовки, сниппеты и прямые ссылки.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "send_telegram_message", description: "Отправить сообщение в открытый чат Telegram только после отдельного явного подтверждения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["recipient", "text", "confirmed"] } },
+  { name: "upload_browser_file", description: "Прикрепить файл из рабочих папок Cosmos к полю загрузки на открытом сайте. Не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
+  { name: "read_pc_document", description: "Прочитать текстовый документ или извлечь текст из DOCX/DOC, PDF, XLSX/XLS и PPTX/PPT на компьютере.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
+  { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
+  { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
+  { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
   { name: "open_website", description: "Открыть сайт в постоянном отдельном профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, обязательно используй существующую вкладку и перейди в ней по адресу; не создавай новое окно или вкладку. Разрешены только hh.ru, avito.ru, Telegram, vk.com и github.com. Авторизация пользователя сохраняется в профиле. Не нажимает кнопки и не отправляет формы.", parameters: { type: "object", properties: { url: { type: "string", description: "Адрес одного из пяти разрешённых сайтов" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
@@ -242,20 +249,21 @@ function findEdgeExecutable() {
   }) || "msedge.exe";
 }
 
-function normalizeAllowedUrl(input) {
-  const raw = String(input || "").trim();
-  let parsed;
-  try { parsed = new URL(raw); } catch { throw new Error("Некорректный адрес сайта."); }
-  if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
-    throw new Error("Разрешены только HTTP/HTTPS адреса без встроенных логинов и паролей.");
-  }
-  const host = parsed.hostname.toLowerCase();
-  if (!ALLOWED_BROWSER_HOSTS.has(host)) {
-    throw new Error("Cosmos Assistant разрешён доступ только к hh.ru, Авито, Telegram, ВКонтакте и GitHub.");
-  }
-  return parsed.href;
-}
 
+function validatePublicUrl(input) {
+  const raw=String(input||"").trim();let parsed;
+  try{parsed=new URL(raw);}catch{throw new Error("Некорректный адрес сайта.");}
+  if(!["http:","https:"].includes(parsed.protocol)||parsed.username||parsed.password)throw new Error("Разрешены только HTTP/HTTPS адреса без встроенных логинов и паролей.");
+  const host=parsed.hostname.toLowerCase().replace(/^\[|\]$/g,"").replace(/^www\./,"");
+  if(!host||host==="localhost"||host.endsWith(".localhost")||host.endsWith(".local")||host.endsWith(".internal")||host.endsWith(".test")||!host.includes("."))throw new Error("Локальные и внутренние адреса запрещены.");
+  const v=net.isIP(host);
+  if(v===4){const p=host.split(".").map(Number),a=p[0],b=p[1];if(a===0||a===10||a===127||a>=224||(a===169&&b===254)||(a===172&&b>=16&&b<=31)||(a===192&&b===168)||(a===100&&b>=64&&b<=127)||(a===192&&b===0)||(a===192&&b===2)||(a===198&&(b===18||b===19||b===51))||(a===203&&b===0))throw new Error("Доступ к локальным, служебным и зарезервированным IP запрещён.");}
+  if(v===6&&(host==="::1"||host==="::"||/^(fc|fd|fe8|fe9|fea|feb|ff)/i.test(host)||host.startsWith("::ffff:")))throw new Error("Доступ к локальным и служебным IPv6 адресам запрещён.");
+  return parsed;
+}
+function normalizeAllowedUrl(input){return validatePublicUrl(input).href;}
+
+async function openBrowserSite(input) {
 async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
   const targetUrl = normalizeAllowedUrl(input);
@@ -320,61 +328,35 @@ async function edgeEvaluate(target, expression) {
   });
 }
 
-async function readActiveBrowserPage(site) {
-  const targets = await edgeTargets();
-  if (!targets.length) throw new Error("Не найдены открытые вкладки Edge.");
 
-  const siteDomains = {
-    hh: ["hh.ru"],
-    avito: ["avito.ru"],
-    telegram: ["telegram.org", "t.me"],
-    vk: ["vk.com"],
-    github: ["github.com"]
-  };
-  const domains = siteDomains[site];
-  if (!domains) throw new Error("Выбран неизвестный сайт.");
-
-  const matches = targets.filter(t => {
-    if (t.type !== "page" || !t.url) return false;
-    try {
-      const host = new URL(t.url).hostname.toLowerCase().replace(/^www[.]/, "");
-      return domains.some(domain => host === domain || host.endsWith("." + domain));
-    } catch { return false; }
+async function edgeCommand(target,method,params={}) {
+  return await new Promise((resolve,reject)=>{
+    const ws=new WebSocket(target.webSocketDebuggerUrl),id=1;
+    const timer=setTimeout(()=>{try{ws.close();}catch{}reject(new Error("Истекло время ожидания команды Edge."));},15000);
+    ws.addEventListener("open",()=>ws.send(JSON.stringify({id,method,params})));
+    ws.addEventListener("message",event=>{let packet;try{packet=JSON.parse(String(event.data));}catch{return;}if(packet.id!==id)return;clearTimeout(timer);ws.close();if(packet.error)return reject(new Error(packet.error.message||"Ошибка DevTools."));resolve(packet.result||{});});
+    ws.addEventListener("error",()=>{clearTimeout(timer);reject(new Error("Не удалось подключиться к Edge."));});
   });
-  if (!matches.length) throw new Error(`Не найдена открытая вкладка выбранного сайта: ${site}.`);
-
-  const target = matches.find(item => item.id === activeBrowserTargetId) || matches[0];
-  activeBrowserTargetId = target.id;
-  const expression = "({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title && /^https?:/.test(a.url)).slice(0,100)})";
-  let page = null;
-  for (let attempt = 0; attempt < 10; attempt++) {
-    page = await edgeEvaluate(target, expression);
-    if (page && page.text && page.text.trim().length > 30) break;
-    await new Promise(resolve => setTimeout(resolve, 1000));
-  }
-  if (!page || !page.text || page.text.trim().length <= 30) {
-    throw new Error("Страница открыта, но текст не появился за 10 секунд. Возможно, сайт ещё загружается, показывает проверку или требует авторизации.");
-  }
-  return { ...page, text: page.text.slice(0, 20000), links: (page.links || []).slice(0, 100), message: "Текст страницы и ссылки прочитаны. Никакие кнопки не нажимались, формы не отправлялись." };
 }
 
+async function readActiveBrowserPage(site) {
+  const target=await activeSiteTarget(site||"current");
+  const expression="({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title&&/^https?:/.test(a.url)).slice(0,100)})";
+  let page=null;
+  for(let i=0;i<10;i++){page=await edgeEvaluate(target,expression);if(page&&page.text&&page.text.trim().length>30)break;await new Promise(r=>setTimeout(r,1000));}
+  if(!page||!page.text||page.text.trim().length<=30)throw new Error("Текст страницы не появился за 10 секунд. Возможно, сайт загружается или требует авторизации.");
+  return {...page,text:page.text.slice(0,20000),links:(page.links||[]).slice(0,100),message:"Прочитаны заголовок, текст и ссылки активной страницы."};
+}
 async function openBrowserUrl(input) {
-  const raw = String(input || "").trim();
-  let parsed;
-  try { parsed = new URL(raw); } catch { throw new Error("Некорректная ссылка."); }
-  if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error("Разрешены только HTTP/HTTPS ссылки без логина и пароля.");
-  const host = parsed.hostname.toLowerCase().replace(/^www[.]/, "");
-  const allowed = [...ALLOWED_BROWSER_HOSTS].some(domain => host === domain || host.endsWith("." + domain));
-  if (!allowed) throw new Error("Переход разрешён только на ранее разрешённые сайты.");
-  const targets = await edgeTargets();
-  const target = targets.find(t => t.id === activeBrowserTargetId) || targets.find(t => { try { const h = new URL(t.url).hostname.toLowerCase().replace(/^www[.]/, ""); return [...ALLOWED_BROWSER_HOSTS].some(d => h === d || h.endsWith("." + d)); } catch { return false; } });
-  if (!target) throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой сайт кнопкой Cosmos Assistant.");
-  activeBrowserTargetId = target.id;
-  await edgeEvaluate(target, "location.href = " + JSON.stringify(parsed.href));
-  return { success: true, url: parsed.href, message: "Открыта выбранная ссылка. Никакие кнопки не нажимались, формы не отправлялись." };
+  const parsed=validatePublicUrl(input),targets=await edgeTargets();
+  const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}});
+  if(!target)throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
+  activeBrowserTargetId=target.id;
+  await edgeEvaluate(target,"location.href = "+JSON.stringify(parsed.href));
+  return {success:true,url:parsed.href,message:"Открыта ссылка в активной вкладке Edge Cosmos. Новая вкладка не создавалась."};
 }
 
-
+function findGitProjectRoot(target) {
 function findGitProjectRoot(target) {
   let current = path.dirname(target);
   while (true) {
@@ -425,19 +407,21 @@ async function writeProjectFile(inputPath, inputContent) {
   return {success:true,path:target,projectRoot:root,backupPath,bytes:Buffer.byteLength(inputContent,"utf8"),message:backupPath ? "Файл обновлён. Резервная копия: "+backupPath : "Новый файл создан внутри Git-проекта."};
 }
 function siteDomains(site) {
-  const map = {hh:["hh.ru"],avito:["avito.ru"],telegram:["telegram.org","t.me","web.telegram.org"],vk:["vk.com"],github:["github.com"]};
-  return map[site] || null;
+  const map={hh:["hh.ru"],avito:["avito.ru"],telegram:["telegram.org","t.me","web.telegram.org"],vk:["vk.com"],github:["github.com"]};
+  if(map[site])return map[site];if(site==="current")return null;
+  const host=String(site||"").toLowerCase().replace(/^www\./,"");
+  if(/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host))return [host];
+  return null;
 }
 async function activeSiteTarget(site) {
-  const domains = siteDomains(site);
-  if (!domains) throw new Error("Выбран неизвестный сайт.");
-  const tabs = await edgeTargets();
-  const matches = tabs.filter(t => { try { const h=new URL(t.url).hostname.toLowerCase().replace(/^www[.]/,""); return domains.some(d=>h===d||h.endsWith("."+d)); } catch { return false; } });
-  const target = matches.find(t=>t.id===activeBrowserTargetId) || matches[0];
-  if (!target) throw new Error("Не найдена активная вкладка выбранного сайта: "+site+".");
-  activeBrowserTargetId=target.id;
-  return target;
+  const domains=siteDomains(site),tabs=await edgeTargets();
+  if(site==="current"){const t=tabs.find(x=>x.id===activeBrowserTargetId)||tabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});if(!t)throw new Error("Не найдена активная вкладка Edge Cosmos.");validatePublicUrl(t.url);activeBrowserTargetId=t.id;return t;}
+  if(!domains)throw new Error("Укажи current, поддерживаемый сайт или домен.");
+  const matches=tabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
+  const t=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];if(!t)throw new Error("Не найдена активная вкладка сайта: "+site+".");activeBrowserTargetId=t.id;return t;
 }
+
+async function clickBrowserElement(site,text,confirmed) {
 async function clickBrowserElement(site,text,confirmed) {
   const label=String(text||"").trim();
   if(!label||label.length>200) throw new Error("Укажи точную подпись элемента (до 200 символов).");
@@ -454,8 +438,7 @@ async function clickBrowserElement(site,text,confirmed) {
     const submit=el.matches("input[type='submit'],button[type='submit']");
     if((risky||submit)&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&el.href){let u;try{u=new URL(el.href);}catch{return {ok:false,error:"Некорректная ссылка."};}
-      const domains=["hh.ru","avito.ru","telegram.org","t.me","web.telegram.org","vk.com","github.com"];
-      if(!["http:","https:"].includes(u.protocol)||!domains.some(d=>u.hostname===d||u.hostname.endsWith("."+d)))return {ok:false,error:"Переход на этот домен запрещён."};}
+      try{validatePublicUrl(u.href);}catch{return {ok:false,error:"Переход на локальный или недопустимый адрес запрещён."};}}
     el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180)};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+")");
