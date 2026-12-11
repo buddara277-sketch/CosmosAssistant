@@ -318,7 +318,7 @@ async function readActiveBrowserPage(site) {
   const matches = targets.filter(t => {
     if (t.type !== "page" || !t.url) return false;
     try {
-      const host = new URL(t.url).hostname.toLowerCase().replace(/^www\\./, "");
+      const host = new URL(t.url).hostname.toLowerCase().replace(/^www[.]/, "");
       return domains.some(domain => host === domain || host.endsWith("." + domain));
     } catch { return false; }
   });
@@ -335,7 +335,7 @@ async function openBrowserUrl(input) {
   let parsed;
   try { parsed = new URL(raw); } catch { throw new Error("Некорректная ссылка."); }
   if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error("Разрешены только HTTP/HTTPS ссылки без логина и пароля.");
-  const host = parsed.hostname.toLowerCase().replace(/^www\\./, "");
+  const host = parsed.hostname.toLowerCase().replace(/^www[.]/, "");
   const allowed = [...ALLOWED_BROWSER_HOSTS].some(domain => host === domain || host.endsWith("." + domain));
   if (!allowed) throw new Error("Переход разрешён только на ранее разрешённые сайты.");
   const targets = await edgeTargets();
