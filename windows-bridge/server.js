@@ -31,6 +31,7 @@ const MAX_TOOL_ROUNDS = 20;
 const MAX_TOOL_TEXT = 12000;
 const DIAGNOSTIC_LOG_LIMIT = 500;
 const diagnosticLogs = [];
+const pendingConfirmations = new Map();
 function safeLogValue(value, key = "") {
   if (/token|password|secret|cookie|authorization|api.?key/i.test(key)) return "[скрыто]";
   if (value == null || typeof value === "number" || typeof value === "boolean") return value;
@@ -1269,6 +1270,21 @@ async function runAssistantTurn(messages) {
       addDiagnosticLog("tool_success", { tool: callName, durationMs: Date.now() - toolStartedAt, summary: toolData?.message || callName, result: toolData });
     } catch (error) {
       const messageText = error.message || "Инструмент завершился с ошибкой.";
+      if (/требует отдельного подтверждения|нуждается в отдельном подтверждении/i.test(messageText)) {
+        const confirmationId = crypto.randomUUID();
+        const pending = { id: confirmationId, name: callName, args, createdAt: Date.now() };
+        pendingConfirmations.set(confirmationId, pending);
+        const summary = callName === "send_telegram_message"
+          ? "Отправить сообщение в Telegram контакту «" + String(args.recipient || "не указан").slice(0, 160) + "»"
+          : callName === "click_browser_element"
+            ? "Нажать элемент «" + String(args.text || "неизвестный элемент").slice(0, 160) + "» на сайте " + String(args.site || "current")
+            : "Нажать элемент браузера (ref " + String(args.ref || "неизвестен") + ") на сайте " + String(args.site || "current");
+        const details = callName === "send_telegram_message"
+          ? { recipient: String(args.recipient || ""), message: String(args.text || "") }
+          : { site: String(args.site || "current"), element: String(args.text || args.ref || "") };
+        addDiagnosticLog("confirmation_pending", { tool: callName, summary, confirmationId });
+        return { text: "Это действие ожидает отдельного подтверждения. Проверь описание и параметры в панели подтверждения.", model: modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions, pendingConfirmation: { id: confirmationId, summary, details } };
+      }
       const errorCode = error.code || (/SNAPSHOT_EXPIRED|SNAPSHOT_STALE|REF_NOT_FOUND|STALE_REF|AMBIGUOUS|INTERNAL_ERROR/.exec(messageText)||[])[0] || "TOOL_ERROR";
       result = { ok: false, data: error.details || null, error: messageText, code: errorCode, hint: "Учти структурированные диагностические данные, если они приложены; не делай выводов о DOM без данных инструмента." };
       actions.push({ name: callName, ok: false, summary: messageText, code: errorCode, details: error.details || null });
@@ -1340,6 +1356,36 @@ const server = http.createServer(async (req, res) => {
   if (!authorized(req)) return send(res, 401, { error: "Требуется локальный токен доступа." });
 
   try {
+    if (req.method === "POST" && url.pathname === "/api/assistant/confirm") {
+      const body = await readJson(req, 30000);
+      const id = String(body.id || "");
+      const pending = pendingConfirmations.get(id);
+      if (!pending) return send(res, 404, { error: "Подтверждение не найдено или уже использовано." });
+      if (Date.now() - pending.createdAt > 3 * 60 * 1000) {
+        pendingConfirmations.delete(id);
+        addDiagnosticLog("confirmation_expired", { tool: pending.name, confirmationId: id });
+        return send(res, 410, { error: "Время подтверждения истекло. Запроси действие заново." });
+      }
+      pendingConfirmations.delete(id);
+      if (body.decision !== "confirm" && body.decision !== "cancel") return send(res, 400, { error: "Некорректное решение подтверждения." });
+      if (body.decision === "cancel") {
+        addDiagnosticLog("confirmation_cancelled", { tool: pending.name, confirmationId: id });
+        return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
+      }
+      if (!["click_browser_ref", "click_browser_element", "send_telegram_message"].includes(pending.name)) {
+        addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
+        return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
+      }
+      const startedAt = Date.now();
+      try {
+        const result = await executeLocalFunction(pending.name, { ...pending.args, confirmed: true });
+        addDiagnosticLog("confirmed_action_success", { tool: pending.name, confirmationId: id, durationMs: Date.now() - startedAt, result });
+        return send(res, 200, { ok: true, message: result?.message || "Подтверждённое действие выполнено.", result });
+      } catch (error) {
+        addDiagnosticLog("confirmed_action_error", { tool: pending.name, confirmationId: id, durationMs: Date.now() - startedAt, error: error.message || "Ошибка подтверждённого действия.", code: error.code || "CONFIRMED_ACTION_ERROR" });
+        return send(res, 400, { error: error.message || "Не удалось выполнить подтверждённое действие." });
+      }
+    }
     if (req.method === "GET" && url.pathname === "/api/assistant/logs") {
       return send(res, 200, { entries: diagnosticLogs.slice(-200), limit: DIAGNOSTIC_LOG_LIMIT, balance: { available: false, message: "Остаток квоты не предоставляется доступным API-методом." } });
     }
