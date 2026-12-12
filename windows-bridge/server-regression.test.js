@@ -123,8 +123,7 @@ test("working folders include Desktop Ai and validate saved output",()=>{
   assert.ok(source.includes("Number(result.sheets)!==normalized.length"));
 });
 test("expired and missing browser refs trigger a fresh snapshot",()=>{
-  assert.ok(source.includes('["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED"]'));
-  assert.ok(source.includes("refreshedSnapshot"));
+  assert.match(source,/\["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED","OVERLAY_STILL_PRESENT"\]\.includes\(error\.code\)/);
   assert.ok(source.includes("totalElements: fresh.elements.length"));
 });
 
@@ -277,8 +276,14 @@ test("overlay dismissal uses Escape only as fallback and verifies before invalid
   assert.match(dismiss,/Input\.dispatchKeyEvent/);
   assert.match(dismiss,/const verdict=await overlayGone\(target,selector\)/);
   assert.match(dismiss,/OVERLAY_STILL_PRESENT/);
-  const verifiedAt=dismiss.indexOf("if(!verdict.gone)");
-  const clearAt=dismiss.indexOf("for(const [id,snapshot] of browserSnapshots)");
+  const closeVerify=dismiss.indexOf("const verdict=await overlayGone(target,selector)");
+  const closeFail=dismiss.indexOf("if(!verdict.gone)",closeVerify);
+  const closeClear=dismiss.indexOf("for(const [id,snapshot] of browserSnapshots)",closeFail);
+  const escapeVerify=dismiss.indexOf("const verdict=await overlayGone(target,selector)",closeFail+1);
+  const escapeFail=dismiss.indexOf("if(!verdict.gone)",escapeVerify);
+  const escapeClear=dismiss.indexOf("for(const [id,snapshot] of browserSnapshots)",escapeFail);
+  assert.ok(closeVerify>=0&&closeFail>closeVerify&&closeClear>closeFail);
+  assert.ok(escapeVerify>closeFail&&escapeFail>escapeVerify&&escapeClear>escapeFail);
   assert.ok(verifiedAt>=0&&clearAt>verifiedAt);
   assert.match(source,/error\.code="OVERLAY_STILL_PRESENT"/);
 });
