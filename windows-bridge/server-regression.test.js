@@ -496,9 +496,11 @@ test("typeBrowserRef has bounded same-tab same-page stale remap and read-back ve
 });
 
 test("relative paths resolve inside the first allowed working root",()=>{
- const fn=vm.runInNewContext("("+extractFunction("safePath")+")",{path,searchRoots:()=>["/safe/work"]});
+ const fn=vm.runInNewContext("("+extractFunction("safePath")+")",{path,searchRoots:()=>["/safe/work"],activeWorkingRoot:null,isInsideSearchRoots:()=>false});
  assert.equal(fn("reports/test.docx"),path.resolve("/safe/work","reports/test.docx"));
  assert.equal(fn("/safe/work/absolute.txt"),path.resolve("/safe/work/absolute.txt"));
+ const activeFn=vm.runInNewContext("("+extractFunction("safePath")+")",{path,searchRoots:()=>["/safe/work"],activeWorkingRoot:"/safe/custom",isInsideSearchRoots:()=>true});
+ assert.equal(activeFn("reports/test.docx"),path.resolve("/safe/custom","reports/test.docx"));
 });
 
 test("file format is validated from magic bytes, not extension alone",()=>{
@@ -584,4 +586,11 @@ test("server summary independently checks JPEG and PNG file signatures",()=>{
 test("provider built-in text2image does not inflate local tool invocation totals",()=>{
  assert.match(source,/const actualToolActions=actions\.filter\(a=>a\.name!=="text2image"\)/);
  assert.match(source,/fileActions=actions\.filter\(a=>\[.*"text2image"/);
+});
+
+
+test("selected working folder is persisted and becomes the base for relative paths",()=>{
+ assert.match(source,/const ACTIVE_ROOT_FILE = path\.join\(DATA_DIR, "active-working-root\.json"\)/);
+ assert.match(source,/activeWorkingRoot=real;\s*saveActiveWorkingRoot\(\)/);
+ assert.match(source,/activeRoot:real/);
 });
