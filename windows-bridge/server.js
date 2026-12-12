@@ -67,7 +67,6 @@ const MODEL_PROVIDERS = {
 };
 let modelConfig = { provider: "openrouter", model: "openrouter/free", apiKey: "" };
 let imageEditApiKey = "";
-let imageEditApiKey = "";
 let gigaAccessToken = "";
 let gigaAccessTokenExpiresAt = 0;
 let activeBrowserTargetId = null;
@@ -1560,7 +1559,7 @@ const server = http.createServer(async (req, res) => {
       if (editIntent && imageOnly) {
         if (!imageEditApiKey) return send(res, 400, { error: "Для редактирования по референсу и объединения фотографий нужен отдельный OpenAI API key. Добавь его в настройках «Ключ редактирования изображений (OpenAI)». Анализ и сравнение фото по-прежнему выполняются через GigaChat." });
         const form = new FormData();
-        form.append("model", "gpt-image-1");
+        form.append("model", "gpt-image-2.6-flare");
         form.append("prompt", "Редактируй непосредственно приложенные исходные изображения. Не создавай произвольную картинку только по тексту. Сохраняй идентичность и важные детали объектов исходника. Если пользователь просит перенести стиль, используй изображение-референс как источник визуального стиля, а целевое изображение как основу результата. Если просит объединить изображения, используй их как визуальные источники одной композиции. Следуй указанию пользователя о порядке и ролях файлов.\n\nФайлы в порядке загрузки: " + attachments.map((x,i) => (i+1) + ". " + String(x.name || "изображение")).join("; ") + "\n\nЗадача пользователя: " + prompt);
         form.append("size", "auto");
         form.append("quality", "high");
@@ -1592,7 +1591,7 @@ const server = http.createServer(async (req, res) => {
         await fs.promises.mkdir(directory, { recursive: true });
         const name = crypto.randomUUID() + ".png";
         await fs.promises.writeFile(path.join(directory, name), bytes, { flag: "wx" });
-        addDiagnosticLog("image_edited", { file: name, bytes: bytes.length, provider: "openai", model: "gpt-image-1", count: attachments.length, durationMs: Date.now() - editStarted });
+        addDiagnosticLog("image_edited", { file: name, bytes: bytes.length, provider: "openai", model: "gpt-image-2.6-flare", count: attachments.length, durationMs: Date.now() - editStarted });
         return send(res, 200, { text: data.data[0].revised_prompt || "Изображение отредактировано с использованием исходных фотографий.", images: [{ name, mime: "image/png", path: path.join(directory, name) }], provider: "openai", model: "gpt-image-1", attachments: attachments.map(x => ({ name: x.name, mime: x.mime })) });
       }
       if (modelConfig.provider !== "gigachat") return send(res, 400, { error: "Анализ и сравнение вложений сейчас поддерживаются через подключённый GigaChat. Для редактирования по референсу используется отдельный OpenAI Images API." });
@@ -1679,7 +1678,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/assistant/open-generated-image") {
       const body = await readJson(req, 4000);
       const name = String(body.name || "");
-      if (!/^[0-9a-f-]{36}\.jpg$/.test(name)) return send(res, 400, { error: "Некорректное имя изображения." });
+      if (!/^[0-9a-f-]{36}\.(?:jpg|png)$/.test(name)) return send(res, 400, { error: "Некорректное имя изображения." });
       const target = path.join(DATA_DIR, "generated", name);
       await fs.promises.access(target);
       await launchDetached("explorer.exe", [target]);
@@ -1794,7 +1793,7 @@ const server = http.createServer(async (req, res) => {
       if (nextImageEditApiKey) imageEditApiKey = nextImageEditApiKey;
       modelConfig.provider = provider;
       modelConfig.model = model;
-      return send(res, 200, { ok: true, provider, model, configured: Boolean(modelConfig.apiKey),
+      return send(res, 200, { ok: true, provider, model, configured: Boolean(modelConfig.apiKey), imageEditConfigured: Boolean(imageEditApiKey),
         note: "Ключ хранится только в оперативной памяти и исчезнет после остановки Bridge." });
     }
     if (req.method === "GET" && url.pathname === "/api/assistant/models") {
