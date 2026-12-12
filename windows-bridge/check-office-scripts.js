@@ -9,6 +9,15 @@ if(process.platform!=="win32"){
 }
 const source=fs.readFileSync(path.join(__dirname,"server.js"),"utf8");
 function extract(name){
+  if(name==="SCREEN_POINT_INSPECTION"){
+    const start=source.indexOf("function inspectScreenPoint");
+    const end=source.indexOf("function classifyScreenPointRisk",start);
+    if(start<0||end<0)throw new Error("Не найден скрипт диагностики элемента под курсором.");
+    const block=source.slice(start,end);
+    const match=block.match(/let script\\s*=\\s*("(?:\\\\.|[^"\\\\])*");/);
+    if(!match)throw new Error("Не удалось извлечь PowerShell-скрипт SCREEN_POINT_INSPECTION");
+    return JSON.parse(match[1]).replace("__X__","10").replace("__Y__","10");
+  }
   if(name==="READ_OFFICE_SCRIPT"){
     const match=source.match(/const READ_OFFICE_SCRIPT\s*=\s*("(?:\\.|[^"\\])*");/);
     if(!match)throw new Error("Не найден PowerShell-скрипт "+name);
@@ -19,7 +28,7 @@ function extract(name){
   if(!match)throw new Error("Не найден PowerShell-скрипт "+name);
   return match[1];
 }
-const scripts=["READ_OFFICE_SCRIPT","CREATE_PPT_SCRIPT"];
+const scripts=["READ_OFFICE_SCRIPT","CREATE_PPT_SCRIPT","SCREEN_POINT_INSPECTION"];
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"cosmos-office-parse-"));
 const checker=path.join(dir,"check.ps1");
 const checkerSource=[
