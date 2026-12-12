@@ -90,7 +90,6 @@ async function tick(){
   try{
     await getAccessToken();
     const files=await listFolder(INBOX);
-    if(!files.length)log("Очередь проверена: задач нет.");
     for(const f of files){
       if(stopping)break;
       const source=f.path_display||f.path,name=f.name||path.basename(source);
