@@ -165,3 +165,5 @@
 **CI диагностики изображений:** run `49018861799` на HEAD `b356a0c47792af2b61cea3034978da018a668f9c` — `node-check` success, `npm test` 73/73 (0 failures), `windows-office-script-check` success; общий workflow conclusion: success. Это автоматическая проверка кода, не E2E-проверка GigaChat на пользовательском ПК.
 
 **Повторная CI-проверка после устранения дублирующей записи отказа:** run `49018983059` на кодовом HEAD `b86ae9f60ea603300a7ca35befcf3093284ef349` — `node-check` success, `npm test` 73/73 (0 failures), `windows-office-script-check` success; общий workflow conclusion: success. Последующий коммит в документации не меняет код.
+
+**Финальная проверка после добавления HTTP-статуса и request ID в событие отказа text2image:** run `49019101302` на кодовом HEAD `6d105359ede554f6b47d867b50118d854445eba7` — оба job успешны; `npm test` 73/73, 0 failures; `windows-office-script-check` success. Общий workflow conclusion: success.
