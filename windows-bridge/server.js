@@ -1891,7 +1891,7 @@ function detectFileSignature(buffer){
  if(b.length>=4&&b.subarray(0,4).equals(Buffer.from([0x50,0x4b,0x03,0x04])))return "zip";
  if(b.length>=8&&b.subarray(0,8).equals(Buffer.from([0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1])))return "ole";
  if(b.length>=5&&b.subarray(0,5).toString("ascii")==="%PDF-")return "pdf";
- if(b.length>=5&&b.subarray(0,5).toString("ascii")==="{\\\\rtf")return "rtf";
+ if(b.length>=5&&b.subarray(0,5).toString("ascii")==="{\\rtf")return "rtf";
  return "text_or_unknown";
 }
 function validateFileSignature(buffer,extension){
@@ -2383,7 +2383,7 @@ function recordConfirmedAction(state,name,result) {
 
 async function buildServerSummary(state,images=[]) {
  const actions=Array.isArray(state&&state.actions)?state.actions:[];
- const fileActions=actions.filter(a=>["create_or_edit_document","create_presentation","create_spreadsheet","write_project_file","show_text_in_notepad","save_generated_image"].includes(a.name));
+ const fileActions=actions.filter(a=>["create_or_edit_document","create_presentation","create_spreadsheet","write_project_file","show_text_in_notepad","save_generated_image","text2image"].includes(a.name));
  const checks=[];
  for(const f of (Array.isArray(state&&state.files)?state.files:[])){try{const st=await fs.promises.stat(f.path);if(!st.isFile()||st.size<=0)throw new Error("empty_or_not_file");let signature="not_applicable";const ext=path.extname(f.path).toLowerCase();if([".docx",".xlsx",".pptx"].includes(ext)){const fd=await fs.promises.open(f.path,"r");const head=Buffer.alloc(4);try{await fd.read(head,0,4,0);}finally{await fd.close();}if(!head.equals(Buffer.from([80,75,3,4])))throw new Error("invalid_openxml_signature");signature="PK\\x03\\x04";}checks.push({name:f.name||path.basename(f.path),path:f.path,operation:f.operation||"unknown",bytes:st.size,verified:true,signature});}catch(e){checks.push({name:f.name||path.basename(f.path),path:f.path,operation:f.operation||"unknown",verified:false,reason:e.code||e.message});}}
  const sent=actions.filter(a=>a.name==="send_telegram_message");const imageItems=[...(Array.isArray(state&&state.images)?state.images:[]),...(Array.isArray(images)?images.map(x=>({...x,generated:true,savedToTarget:false})):[])];
@@ -2454,7 +2454,7 @@ async function runAssistantTurn(messages, options = {}) {
         }
         state.actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
         addDiagnosticLog("tool_success", { tool: callName, durationMs: Date.now() - toolStartedAt, toolCallNumber: state.toolCallsUsed, summary: toolData?.message || callName, result: toolData });
-        if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad", "capture_screen"].includes(callName) && toolData?.path) state.files.push({ path: toolData.path, name: path.basename(toolData.path), operation: toolData.backupPath ? "changed" : "created", backupPath: toolData.backupPath || null });
+        if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad", "capture_screen", "save_generated_image"].includes(callName) && toolData?.path) state.files.push({ path: toolData.path, name: path.basename(toolData.path), operation: toolData.backupPath ? "changed" : "created", backupPath: toolData.backupPath || null, kind:callName==="save_generated_image"?"generated_image":"file" });
         if(callName==="save_generated_image"&&toolData?.path){state.images=state.images||[];state.images.push({path:toolData.path,name:path.basename(toolData.path),generated:true,savedToTarget:true,verified:toolData.verified===true,bytes:toolData.bytes||0,mime:toolData.mime||null});}
       } catch (error) {
         const messageText = error.message || "Инструмент завершился с ошибкой.";
@@ -2583,6 +2583,7 @@ async function runAssistantTurn(messages, options = {}) {
       const images = await saveGeneratedImagesFromText(message.content || "");
       state.images=(state.images||[]).concat(images);
       state.files=(state.files||[]).concat(images.map(image=>({path:image.path,name:image.name,operation:"created",kind:"generated_image",bytes:image.bytes})));
+      if(images.length)state.actions.push({name:"text2image",ok:true,summary:"Изображение создано, сохранено во внутреннюю папку Bridge и проверено по сигнатуре/размеру."});
       const cleanText = String(message.content || "").replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
       return {
         text: cleanText, images, files: state.files, serverSummary: await buildServerSummary(state,images),
@@ -2670,6 +2671,7 @@ async function runAssistantTurn(messages, options = {}) {
     const finalImages = await saveGeneratedImagesFromText(finalMessage.content || "");
     state.images=(state.images||[]).concat(finalImages);
     state.files=(state.files||[]).concat(finalImages.map(image=>({path:image.path,name:image.name,operation:"created",kind:"generated_image",bytes:image.bytes})));
+    if(finalImages.length)state.actions.push({name:"text2image",ok:true,summary:"Изображение создано, сохранено во внутреннюю папку Bridge и проверено по сигнатуре/размеру."});
     const finalText = String(finalMessage.content || fallbackFromTrace(state.actions)).replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
     return {
       text: finalText + (state.stopReason ? "\n\n" + state.stopReason : ""),
