@@ -1707,7 +1707,7 @@ async function runAssistantTurn(messages, options = {}) {
       }
       actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
       addDiagnosticLog("tool_success", { tool: callName, durationMs: Date.now() - toolStartedAt, summary: toolData?.message || callName, result: toolData });
-      if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad"].includes(callName) && toolData?.path) files.push({ path: toolData.path, name: path.basename(toolData.path) });
+      if (["create_or_edit_document", "create_pdf", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad"].includes(callName) && toolData?.path) files.push({ path: toolData.path, name: path.basename(toolData.path) });
     } catch (error) {
       const messageText = error.message || "Инструмент завершился с ошибкой.";
       if (/требует отдельного подтверждения|нуждается в отдельном подтверждении|может удалять данные или менять системные настройки/i.test(messageText)) {
@@ -1840,7 +1840,7 @@ const server = http.createServer(async (req, res) => {
         const name = crypto.randomUUID() + ".png";
         await fs.promises.writeFile(path.join(directory, name), bytes, { flag: "wx" });
         addDiagnosticLog("image_edited", { file: name, bytes: bytes.length, provider: "openai", model: "gpt-image-2.6-flare", count: attachments.length, durationMs: Date.now() - editStarted });
-        return send(res, 200, { text: data.data[0].revised_prompt || "Изображение отредактировано с использованием исходных фотографий.", images: [{ name, mime: "image/png", path: path.join(directory, name) }], provider: "openai", model: "gpt-image-1", attachments: attachments.map(x => ({ name: x.name, mime: x.mime })) });
+        return send(res, 200, { text: data.data[0].revised_prompt || "Изображение отредактировано с использованием исходных фотографий.", images: [{ name, mime: "image/png", path: path.join(directory, name) }], provider: "openai", model: "gpt-image-2.6-flare", attachments: attachments.map(x => ({ name: x.name, mime: x.mime })) });
       }
       if (modelConfig.provider !== "gigachat") return send(res, 400, { error: "Анализ и сравнение вложений сейчас поддерживаются через подключённый GigaChat. Для редактирования по референсу используется отдельный OpenAI Images API." });
       if (!modelConfig.apiKey) return send(res, 400, { error: "Сначала подключи GigaChat в настройках." });
@@ -1904,7 +1904,15 @@ const server = http.createServer(async (req, res) => {
       if (body.decision !== "confirm" && body.decision !== "cancel") return send(res, 400, { error: "Некорректное решение подтверждения." });
       if (body.decision === "cancel") {
         addDiagnosticLog("confirmation_cancelled", { tool: pending.name, confirmationId: id });
-        return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
+        let continuation = null;
+        if (Array.isArray(pending.transcript) && pending.taskId) {
+          const resumed=pending.transcript.map(item=>({...item}));
+          const rejected={ok:false,error:"Пользователь отклонил это действие. Не выполняй его повторно; продолжи задачу безопасным альтернативным способом или объясни, что осталось незавершённым.",code:"USER_REJECTED"};
+          if(pending.modernCall){resumed.push({...pending.assistantMessage});resumed.push({role:"tool",tool_call_id:pending.modernCall.id,content:JSON.stringify(rejected)});}
+          else{resumed.push({role:"assistant",content:pending.assistantMessage?.content||"",function_call:pending.call});resumed.push({role:"function",name:pending.name,content:JSON.stringify(rejected)});}
+          continuation=await runAssistantTurn(resumed,{taskId:pending.taskId});
+        }
+        return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено.", continuation });
       }
       if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "submit_browser_form", "run_local_command", "delete_pc_file"].includes(pending.name)) {
         addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
