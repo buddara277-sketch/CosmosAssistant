@@ -2,7 +2,7 @@
 const crypto=require("node:crypto"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{execFileSync,spawn}=require("node:child_process"),http=require("node:http");
 const APP_KEY=process.env.COSMOS_DROPBOX_APP_KEY||"vww75y2wd6sw7si";
 const REDIRECT_URI="http://localhost:53682/oauth/callback";
-const SCOPES=["account_info.read","files.content.read","files.content.write","files.metadata.read","files.metadata.write","sharing.read","sharing.write"];
+const SCOPES=["account_info.read","files.content.read","files.content.write","files.metadata.read","files.metadata.write"];
 const DATA_DIR=path.join(os.homedir(),".cosmos-pc-bridge"),TOKEN_FILE=path.join(DATA_DIR,"dropbox-refresh-token.dpapi");
 let accessToken="",accessTokenExpiresAt=0,refreshToken="";
 function ps(script,input){if(process.platform!=="win32")throw new Error("Защищённое хранение токена доступно только в Windows.");return execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",script],{input,encoding:"utf8",windowsHide:true,stdio:["pipe","pipe","pipe"]}).trim();}
