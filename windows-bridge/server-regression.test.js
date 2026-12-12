@@ -434,3 +434,41 @@ test("image summary distinguishes internal generation from user-folder save",()=
   assert.match(source,/savedToTarget:false/);
   assert.match(source,/saved:imageItems\.filter\(x=>x\.savedToTarget===true&&x\.verified===true\)\.length/);
 });
+
+
+test("screen click risk ignores model-supplied purpose and uses only inspected target",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("classifyScreenPointRisk")+")");
+ const target={processName:"msedge",windowTitle:"VK",role:"button",name:"Open music"};
+ assert.equal(fn(target,"delete everything").required,false);
+ assert.equal(fn(target,"send payment").required,false);
+ assert.equal(fn({...target,name:"Send message"},"checking title").required,true);
+ assert.equal(fn({processName:"bank.exe",windowTitle:"Bank",role:"button",name:"Continue"},"read-only").required,true);
+});
+
+test("confirmation queue relies on typed code, never message wording",()=>{
+ const block=source.slice(source.indexOf("const messageText = error.message"),source.indexOf("const confirmationId",source.indexOf("const messageText = error.message")));
+ assert.match(block,/error\.code === "CONFIRMATION_REQUIRED"/);
+ assert.doesNotMatch(block,/требует|нуждается|подтверждения/);
+});
+
+test("generated image is retained in server state and included in file evidence",()=>{
+ assert.match(source,/state\.images=\(state\.images\|\|\[\]\)\.concat\(images\)/);
+ assert.match(source,/kind:"generated_image"/);
+ assert.match(source,/state\.files=\(state\.files\|\|\[\]\)\.concat\(finalImages\.map/);
+ assert.match(source,/save_generated_image/);
+});
+
+test("GigaChat image download refreshes an expired bearer token once after HTTP 401",()=>{
+ assert.match(source,/if\(response\.status!==401\|\|authAttempt===1\)break/);
+ assert.match(source,/gigaAccessToken="";gigaAccessTokenExpiresAt=0/);
+ assert.match(source,/gigachat_token_refresh/);
+});
+
+test("network failures have stable DNS, timeout, connection and HTTP classifications",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("classifyNetworkFailure")+")");
+ assert.equal(fn({code:"ENOTFOUND",message:"dns"}).code,"DNS_RESOLUTION_FAILED");
+ assert.equal(fn({code:"ETIMEDOUT",message:"timeout"}).code,"NETWORK_TIMEOUT");
+ assert.equal(fn({code:"ECONNRESET",message:"reset"}).code,"NETWORK_CONNECTION_FAILED");
+ assert.equal(fn({message:"Страница вернула HTTP 503."}).code,"REMOTE_SERVER_ERROR");
+ assert.equal(fn({message:"Страница вернула HTTP 404."}).code,"REMOTE_CLIENT_ERROR");
+});
