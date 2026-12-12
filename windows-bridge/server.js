@@ -1977,7 +1977,11 @@ function normalizeTranscript(input) {
 function compactTranscript(input) {
   const normalized=normalizeTranscript(input);
   const system=normalized[0];
-  const rest=normalized.slice(1);
+  const rest=normalized.slice(1).map((message,index,array)=>{
+    const oldTool=index<array.length-20&&["tool","function"].includes(message.role);
+    if(oldTool&&typeof message.content==="string"&&message.content.length>1800)return {...message,content:message.content.slice(0,1800)+"\\n...[старый результат инструмента сокращён для сохранения контекста]"};
+    return message;
+  });
   const selected=[];
   let chars=JSON.stringify(system).length;
   for(let i=rest.length-1;i>=0;i--){
