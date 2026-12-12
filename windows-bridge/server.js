@@ -218,9 +218,9 @@ function runPowerShell(script, cwd, confirmed = false) {
   if (!source || source.length > 12000) throw new Error("Сценарий должен содержать от 1 до 12000 символов.");
   const working = safePath(cwd || searchRoots()[0] || os.homedir());
   if (!isInsideSearchRoots(working) || !fs.statSync(working).isDirectory()) throw new Error("PowerShell разрешён только внутри рабочей или явно выбранной папки.");
-  const blocked = /(?:Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer|Net\.WebClient|WebClient|\bcurl\b|\bwget\b|\bssh\b|\bscp\b|\bftp\b|cmdkey|Get-Credential|Get-StoredCredential|vaultcmd|Login Data|Cookies|Local State|\.ssh|\.aws|\.azure)/i;
+      const blocked = /(?:Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|Invoke-Expression|Start-BitsTransfer|Net\.WebClient|WebClient|DownloadString|DownloadFile|HttpClient|TcpClient|\bcurl\b|\bwget\b|\bssh\b|\bscp\b|\bftp\b|cmdkey|Get-Credential|Get-StoredCredential|vaultcmd|Login Data|Cookies|Local State|\.ssh|\.aws|\.azure|Set-Location|Push-Location|Pop-Location|\.\.[\\/]|[A-Z]:[\\/])/i;
   if (blocked.test(source)) throw new Error("Сценарий содержит сетевую операцию или обращение к хранилищу секретов, которое Bridge блокирует.");
-  const risky = /(?:Remove-Item|\bdel\b|\berase\b|\brmdir\b|\bFormat-Volume\b|\bClear-Disk\b|Stop-Computer|Restart-Computer|\bshutdown\b|reg\s+(?:add|delete)|Set-ExecutionPolicy|Set-MpPreference|Add-MpPreference|Disable-(?:Service|NetAdapter|ComputerRestore)|Stop-Service|Set-Service|Stop-Process|taskkill|Set-ItemProperty|Clear-Content|Set-Content|Move-Item|Rename-Item)/i.test(source);
+      const risky = /(?:Remove-Item|\bdel\b|\berase\b|\brmdir\b|\bFormat-Volume\b|\bClear-Disk\b|Stop-Computer|Restart-Computer|\bshutdown\b|reg\s+(?:add|delete)|Set-ExecutionPolicy|Set-MpPreference|Add-MpPreference|Disable-(?:Service|NetAdapter|ComputerRestore)|Stop-Service|Set-Service|Stop-Process|taskkill|Set-ItemProperty|Clear-Content|Set-Content|Move-Item|Rename-Item)/i.test(source);
   if (risky && confirmed !== true) throw new Error("Сценарий может удалять, перезаписывать или менять настройки Windows и требует отдельного подтверждения.");
   const wrapper = "$ErrorActionPreference='Stop'; Set-Location -LiteralPath " + psQuote(working) + "; " + source;
   const result = spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-Command", wrapper], { cwd: working, encoding: "utf8", timeout: 60000, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
@@ -304,7 +304,9 @@ function clickScreenPoint(x, y, button = "left", description = "", confirmed = f
   const px = Math.floor(Number(x)), py = Math.floor(Number(y));
   if (!Number.isInteger(px) || !Number.isInteger(py) || px < 0 || py < 0 || px > 10000 || py > 10000) throw new Error("Координаты мыши должны быть целыми неотрицательными числами.");
   if (!["left", "right", "middle"].includes(button)) throw new Error("Разрешены кнопки left, right и middle.");
-  if (/(отправ|оплат|купить|удал|публиков|отклик|подтверд|send|pay|buy|delete|publish|submit)/i.test(String(description)) && confirmed !== true) throw new Error("Клик по потенциально необратимому элементу требует подтверждения.");
+  const purpose = String(description || "").trim();
+  if (!purpose || purpose.length > 200) throw new Error("Опиши цель клика (до 200 символов).");
+  if (/(отправ|оплат|купить|удал|публиков|отклик|подтверд|send|pay|buy|delete|publish|submit)/i.test(purpose) && confirmed !== true) throw new Error("Клик по потенциально необратимому элементу требует подтверждения.");
   const flags = { left: [2, 4], right: [8, 16], middle: [32, 64] }[button];
   const script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class CosmosMouse { [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X,int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra); }'; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $x=" + px + "; $y=" + py + "; if($x -ge $b.Width -or $y -ge $b.Height){throw 'Координаты за пределами экрана'}; [CosmosMouse]::SetCursorPos($x,$y) | Out-Null; [CosmosMouse]::mouse_event(" + flags[0] + ",0,0,0,[UIntPtr]::Zero); [CosmosMouse]::mouse_event(" + flags[1] + ",0,0,0,[UIntPtr]::Zero)";
   const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8", timeout: 10000, windowsHide: true });
@@ -2092,7 +2094,7 @@ const server = http.createServer(async (req, res) => {
         const name = crypto.randomUUID() + ".png";
         await fs.promises.writeFile(path.join(directory, name), bytes, { flag: "wx" });
         addDiagnosticLog("image_edited", { file: name, bytes: bytes.length, provider: "openai", model: "gpt-image-2.6-flare", count: attachments.length, durationMs: Date.now() - editStarted });
-        return send(res, 200, { text: data.data[0].revised_prompt || "Изображение отредактировано с использованием исходных фотографий.", images: [{ name, mime: "image/png", path: path.join(directory, name) }], provider: "openai", model: "gpt-image-1", attachments: attachments.map(x => ({ name: x.name, mime: x.mime })) });
+        return send(res, 200, { text: data.data[0].revised_prompt || "Изображение отредактировано с использованием исходных фотографий.", images: [{ name, mime: "image/png", path: path.join(directory, name) }], provider: "openai", model: "gpt-image-2.6-flare", attachments: attachments.map(x => ({ name: x.name, mime: x.mime })) });
       }
       if (modelConfig.provider !== "gigachat") return send(res, 400, { error: "Анализ и сравнение вложений сейчас поддерживаются через подключённый GigaChat. Для редактирования по референсу используется отдельный OpenAI Images API." });
       if (!modelConfig.apiKey) return send(res, 400, { error: "Сначала подключи GigaChat в настройках." });
