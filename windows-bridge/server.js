@@ -104,7 +104,7 @@ function isRiskyBrowserActionElement(el) {
  const searchForm=!!form&&(formRole==="search"||!!form.querySelector("input[type=search]")||(formMethod==="get"&&/(search|query|find)/i.test(formAction)));
  if(searchForm)return false;
  const label=[el.innerText,el.textContent,el.getAttribute&&el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
- const riskyLabel=/(?:^|[^а-яё])(?:отправить|отправка|послать|оплатить|оплата|купить|покупка|удалить|удаление|опубликовать|публикация|откликнуться|заказать|сохранить|применить изменения|подтвердить отправку|подтвердить удаление)(?=$|[^а-яё])|\b(?:send|submit|delete|publish|pay|buy|checkout|place order|save changes|confirm payment|confirm deletion)\b/i.test(label);
+ const riskyLabel=/(?:^|[^а-яё])(?:отправить|отправка|послать|оплатить|оплата|купить|покупка|удалить|удаление|опубликовать|публикация|откликнуться|заказать|сохранить|применить изменения|подтвердить отправку|подтвердить удаление|подтвердить заказ|подтвердить покупку)(?=$|[^а-яё])|\b(?:send|submit|delete|remove|publish|pay|buy|checkout|place order|save|confirm payment|confirm deletion|confirm order|confirm purchase|confirm submission)\b/i.test(label);
  const submit=el.matches("button[type=submit],input[type=submit]")||(!!form&&formMethod==="post");
  return riskyLabel||submit;
 }
