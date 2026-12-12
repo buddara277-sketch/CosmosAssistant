@@ -125,7 +125,8 @@ function restoreChat(){
   for(const item of items.slice(-40)){
    if(!["user","ai"].includes(item.role)||typeof item.content!=="string")continue;
    const el=document.createElement("div");el.className="msg "+item.role;el.textContent=item.content.slice(-12000);
-   if(item.functionsStateId)el.dataset.functionsStateId=String(item.functionsStateId).slice(0,100);\n   if(item.generatedImageSources)el.dataset.generatedImageSources=String(item.generatedImageSources).slice(0,2000);
+   if(item.functionsStateId)el.dataset.functionsStateId=String(item.functionsStateId).slice(0,100);
+   if(item.generatedImageSources)el.dataset.generatedImageSources=String(item.generatedImageSources).slice(0,2000);
    if(item.role==="ai")el.dataset.context=item.content.slice(-12000);
    $("chat").appendChild(el);
   }
