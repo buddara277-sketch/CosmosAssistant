@@ -2418,9 +2418,10 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, await setEdgeProfile(body.directory));
     }
     if (req.method === "GET" && url.pathname === "/api/browser/status") {
-      let profileExists = false;
-      try { profileExists = (await fs.promises.readdir(BROWSER_PROFILE_DIR)).length > 0; } catch {}
       const launchConfig = currentEdgeLaunchConfig();
+      const selectedPath = launchConfig.profileDirectory ? path.join(launchConfig.userDataDir, launchConfig.profileDirectory) : launchConfig.userDataDir;
+      let profileExists = false;
+      try { profileExists = (await fs.promises.readdir(selectedPath)).length > 0; } catch {}
       return send(res, 200, { profileExists, profilePath: launchConfig.userDataDir, profileMode: browserProfileSelection.mode, selectedProfile: browserProfileSelection.directory, quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https" });
     }
     if (req.method === "POST" && url.pathname === "/api/browser/open") {
