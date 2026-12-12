@@ -381,3 +381,5 @@ test("server summary marks a successful tool response with a missing file as unv
 test("screen click confirmation ignores model-supplied confirmed argument",()=>{assert.match(source,/clickScreenPoint\(args\.x, args\.y, args\.button, args\.description, userConfirmed\)/);assert.doesNotMatch(source,/clickScreenPoint\([^;]*args\.confirmed/);});
 
 test("confirmationRequired helper is module-scoped for all risk gates",()=>{assert.ok(source.indexOf("function confirmationRequired(")<source.indexOf("function send("));assert.match(source,/error\.code = "CONFIRMATION_REQUIRED"/);});
+
+test("confirmed screen click must still target the same HWND and UIA element",()=>{assert.match(source,/expectedScreenTarget = context\.expectedScreenTarget/);assert.match(source,/String\(expectedTarget\.hwnd\)===String\(targetInfo\.hwnd\)/);assert.match(source,/CONFIRMATION_TARGET_CHANGED/);assert.match(source,/confirmationDetails: error\.details/);});
