@@ -2537,7 +2537,7 @@ async function runAssistantTurn(messages, options = {}) {
         state.actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
         addDiagnosticLog("tool_success", { tool: callName, durationMs: Date.now() - toolStartedAt, toolCallNumber: state.toolCallsUsed, summary: toolData?.message || callName, result: toolData });
         if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad", "capture_screen", "save_generated_image"].includes(callName) && toolData?.path) state.files.push({ path: toolData.path, name: path.basename(toolData.path), operation: toolData.backupPath ? "changed" : "created", backupPath: toolData.backupPath || null, kind:callName==="save_generated_image"?"generated_image":"file" });
-        if(callName==="save_generated_image"&&toolData?.path){state.images=state.images||[];state.images.push({path:toolData.path,name:path.basename(toolData.path),generated:true,savedToTarget:true,verified:toolData.verified===true,bytes:toolData.bytes||0,mime:toolData.mime||null});}
+        if(callName==="save_generated_image"&&toolData?.path){state.images=state.images||[];state.images.push({path:toolData.path,name:path.basename(toolData.path),generated:false,savedToTarget:true,verified:toolData.verified===true,bytes:toolData.bytes||0,mime:toolData.mime||null});}
       } catch (error) {
         const messageText = error.message || "Инструмент завершился с ошибкой.";
         if (error.code === "CONFIRMATION_REQUIRED") {
