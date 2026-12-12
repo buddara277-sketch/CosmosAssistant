@@ -74,7 +74,7 @@
 2. Запустите Bridge обычным способом.
 3. Запустите `start-dropbox-runner.bat`. При первом старте откроется браузер Dropbox для OAuth. Подтвердите доступ.
 4. Refresh token сохраняется локально в DPAPI-хранилище Windows для текущего пользователя. App Secret не используется.
-5. Runner проверяет `/CosmosAssistant-Bridge/inbox` каждые 5 секунд. Папки inbox, processing, outbox, done и failed должны существовать.
+5. Runner проверяет `/CosmosAssistant-Bridge/inbox` каждые 5 секунд. Папки inbox, processing, outbox, done и failed должны существовать. Не предоставляйте другим людям доступ на запись в эту папку: документы в inbox запускают действия на локальном компьютере.
 
 ### Формат задания
 
