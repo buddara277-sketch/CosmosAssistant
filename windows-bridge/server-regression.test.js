@@ -639,8 +639,17 @@ test("CDP diagnostics preserve nested native errors such as ECONNREFUSED",()=>{
   const result=helper({name:"TypeError",message:"fetch failed",cause:{name:"Error",code:"ECONNREFUSED",message:"connect ECONNREFUSED 127.0.0.1:9222"}});
   assert.equal(result.nativeCode,"ECONNREFUSED");
   assert.equal(result.chain.length,2);
-  assert.match(source,/Порт 9222 отклонил соединение \(ECONNREFUSED\)/);
+  assert.match(source,/Порт 9222 не слушается \(ECONNREFUSED\)/);
   assert.match(source,/errorChain: causeInfo\.chain/);
+});
+test("openBrowserSite performs at most one isolated CDP recovery attempt without killing user Edge",()=>{
+  const open=extractFunction("openBrowserSite",true);
+  assert.match(open,/launchAttempt\(primaryConfig, 1, false\)/);
+  assert.match(open,/launchAttempt\(\{ userDataDir: recoveryDir, profileDirectory: null \}, 2, true\)/);
+  assert.match(open,/Recovery-/);
+  assert.match(open,/ровно одна повторная попытка/i);
+  assert.doesNotMatch(open,/taskkill|process\.kill|Stop-Process/i);
+  assert.match(open,/обычное ручное открытие сайта не восстанавливает CDP/);
 });
 test("waitForNewBrowserTarget does not disguise a dead CDP connection as navigation timeout",()=>{
   const wait=extractFunction("waitForNewBrowserTarget",true);
