@@ -43,6 +43,14 @@ const DIAGNOSTIC_LOG_LIMIT = 500;
 const diagnosticLogs = [];
 const DIAGNOSTIC_LOG_FILE = path.join(DATA_DIR, "diagnostics.jsonl");
 const pendingConfirmations = new Map();
+function pruneExpiredConfirmations(now=Date.now(),pendingMap=pendingConfirmations,log=addDiagnosticLog) {
+ let removed=0;
+ for(const [id,pending] of pendingMap){const expiresAt=pending.expiresAt||(pending.createdAt+10*60*1000);if(now>expiresAt){pendingMap.delete(id);if(typeof log==="function")log("confirmation_expired",{tool:pending.name,confirmationId:id,reason:"ttl_cleanup"});removed++;}}
+ return removed;
+}
+const confirmationCleanupTimer=setInterval(()=>pruneExpiredConfirmations(),60_000);
+if(confirmationCleanupTimer&&typeof confirmationCleanupTimer.unref==="function")confirmationCleanupTimer.unref();
+
 const resumableTasks = new Map();
 function safeLogValue(value, key = "") {
   if (/token|password|secret|cookie|authorization|api.?key/i.test(key)) return "[скрыто]";
@@ -2326,6 +2334,7 @@ async function runAssistantTurn(messages, options = {}) {
             resumeState, item,
             remainingCalls: queue.slice(index + 1)
           };
+          pruneExpiredConfirmations();
           pendingConfirmations.set(confirmationId, pending);
           const summary = callName === "send_telegram_message"
             ? "Отправить сообщение в Telegram контакту «" + String(args.recipient || "не указан").slice(0, 160) + "»"
@@ -2671,6 +2680,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/assistant/confirm") {
       const body = await readJson(req, 30000);
       const id = String(body.id || "");
+      pruneExpiredConfirmations();
       const pending = pendingConfirmations.get(id);
       if (!pending) return send(res, 404, { error: "Подтверждение не найдено или уже использовано." });
       if (Date.now() > (pending.expiresAt || (pending.createdAt + 10 * 60 * 1000))) {
