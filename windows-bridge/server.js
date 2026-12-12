@@ -1376,7 +1376,7 @@ const CREATE_PDF_SCRIPT = [
 " $doc=$app.Documents.Add()",
 " $sel=$app.Selection",
 " if($p.title){$sel.Style='Title';$sel.TypeText([string]$p.title);$sel.TypeParagraph()}",
-" $lines=[string]$p.content -split \\"\\\\r?\\\\n\\"",
+" $lines=[string]$p.content -split [char]10",
 " foreach($line in $lines){$sel.Style='Normal';$sel.TypeText([string]$line);$sel.TypeParagraph()}",
 " $doc.ExportAsFixedFormat([string]$p.path,17)",
 " $doc.Close($false)",
@@ -1385,7 +1385,7 @@ const CREATE_PDF_SCRIPT = [
 "$size=(Get-Item -LiteralPath $p.path).Length",
 "if($size -le 0){throw 'Созданный PDF пуст.'}",
 "[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;bytes=$size;verified=$true}))"
-].join("\\n");
+].join(String.fromCharCode(10));
 async function createPdf(inputPath,title,content){
  if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст PDF должен содержать от 1 до 100000 символов.");
  const info=await prepareWorkingOutput(inputPath,[".pdf"]);
