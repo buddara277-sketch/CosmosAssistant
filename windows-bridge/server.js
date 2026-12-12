@@ -93,6 +93,8 @@ try {
 }
 
 function send(res, status, data) {
+function confirmationRequired(message, details = null) { const error = new Error(message || "Действие требует подтверждения пользователя."); error.code = "CONFIRMATION_REQUIRED"; if (details) error.details = details; return error; }
+
   const body = JSON.stringify(data);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
@@ -1528,12 +1530,12 @@ async function clickBrowserElement(site,text,confirmed) {
     const rect=el.getBoundingClientRect(),x=Math.max(0,Math.min(innerWidth-1,rect.left+rect.width/2)),y=Math.max(0,Math.min(innerHeight-1,rect.top+rect.height/2)),top=document.elementFromPoint(x,y);if(!top||!(top===el||el.contains(top))){const blocker=top?{tag:top.tagName.toLowerCase(),role:top.getAttribute("role")||"",text:String(top.innerText||top.textContent||"").trim().slice(0,160),ariaLabel:top.getAttribute("aria-label")||"",className:String(top.className||"").slice(0,160),overlay:overlayResolver?overlayResolver(top,x,y):null}:null;return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом.",blocker};}
     const risky=/(отправ|послать|опубликов|публикац|удал|убрать|купить|оплат|плат[её]ж|отклик|заказать|сохранить|изменить|редактир|применить изменения|подтвердить отправ|send|publish|delete|remove|buy|pay|checkout|submit|save|edit|update)/i.test(txt);
     const submit=el.matches("input[type='submit'],button[type='submit']");
-    if((risky||submit)&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
+    if((risky||submit)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&expectedHref)el.target="_self";
     el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180),href:expectedHref||null};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+",("+browserOverlaySelectorInPage.toString()+"))");
-  if(!result||!result.ok){const error=new Error(result&&result.error?result.error:"Не удалось нажать элемент.");if(result&&result.diagnostic){result.diagnostic.targetId=target.id;error.code="AMBIGUOUS";error.details=result.diagnostic;}else if(result&&result.blocker){error.code="CLICK_BLOCKED";error.details={targetId:target.id,targetUrl:target.url,wanted:label,blocker:result.blocker};}throw await attachFreshSnapshot(site,error);}
+  if(!result||!result.ok){const error=new Error(result&&result.error?result.error:"Не удалось нажать элемент.");if(result&&result.code)error.code=result.code;if(result&&result.diagnostic){result.diagnostic.targetId=target.id;error.code="AMBIGUOUS";error.details=result.diagnostic;}else if(result&&result.blocker){error.code="CLICK_BLOCKED";error.details={targetId:target.id,targetUrl:target.url,wanted:label,blocker:result.blocker};}throw await attachFreshSnapshot(site,error);}
   if(inspected.candidate)result.candidate=inspected.candidate;
   return result;
 }
@@ -2162,6 +2164,15 @@ function recordConfirmedAction(state,name,result) {
 }
 
 function appendToolResult(state, item, result) {
+async function buildServerSummary(state,images=[]) {
+ const actions=Array.isArray(state&&state.actions)?state.actions:[];
+ const fileActions=actions.filter(a=>["create_or_edit_document","create_presentation","create_spreadsheet","write_project_file","show_text_in_notepad"].includes(a.name));
+ const checks=[];
+ for(const f of (Array.isArray(state&&state.files)?state.files:[])){try{const st=await fs.promises.stat(f.path);if(!st.isFile()||st.size<=0)throw new Error("empty_or_not_file");let signature="not_applicable";const ext=path.extname(f.path).toLowerCase();if([".docx",".xlsx",".pptx"].includes(ext)){const fd=await fs.promises.open(f.path,"r");const head=Buffer.alloc(4);try{await fd.read(head,0,4,0);}finally{await fd.close();}if(!head.equals(Buffer.from([80,75,3,4])))throw new Error("invalid_openxml_signature");signature="PK\\x03\\x04";}checks.push({name:f.name||path.basename(f.path),path:f.path,bytes:st.size,verified:true,signature});}catch(e){checks.push({name:f.name||path.basename(f.path),path:f.path,verified:false,reason:e.code||e.message});}}
+ const sent=actions.filter(a=>a.name==="send_telegram_message");
+ return {toolCalls:{total:Number(state&&state.toolCallsUsed||0),successes:actions.filter(a=>a.ok===true).length,errors:actions.filter(a=>a.ok===false).length},files:{calls:fileActions.length,successfulCalls:fileActions.filter(a=>a.ok===true).length,verified:checks.filter(x=>x.verified).length,unverified:checks.filter(x=>!x.verified).length,items:checks},changed:{status:"не подтверждено"},deleted:{status:"не подтверждено"},sent:{calls:sent.length,successfulCalls:sent.filter(a=>a.ok===true).length,status:sent.length?"ответ инструмента получен":"нет подтверждённых отправок"},images:{generated:images.length,saved:0,verified:0,items:images.map(x=>({name:x.name,mime:x.mime,generated:true,saved:false}))},budget:{used:Number(state&&state.toolCallsUsed||0),limit:Number(state&&state.toolBudget||0),extensions:Number(state&&state.budgetExtensions||0)},evidencePolicy:"Вызов, ответ инструмента и независимая проверка учитываются отдельно; отсутствие доказательства помечается как не подтверждено."};
+}
+
   const content = JSON.stringify(result);
   if (item.modern) {
     state.transcript.push({ role: "tool", tool_call_id: item.id, content });
@@ -2227,7 +2238,7 @@ async function runAssistantTurn(messages, options = {}) {
         }
       } catch (error) {
         const messageText = error.message || "Инструмент завершился с ошибкой.";
-        if (/требует (?:отдельного )?подтверждения|нуждается в (?:отдельном )?подтверждении/i.test(messageText)) {
+        if (error.code === "CONFIRMATION_REQUIRED" || /требует (?:отдельного )?подтверждения|нуждается в (?:отдельном )?подтверждении/i.test(messageText)) {
           const confirmationId = crypto.randomUUID();
           const resumeState = {
             ...state,
@@ -2237,7 +2248,7 @@ async function runAssistantTurn(messages, options = {}) {
             repeatedFailures: new Map(state.repeatedFailures)
           };
           const pending = {
-            id: confirmationId, name: callName, args, createdAt: Date.now(),
+            id: confirmationId, name: callName, args, createdAt: Date.now(), expiresAt: Date.now() + 10 * 60 * 1000,
             resumeState, item,
             remainingCalls: queue.slice(index + 1)
           };
@@ -2276,7 +2287,7 @@ async function runAssistantTurn(messages, options = {}) {
                 : callName === "click_screen_point"
                   ? { x: args.x, y: args.y, button: String(args.button || "left"), description: String(args.description || "") }
                   : { site: String(args.site || "current"), element: String(args.text || args.ref || "") };
-          addDiagnosticLog("confirmation_pending", { tool: callName, summary, confirmationId, toolCallNumber: state.toolCallsUsed });
+          addDiagnosticLog("confirmation_pending", { tool: callName, summary, confirmationId, expiresAt: pending.expiresAt, toolCallNumber: state.toolCallsUsed });
           return {
             pendingConfirmation: {
               id: confirmationId, summary, details
@@ -2310,6 +2321,7 @@ async function runAssistantTurn(messages, options = {}) {
       model: modelConfig.model, provider: modelConfig.provider,
       usage: state.totalUsage, actions: state.actions, files: state.files,
       pendingConfirmation: pendingResult.pendingConfirmation,
+      serverSummary: await buildServerSummary(state,[]),
       toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget
     };
   }
@@ -2348,7 +2360,7 @@ async function runAssistantTurn(messages, options = {}) {
       const images = await saveGeneratedImagesFromText(message.content || "");
       const cleanText = String(message.content || "").replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
       return {
-        text: cleanText, images, files: state.files,
+        text: cleanText, images, files: state.files, serverSummary: await buildServerSummary(state,images),
         functionsStateId: message.functions_state_id || null,
         model: data.model || modelConfig.model, usage: state.totalUsage,
         provider: modelConfig.provider, actions: state.actions,
@@ -2378,6 +2390,7 @@ async function runAssistantTurn(messages, options = {}) {
         model: modelConfig.model, usage: state.totalUsage,
         provider: modelConfig.provider, actions: state.actions, files: state.files,
         pendingConfirmation: pendingResult.pendingConfirmation,
+        serverSummary: await buildServerSummary(state,[]),
         toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget
       };
     }
@@ -2432,7 +2445,7 @@ async function runAssistantTurn(messages, options = {}) {
     const finalText = String(finalMessage.content || fallbackFromTrace(state.actions)).replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
     return {
       text: finalText + (state.stopReason ? "\n\n" + state.stopReason : ""),
-      images: finalImages, files: state.files,
+      images: finalImages, files: state.files, serverSummary: await buildServerSummary(state,finalImages),
       functionsStateId: finalMessage.functions_state_id || null,
       model: finalData.model || modelConfig.model, usage: state.totalUsage,
       provider: modelConfig.provider, actions: state.actions,
@@ -2444,7 +2457,7 @@ async function runAssistantTurn(messages, options = {}) {
     addDiagnosticLog("model_final_error", { error: String(error.message || error).slice(0, 500) });
     return {
       text: fallbackFromTrace(state.actions) + (state.stopReason ? "\n\n" + state.stopReason : ""),
-      files: state.files, model: modelConfig.model, usage: state.totalUsage,
+      files: state.files, serverSummary: await buildServerSummary(state,[]), model: modelConfig.model, usage: state.totalUsage,
       provider: modelConfig.provider, actions: state.actions,
       limitReached: state.toolCallsUsed >= state.toolBudget,
       toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget,
@@ -2585,10 +2598,10 @@ const server = http.createServer(async (req, res) => {
       const id = String(body.id || "");
       const pending = pendingConfirmations.get(id);
       if (!pending) return send(res, 404, { error: "Подтверждение не найдено или уже использовано." });
-      if (Date.now() - pending.createdAt > 3 * 60 * 1000) {
+      if (Date.now() > (pending.expiresAt || (pending.createdAt + 10 * 60 * 1000))) {
         pendingConfirmations.delete(id);
         addDiagnosticLog("confirmation_expired", { tool: pending.name, confirmationId: id });
-        return send(res, 410, { error: "Время подтверждения истекло. Запроси действие заново." });
+        return send(res, 410, { error: "Время подтверждения истекло. Запроси действие заново.", code: "CONFIRMATION_EXPIRED" });
       }
       if (body.decision !== "confirm" && body.decision !== "cancel") return send(res, 400, { error: "Некорректное решение подтверждения." });
       const confirmableTools = ["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "run_cmd", "send_keyboard_input", "click_screen_point", "handle_browser_dialog", "set_window_state", "press_browser_key", "write_project_file", "create_or_edit_document", "create_presentation", "create_spreadsheet"];
