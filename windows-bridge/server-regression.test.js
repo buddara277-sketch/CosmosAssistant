@@ -642,6 +642,12 @@ test("CDP diagnostics preserve nested native errors such as ECONNREFUSED",()=>{
   assert.match(source,/Порт 9222 не слушается \(ECONNREFUSED\)/);
   assert.match(source,/errorChain: causeInfo\.chain/);
 });
+test("assistant prompt forbids invented directory results and distinguishes provider text2image",()=>{
+  const ui=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
+  assert.match(ui,/Никогда не выдумывай результаты list_directory/);
+  assert.match(ui,/text2image является вызовом провайдера, а не локальным инструментом/);
+  assert.match(ui,/Если серверная сводка показывает 0 локальных вызовов/);
+});
 test("openBrowserSite performs at most one isolated CDP recovery attempt without killing user Edge",()=>{
   const open=extractFunction("openBrowserSite",true);
   assert.match(open,/launchAttempt\(primaryConfig, 1, false\)/);
