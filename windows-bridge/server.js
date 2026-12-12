@@ -235,9 +235,9 @@ function runCommandPrompt(command, cwd, confirmed = false) {
   if (!source || source.length > 8000) throw new Error("Команда должна содержать от 1 до 8000 символов.");
   const working = safePath(cwd || searchRoots()[0] || os.homedir());
   if (!isInsideSearchRoots(working) || !fs.statSync(working).isDirectory()) throw new Error("cmd разрешён только внутри рабочей или явно выбранной папки.");
-  const blocked = /(?:curl|wget|bitsadmin|certutil\\s+-urlcache|ftp|ssh|scp|cmdkey|vaultcmd|Login Data|Cookies|Local State|\\.ssh|\\.aws|\\.azure|Invoke-WebRequest|Invoke-RestMethod)/i;
+    const blocked = /(?:curl|wget|bitsadmin|certutil\s+-urlcache|ftp|ssh|scp|cmdkey|vaultcmd|Login Data|Cookies|Local State|\.ssh|\.aws|\.azure|Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|\bcd\b|\bpushd\b|\bpopd\b|\.\.[\\/]|[A-Z]:[\\/])/i;
   if (blocked.test(source)) throw new Error("Команда содержит сетевую операцию или обращение к хранилищу секретов, которое Bridge блокирует.");
-  const risky = /(?:\\bdel\\b|\\berase\\b|\\brmdir\\b|\\brd\\s|\\bformat\\b|diskpart|shutdown|reg\\s+(?:add|delete)|netsh|bcdedit|takeown|icacls|taskkill|\\bsc\\s+(?:config|delete|stop)|\\bmove\\b)/i.test(source);
+    const risky = /(?:\bdel\b|\berase\b|\brmdir\b|\brd\s|\bformat\b|diskpart|shutdown|reg\s+(?:add|delete)|netsh|bcdedit|takeown|icacls|taskkill|\bsc\s+(?:config|delete|stop)|\bmove\b)/i.test(source);
   if (risky && confirmed !== true) throw new Error("Команда может удалять данные или менять настройки Windows и требует отдельного подтверждения.");
   const result = spawnSync("cmd.exe", ["/d", "/s", "/c", "cd /d \"" + working + "\" && " + source], {
     cwd: working, encoding: "utf8", timeout: 60000, maxBuffer: 2 * 1024 * 1024, windowsHide: true
