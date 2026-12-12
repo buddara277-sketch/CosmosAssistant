@@ -313,7 +313,13 @@ const LOCAL_FUNCTIONS = [
   { name: "handle_browser_dialog", description: "Обработать открытый JavaScript alert/confirm/prompt в Edge: accept или dismiss.", parameters: { type: "object", properties: { action: { type: "string", enum: ["accept", "dismiss"] }, promptText: { type: "string" } }, required: ["action"] } },
   { name: "submit_browser_form", description: "Отправить заполненную HTML-форму. Без confirmed=true только проверяет форму и запрашивает явное подтверждение пользователя.", parameters: { type: "object", properties: { selector: { type: "string" }, site: { type: "string" }, confirmed: { type: "boolean" } }, required: ["confirmed"] } },
   { name: "download_browser_file", description: "Скачать файл через Edge с использованием текущей авторизованной сессии и сохранить в папку Загрузки.", parameters: { type: "object", properties: { url: { type: "string" }, filename: { type: "string" } }, required: ["url"] } },
-  { name: "delete_pc_file", description: "Переместить файл в корзину Windows. Всегда требует отдельного подтверждения пользователя.", parameters: { type: "object", properties: { path: { type: "string" }, confirmed: { type: "boolean" } }, required: ["path", "confirmed"] } }
+  { name: "delete_pc_file", description: "Переместить файл в корзину Windows. Всегда требует отдельного подтверждения пользователя.", parameters: { type: "object", properties: { path: { type: "string" }, confirmed: { type: "boolean" } }, required: ["path", "confirmed"] } },
+  { name: "open_browser_tab", description: "Открыть публичный HTTP/HTTPS URL в новой вкладке Edge Cosmos.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
+  { name: "switch_browser_tab", description: "Переключиться на вкладку Edge по её идентификатору.", parameters: { type: "object", properties: { tabId: { type: "string" } }, required: ["tabId"] } },
+  { name: "close_browser_tab", description: "Закрыть указанную вкладку Edge, кроме последней.", parameters: { type: "object", properties: { tabId: { type: "string" } }, required: ["tabId"] } },
+  { name: "handle_browser_dialog", description: "Обработать открытый JavaScript alert/confirm/prompt в Edge: accept или dismiss.", parameters: { type: "object", properties: { action: { type: "string", enum: ["accept", "dismiss"] }, promptText: { type: "string" } }, required: ["action"] } },
+  { name: "submit_browser_form", description: "Отправить заполненную HTML-форму. Отправка только после отдельного подтверждения пользователя.", parameters: { type: "object", properties: { selector: { type: "string" }, site: { type: "string" }, confirmed: { type: "boolean" } }, required: ["confirmed"] } },
+  { name: "download_browser_file", description: "Скачать файл через авторизованную сессию Edge в папку Загрузки.", parameters: { type: "object", properties: { url: { type: "string" }, filename: { type: "string" } }, required: ["url"] } }
 ];
 
 function launchDetached(executable, args = []) {
@@ -745,6 +751,71 @@ async function waitBrowserPage(site,seconds) {
   await activeSiteTarget(site||"current");
   await new Promise(resolve=>setTimeout(resolve,delay*1000));
   return await readActiveBrowserPage(site||"current");
+}
+
+
+async function openBrowserTab(input) {
+  const targetUrl=await assertPublicBrowserUrl(input);
+  let tabs=await edgeTargets().catch(()=>[]);
+  if(!tabs.length){await openBrowserSite(targetUrl);await new Promise(resolve=>setTimeout(resolve,1200));tabs=await edgeTargets();}
+  const response=await fetch("http://127.0.0.1:9222/json/new?"+encodeURIComponent(targetUrl),{method:"PUT",signal:AbortSignal.timeout(10000)});
+  if(!response.ok)throw new Error("Edge не смог открыть новую вкладку: HTTP "+response.status);
+  const created=await response.json();if(!created.id)throw new Error("Edge не вернул идентификатор новой вкладки.");
+  activeBrowserTargetId=created.id;return {success:true,tabId:created.id,url:targetUrl,message:"Новая вкладка Edge открыта."};
+}
+async function switchBrowserTab(tabId) {
+  const tabs=await edgeTargets(),target=tabs.find(item=>item.id===String(tabId||""));
+  if(!target)throw new Error("Вкладка не найдена или уже закрыта.");
+  const response=await fetch("http://127.0.0.1:9222/json/activate/"+encodeURIComponent(target.id),{signal:AbortSignal.timeout(5000)});
+  if(!response.ok)throw new Error("Edge не смог активировать вкладку.");
+  activeBrowserTargetId=target.id;return {success:true,tabId:target.id,url:target.url,message:"Переключился на выбранную вкладку."};
+}
+async function closeBrowserTab(tabId) {
+  const tabs=await edgeTargets(),target=tabs.find(item=>item.id===String(tabId||""));
+  if(!target)throw new Error("Вкладка не найдена или уже закрыта.");
+  if(tabs.length<=1)throw new Error("Нельзя закрыть последнюю вкладку Edge.");
+  const response=await fetch("http://127.0.0.1:9222/json/close/"+encodeURIComponent(target.id),{signal:AbortSignal.timeout(5000)});
+  if(!response.ok)throw new Error("Edge не смог закрыть вкладку.");
+  if(activeBrowserTargetId===target.id)activeBrowserTargetId=tabs.find(item=>item.id!==target.id)?.id||null;
+  browserSnapshots.clear();return {success:true,tabId:target.id,message:"Вкладка закрыта."};
+}
+async function handleBrowserDialog(action,promptText) {
+  if(!["accept","dismiss"].includes(action))throw new Error("Укажи accept или dismiss.");
+  const target=await activeSiteTarget("current");
+  await edgeCommand(target,"Page.handleJavaScriptDialog",{accept:action==="accept",...(promptText!=null?{promptText:String(promptText).slice(0,2000)}:{})});
+  return {success:true,message:"Диалог браузера обработан: "+action};
+}
+async function submitBrowserForm(site,selector,confirmed) {
+  const target=await activeSiteTarget(site||"current");
+  const inspect=function(css){
+    const forms=css?[...document.querySelectorAll(css)].filter(x=>x.tagName==="FORM"):[...document.forms].filter(x=>x.getClientRects().length);
+    if(forms.length!==1)return {ok:false,error:"Нужно однозначно определить одну видимую форму.",count:forms.length};
+    const form=forms[0],action=form.getAttribute("action")?new URL(form.getAttribute("action"),location.href).href:location.href;
+    return {ok:true,action,method:(form.method||"GET").toUpperCase(),fields:[...form.elements].filter(x=>x.name).slice(0,80).map(x=>({name:x.name,type:x.type||x.tagName.toLowerCase(),value:String(x.value||"").slice(0,100),checked:!!x.checked})),title:document.title};
+  };
+  const details=await edgeEvaluate(target,"("+inspect.toString()+")("+JSON.stringify(String(selector||"").slice(0,300))+")");
+  if(!details||!details.ok)throw new Error(details?.error||"Форма не найдена.");
+  await assertPublicBrowserUrl(details.action);
+  if(confirmed!==true){const error=new Error("Отправка формы требует отдельного подтверждения пользователя.");error.details=details;throw error;}
+  const submit=function(css){const forms=css?[...document.querySelectorAll(css)].filter(x=>x.tagName==="FORM"):[...document.forms].filter(x=>x.getClientRects().length);if(forms.length!==1)return {ok:false,error:"Форма изменилась после проверки."};forms[0].requestSubmit();return {ok:true,action:forms[0].action,method:forms[0].method};};
+  const result=await edgeEvaluate(target,"("+submit.toString()+")("+JSON.stringify(String(selector||"").slice(0,300))+")");
+  if(!result?.ok)throw new Error(result?.error||"Не удалось отправить форму.");
+  browserSnapshots.clear();return {success:true,...result,message:"Форма отправлена после подтверждения пользователя."};
+}
+async function downloadBrowserFile(inputUrl,filename) {
+  const url=await assertPublicBrowserUrl(inputUrl),target=await activeSiteTarget("current"),downloads=path.join(os.homedir(),"Downloads");
+  await fs.promises.mkdir(downloads,{recursive:true});
+  await edgeCommand(target,"Page.setDownloadBehavior",{behavior:"allow",downloadPath:downloads,eventsEnabled:true});
+  const before=new Set(await fs.promises.readdir(downloads));
+  const trigger=function(href,name){const a=document.createElement("a");a.href=href;a.target="_blank";if(name)a.download=name;a.rel="noopener";document.body.appendChild(a);a.click();a.remove();return true;};
+  await edgeEvaluate(target,"("+trigger.toString()+")("+JSON.stringify(url)+","+JSON.stringify(String(filename||"").slice(0,160))+")");
+  const started=Date.now();
+  while(Date.now()-started<45000){
+    const files=await fs.promises.readdir(downloads),fresh=files.filter(name=>!before.has(name)&&!name.endsWith(".crdownload")&&!name.endsWith(".tmp"));
+    if(fresh.length){const ordered=fresh.sort((a,b)=>fs.statSync(path.join(downloads,b)).mtimeMs-fs.statSync(path.join(downloads,a)).mtimeMs),full=path.join(downloads,ordered[0]),stat=await fs.promises.stat(full);if(stat.size>0)return {success:true,path:full,bytes:stat.size,message:"Файл скачан через авторизованную сессию Edge."};}
+    await new Promise(resolve=>setTimeout(resolve,500));
+  }
+  throw new Error("Загрузка не завершилась за 45 секунд. Проверь диалог браузера и журнал загрузок.");
 }
 
 async function openBrowserUrl(input) {
@@ -1336,6 +1407,12 @@ async function executeLocalFunction(name, args) {
   if (name === "clipboard_read") return await clipboardRead();
   if (name === "clipboard_write") return await clipboardWrite(args.text);
   if (name === "delete_pc_file") return await deletePcFile(args.path,args.confirmed===true);
+  if (name === "open_browser_tab") return await openBrowserTab(args.url);
+  if (name === "switch_browser_tab") return await switchBrowserTab(args.tabId);
+  if (name === "close_browser_tab") return await closeBrowserTab(args.tabId);
+  if (name === "handle_browser_dialog") return await handleBrowserDialog(args.action,args.promptText);
+  if (name === "submit_browser_form") return await submitBrowserForm(args.site,args.selector,args.confirmed===true);
+  if (name === "download_browser_file") return await downloadBrowserFile(args.url,args.filename);
   if (name === "search_internet") return await searchInternet(args.query);
   if (name === "fetch_web_page") return await fetchWebPage(args.url);
   if (name === "read_pc_document") return await readPcDocument(args.path);
@@ -1559,18 +1636,12 @@ async function runAssistantTurn(messages, options = {}) {
       if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad"].includes(callName) && toolData?.path) files.push({ path: toolData.path, name: path.basename(toolData.path) });
     } catch (error) {
       const messageText = error.message || "Инструмент завершился с ошибкой.";
-      if (/требует отдельного подтверждения|нуждается в отдельном подтверждении/i.test(messageText)) {
+      if (/требует отдельного подтверждения|нуждается в отдельном подтверждении|может удалять данные или менять системные настройки/i.test(messageText)) {
         const confirmationId = crypto.randomUUID();
         const pending = { id: confirmationId, name: callName, args, createdAt: Date.now() };
         pendingConfirmations.set(confirmationId, pending);
-        const summary = callName === "send_telegram_message"
-          ? "Отправить сообщение в Telegram контакту «" + String(args.recipient || "не указан").slice(0, 160) + "»"
-          : callName === "click_browser_element"
-            ? "Нажать элемент «" + String(args.text || "неизвестный элемент").slice(0, 160) + "» на сайте " + String(args.site || "current")
-            : "Нажать элемент браузера (ref " + String(args.ref || "неизвестен") + ") на сайте " + String(args.site || "current");
-        const details = callName === "send_telegram_message"
-          ? { recipient: String(args.recipient || ""), message: String(args.text || "") }
-          : { site: String(args.site || "current"), element: String(args.text || args.ref || "") };
+        const summary = callName === "send_telegram_message" ? "Отправить сообщение в Telegram контакту «" + String(args.recipient || "не указан").slice(0,160) + "»" : callName === "submit_browser_form" ? "Отправить заполненную форму на сайте " + String(args.site||"current") : callName === "run_local_command" ? "Выполнить команду в " + String(args.cwd||"") : callName === "delete_pc_file" ? "Переместить файл в корзину: " + String(args.path||"") : callName === "click_browser_element" ? "Нажать элемент «" + String(args.text||"неизвестный элемент").slice(0,160) + "» на сайте " + String(args.site||"current") : "Нажать элемент браузера (ref " + String(args.ref||"неизвестен") + ") на сайте " + String(args.site||"current");
+        const details = callName === "send_telegram_message" ? {recipient:String(args.recipient||""),message:String(args.text||"")} : callName === "run_local_command" ? {command:String(args.command||"").slice(0,1000),cwd:String(args.cwd||"")} : callName === "delete_pc_file" ? {path:String(args.path||"")} : callName === "submit_browser_form" ? {site:String(args.site||"current"),selector:String(args.selector||"active form")} : {site:String(args.site||"current"),element:String(args.text||args.ref||"")};
         addDiagnosticLog("confirmation_pending", { tool: callName, summary, confirmationId });
         return { text: "Это действие ожидает отдельного подтверждения. Проверь описание и параметры в панели подтверждения.", model: modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions, files, pendingConfirmation: { id: confirmationId, summary, details } };
       }
@@ -1763,7 +1834,7 @@ const server = http.createServer(async (req, res) => {
         addDiagnosticLog("confirmation_cancelled", { tool: pending.name, confirmationId: id });
         return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
       }
-      if (!["click_browser_ref", "click_browser_element", "send_telegram_message"].includes(pending.name)) {
+      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "submit_browser_form", "run_local_command", "delete_pc_file"].includes(pending.name)) {
         addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
         return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
       }
