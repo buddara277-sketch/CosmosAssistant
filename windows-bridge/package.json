@@ -5,7 +5,9 @@
   "description": "Local Windows bridge for Cosmos Assistant",
   "main": "server.js",
   "scripts": {
-    "start": "node --use-system-ca server.js"
+    "start": "node --use-system-ca server.js",
+    "test": "node --test dropbox-runner.test.js",
+    "dropbox:runner": "node dropbox-runner.js"
   },
   "engines": {
     "node": ">=20"
