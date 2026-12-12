@@ -315,7 +315,7 @@ function clickScreenPoint(x, y, button = "left", description = "", confirmed = f
   return { success: true, x: px, y: py, button, message: "Клик мышью выполнен по указанным координатам." };
 }
 
-function captureScreen() {
+async function captureScreen() {
   if (process.platform !== "win32") throw new Error("Снимок экрана доступен только в Windows.");
   const directory = path.join(DATA_DIR, "screenshots"); fs.mkdirSync(directory, { recursive: true });
   const target = path.join(directory, "screen-" + crypto.randomUUID() + ".png");
