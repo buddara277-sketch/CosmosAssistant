@@ -514,3 +514,19 @@ test("search engine failures expose classified status instead of generic fetch f
  assert.match(source,/httpClass:response\.status>=500\?"REMOTE_SERVER_ERROR"/);
  assert.match(source,/nativeCode:failure\.nativeCode/);
 });
+
+
+test("GigaChat chat completion retries once with a refreshed token after HTTP 401",()=>{
+ const fn=source.slice(source.indexOf("async function requestProvider"),source.indexOf("function normalizeTranscript"));
+ assert.match(fn,/response\.status!==401\|\|authAttempt===1/);
+ assert.match(fn,/stage:"chat_completion",reason:"HTTP_401"/);
+ assert.match(fn,/stage:"authorization_retry"/);
+});
+
+test("tool budget defaults to 100 and remains capped at 100",()=>{
+ assert.match(source,/const DEFAULT_TOOL_BUDGET = 100/);
+ const fn=vm.runInNewContext("("+extractFunction("normalizeToolBudget")+")",{Number,Math,DEFAULT_TOOL_BUDGET:100,MAX_TOOL_BUDGET:100});
+ assert.equal(fn(undefined),100);
+ assert.equal(fn(150),100);
+ assert.equal(fn(75),75);
+});
