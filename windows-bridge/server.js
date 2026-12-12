@@ -519,7 +519,7 @@ const LOCAL_FUNCTIONS = [
   { name: "send_telegram_message", description: "Отправить сообщение в открытый чат Telegram только после отдельного явного подтверждения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" } }, required: ["recipient", "text"] } },
   { name: "upload_browser_file", description: "Прикрепить файл из рабочих папок Cosmos к полю загрузки на открытом сайте. Не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
   { name: "read_pc_document", description: "Прочитать текстовый документ или извлечь текст из DOCX/DOC, PDF, XLSX/XLS и PPTX/PPT на компьютере.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
-  { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Если пользователь просит Word/DOCX, обязательно передай format='docx' и путь с расширением .docx; никогда не подменяй DOCX на TXT. Для существующего файла создаёт резервную копию и проверяет открытие.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" }, format: { type: "string", enum: ["docx", "txt", "md"] } }, required: ["path", "content"] } },
+  { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Если пользователь просит Word/DOCX, обязательно передай format='docx' и путь с расширением .docx; никогда не подменяй DOCX на TXT. Для существующего файла создаёт резервную копию и проверяет открытие.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" }, format: { type: "string", enum: ["docx", "txt", "md"] } }, required: ["path", "content", "format"] } },
   { name: "create_spreadsheet", description: "Создать полноценную книгу XLSX с несколькими листами, заголовками, данными, формулами, автофильтром, закреплённой строкой заголовков и диаграммами. Созданный файл повторно открывается и проверяется через Excel. Требуется установленный Microsoft Excel.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheets: { type: "array", items: { type: "object", properties: { name: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: {} } }, formulas: { type: "array", items: { type: "object", properties: { cell: { type: "string" }, formula: { type: "string" } }, required: ["cell", "formula"] } }, autoFilter: { type: "boolean" }, freezeHeader: { type: "boolean" }, chart: { type: "object", properties: { type: { type: "string", enum: ["column", "line", "pie"] }, title: { type: "string" }, range: { type: "string" } }, required: ["range"] } }, required: ["name", "headers", "rows"] } } }, required: ["path", "sheets"] } },
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
   { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
@@ -591,7 +591,7 @@ async function resolvePublicAddresses(host) {
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const addresses = await resolvePublicAddresses(host);
+      const addresses = await dns.lookup(host, { all: true, verbatim: true });
       if (addresses.length) return addresses;
       throw new Error("DNS вернул пустой список адресов.");
     } catch (error) {
@@ -615,7 +615,7 @@ async function requestPublicPage(input, redirects = 0) {
   const parsed = validatePublicUrl(input);
   if (redirects > 5) throw new Error("Слишком много перенаправлений (больше пяти).");
   const host = parsed.hostname.replace(/^\[|\]$/g, "");
-  const addresses = await dns.lookup(host, { all: true, verbatim: true });
+  const addresses = await resolvePublicAddresses(host);
   if (!addresses.length || addresses.some(item => !isPublicIp(item.address))) {
     throw new Error("Домен разрешается в локальный, служебный или зарезервированный IP; запрос заблокирован.");
   }
@@ -822,7 +822,7 @@ async function edgeEvaluate(target, expression) {
   return await new Promise((resolve, reject) => {
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     const id = 1;
-    const timer = setTimeout(() => { try { ws.close(); } catch {} const error=new Error("Истекло время ожидания ответа Edge после 20 секунд.");error.code="EDGE_EVALUATE_TIMEOUT";error.details={targetId:target.id,url:target.url};reject(error); }, 20000);
+    const timer = setTimeout(() => { try { ws.close(); } catch {} const error=new Error("Истекло время ожидания ответа Edge после 20 секунд. Состояние страницы неизвестно: команда могла успеть выполниться.");error.code="EDGE_EVALUATE_TIMEOUT";error.details={targetId:target.id,url:target.url,method:"Runtime.evaluate",timeoutMs:20000,mayHaveCompleted:true};reject(error); }, 20000);
     ws.addEventListener("open", () => ws.send(JSON.stringify({
       id, method: "Runtime.evaluate",
       params: { expression: guardedExpression, returnByValue: true, awaitPromise: true }
@@ -853,7 +853,7 @@ async function edgeEvaluate(target, expression) {
 async function edgeCommand(target,method,params={}) {
   return await new Promise((resolve,reject)=>{
     const ws=new WebSocket(target.webSocketDebuggerUrl),id=1;
-    const timer=setTimeout(()=>{try{ws.close();}catch{}reject(new Error("Истекло время ожидания команды Edge."));},25000);
+    const timer=setTimeout(()=>{try{ws.close();}catch{}const error=new Error("Истекло время ожидания команды Edge. Команда могла успеть выполниться; не повторяй её вслепую.");error.code="EDGE_COMMAND_TIMEOUT";error.details={targetId:target.id,url:target.url,method,timeoutMs:25000,mayHaveCompleted:true};reject(error);},25000);
     ws.addEventListener("open",()=>ws.send(JSON.stringify({id,method,params})));
     ws.addEventListener("message",event=>{let packet;try{packet=JSON.parse(String(event.data));}catch{return;}if(packet.id!==id)return;clearTimeout(timer);ws.close();if(packet.error)return reject(new Error(packet.error.message||"Ошибка DevTools."));resolve(packet.result||{});});
     ws.addEventListener("error",()=>{clearTimeout(timer);reject(new Error("Не удалось подключиться к Edge."));});
@@ -996,7 +996,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const s=getComputedStyle(el);
     if(s.display==="none"||s.visibility==="hidden"||rect.width<=0||rect.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
     const x=Math.max(0,Math.min(innerWidth-1,rect.left+rect.width/2)),y=Math.max(0,Math.min(innerHeight-1,rect.top+rect.height/2)),top=document.elementFromPoint(x,y);
-    if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
+    if(!top||!(top===el||el.contains(top)||top.contains(el))){const blocker=top?{tag:top.tagName.toLowerCase(),role:top.getAttribute("role")||"",text:String(top.innerText||top.textContent||"").trim().slice(0,160),ariaLabel:top.getAttribute("aria-label")||"",className:String(top.className||"").slice(0,160),rect:(()=>{const r=top.getBoundingClientRect();return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)}})()}:null;return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом.",blocker};}
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
     if(risky&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
@@ -1009,7 +1009,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const message=result&&result.error||"Не удалось выполнить клик по ref.";
     const error=new Error(message);
     error.code=(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
-    error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};
+    error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector,...(result&&result.blocker?{blocker:result.blocker}:{})};
     throw await attachFreshSnapshot(site,error);
   }
   browserSnapshots.delete(snapshotId);
@@ -1533,7 +1533,7 @@ async function searchInternet(query) {
     message: "Поисковые источники не вернули распознаваемые результаты. Проверь статус, перенаправление и доступность сети."
   };
 }
-async function runPowerShellTask(script,payload){if(process.platform!=="win32")throw new Error("Office-действия доступны только в Windows.");const id=crypto.randomUUID(),sp=path.join(DATA_DIR,"task-"+id+".ps1"),pp=path.join(DATA_DIR,"task-"+id+".json");await fs.promises.writeFile(sp,script,{encoding:"utf8",flag:"wx"});await fs.promises.writeFile(pp,JSON.stringify(payload),{encoding:"utf8",flag:"wx"});try{const out=await new Promise((resolve,reject)=>{const c=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass","-File",sp,pp],{windowsHide:true});let stdout="",stderr="",done=false;const timer=setTimeout(()=>{if(!done){done=true;c.kill();reject(new Error("Office не завершил задачу за 120 секунд."));}},120000);c.stdout.on("data",x=>stdout+=x.toString("utf8"));c.stderr.on("data",x=>stderr+=x.toString("utf8"));c.on("error",e=>{if(!done){done=true;clearTimeout(timer);reject(e);}});c.on("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0){const message=(stderr||stdout||"Ошибка PowerShell").trim().slice(0,2000);const error=new Error(message);error.code=/ParserError|строка:\s*\d+/i.test(message)?"POWERSHELL_PARSER_ERROR":"POWERSHELL_EXIT_"+String(code);error.details={script:path.basename(sp),exitCode:code,stdout:stdout.slice(-6000),stderr:stderr.slice(-6000)};return reject(error);}resolve(stdout.trim());});});const line=out.split(/\r?\n/).filter(Boolean).pop();return JSON.parse(line.replace(/^\uFEFF/,""));}finally{await fs.promises.rm(sp,{force:true}).catch(()=>{});await fs.promises.rm(pp,{force:true}).catch(()=>{});}}
+async function runPowerShellTask(script,payload){if(process.platform!=="win32")throw new Error("Office-действия доступны только в Windows.");const id=crypto.randomUUID(),sp=path.join(DATA_DIR,"task-"+id+".ps1"),pp=path.join(DATA_DIR,"task-"+id+".json");await fs.promises.writeFile(sp,"\uFEFF"+script,{encoding:"utf8",flag:"wx"});await fs.promises.writeFile(pp,JSON.stringify(payload),{encoding:"utf8",flag:"wx"});try{const out=await new Promise((resolve,reject)=>{const c=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass","-File",sp,pp],{windowsHide:true});let stdout="",stderr="",done=false;const timer=setTimeout(()=>{if(!done){done=true;c.kill();reject(new Error("Office не завершил задачу за 120 секунд."));}},120000);c.stdout.on("data",x=>stdout+=x.toString("utf8"));c.stderr.on("data",x=>stderr+=x.toString("utf8"));c.on("error",e=>{if(!done){done=true;clearTimeout(timer);reject(e);}});c.on("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0){const message=(stderr||stdout||"Ошибка PowerShell").trim().slice(0,2000);const error=new Error(message);error.code=/ParserError|строка:\s*\d+/i.test(message)?"POWERSHELL_PARSER_ERROR":"POWERSHELL_EXIT_"+String(code);error.details={script:path.basename(sp),exitCode:code,stdout:stdout.slice(-6000),stderr:stderr.slice(-6000)};return reject(error);}resolve(stdout.trim());});});const line=out.split(/\r?\n/).filter(Boolean).pop();return JSON.parse(line.replace(/^\uFEFF/,""));}finally{await fs.promises.rm(sp,{force:true}).catch(()=>{});await fs.promises.rm(pp,{force:true}).catch(()=>{});}}
 async function prepareWorkingOutput(inputPath,exts){const target=safePath(inputPath),ext=path.extname(target).toLowerCase();if(!exts.includes(ext))throw new Error("Формат должен быть: "+exts.join(", "));const parent=path.dirname(target);if(!isInsideSearchRoots(parent)){const roots=searchRoots();throw new Error("Путь должен находиться в разрешённой рабочей папке Cosmos. Разрешённые корни: "+(roots.length?roots.join("; "):"(нет доступных корней)")+". Добавь нужную папку через select_working_folder или выбери путь внутри одного из перечисленных корней.");}await fs.promises.mkdir(parent,{recursive:true});if(!isInsideSearchRoots(await fs.promises.realpath(parent)))throw new Error("Папка назначения вне рабочих каталогов.");let backupPath=null;try{const st=await fs.promises.lstat(target);if(st.isSymbolicLink()||!st.isFile())throw new Error("Целевой путь не является обычным файлом.");const dir=path.join(DATA_DIR,"backups");await fs.promises.mkdir(dir,{recursive:true});backupPath=path.join(dir,Date.now()+"-"+crypto.randomUUID().slice(0,8)+"-"+path.basename(target)+".bak");await fs.promises.copyFile(target,backupPath);}catch(e){if(e.code!=="ENOENT")throw e;}return {target,ext,backupPath};}
 const READ_OFFICE_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop'\n$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json\n$ext=[IO.Path]::GetExtension($p.path).ToLowerInvariant();$text=''\nswitch($ext){\n {$_ -in '.docx','.doc','.rtf','.pdf'} {$app=New-Object -ComObject Word.Application;try{$app.Visible=$false;$app.DisplayAlerts=0;$doc=$app.Documents.Open($p.path,$false,$true,$false);$text=$doc.Content.Text;$doc.Close($false)}finally{$app.Quit()}}\n {$_ -in '.pptx','.ppt'} {$app=New-Object -ComObject PowerPoint.Application;try{$pres=$app.Presentations.Open($p.path,$true,$false,$false);$list=New-Object System.Collections.Generic.List[string];foreach($slide in $pres.Slides){$list.Add('СЛАЙД '+$slide.SlideNumber);foreach($shape in $slide.Shapes){try{if($shape.HasTextFrame -and $shape.TextFrame.HasText){$list.Add($shape.TextFrame.TextRange.Text)}}catch{}}};$text=$list -join [Environment]::NewLine;$pres.Close()}finally{$app.Quit()}}\n {$_ -in '.xlsx','.xls'} {$app=New-Object -ComObject Excel.Application;try{$app.Visible=$false;$app.DisplayAlerts=$false;$book=$app.Workbooks.Open($p.path,0,$true);$list=New-Object System.Collections.Generic.List[string];foreach($sheet in $book.Worksheets){$list.Add('ЛИСТ '+$sheet.Name);$used=$sheet.UsedRange;for($r=1;$r -le [Math]::Min($used.Rows.Count,200);$r++){$row=New-Object System.Collections.Generic.List[string];for($c=1;$c -le [Math]::Min($used.Columns.Count,30);$c++){$v=[string]$used.Cells.Item($r,$c).Text;if($v){$row.Add($v)}};if($row.Count){$list.Add($row -join ' | ')}}};$text=$list -join [Environment]::NewLine;$book.Close($false)}finally{$app.Quit()}}\n default{throw 'Формат не поддерживается.'}\n}\n[Console]::WriteLine((ConvertTo-Json -Compress @{path=$p.path;content=$text.Substring(0,[Math]::Min($text.Length,45000))}))";
 const CREATE_EXCEL_SCRIPT = String.raw`[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -1648,7 +1648,29 @@ try{
 if($slideCount -ne ($p.slides.Count+1)){throw 'Проверка PPTX не прошла: количество слайдов не совпало.'}
 [Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;slides=$slideCount;verified=$true}))`;
 async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
-async function createOrEditDocument(inputPath,title,content,format){if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");let target=safePath(inputPath);const requested=String(format||"").toLowerCase();if(requested==="docx"&&path.extname(target).toLowerCase()!==".docx")target=path.join(path.dirname(target),path.basename(target,path.extname(target))+".docx");if(requested==="txt"&&path.extname(target).toLowerCase()!==".txt")target=path.join(path.dirname(target),path.basename(target,path.extname(target))+".txt");if(requested==="md"&&path.extname(target).toLowerCase()!==".md")target=path.join(path.dirname(target),path.basename(target,path.extname(target))+".md");const info=await prepareWorkingOutput(target,[".docx",".txt",".md"]);let verification;if(info.ext===".docx")verification=await runPowerShellTask(CREATE_WORD_SCRIPT,{path:info.target,title:String(title||"").slice(0,300),content});else{const temp=info.target+"."+crypto.randomUUID()+".tmp";await fs.promises.writeFile(temp,(title?String(title)+"\n\n":"")+content,{encoding:"utf8",flag:"wx"});await fs.promises.rename(temp,info.target);const stat=await fs.promises.stat(info.target);if(!stat.isFile()||stat.size===0)throw new Error("Проверка созданного текстового документа не пройдена.");verification={verified:true,bytes:stat.size};}const stat=await fs.promises.stat(info.target);if(!stat.isFile()||stat.size===0)throw new Error("Файл документа не найден после сохранения.");return {success:true,path:info.target,backupPath:info.backupPath,verification,message:(info.backupPath?"Документ обновлён; копия: "+info.backupPath:"Документ создан и проверен: "+info.target)};}
+async function createOrEditDocument(inputPath,title,content,format){
+ if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");
+ const requested=String(format||"").toLowerCase();
+ if(!["docx","txt","md"].includes(requested))throw new Error("Обязательно укажи формат документа: docx, txt или md. Формат не будет угадываться по запросу.");
+ let target=safePath(inputPath);
+ const expectedExtension="."+requested;
+ if(path.extname(target).toLowerCase()!==expectedExtension)target=path.join(path.dirname(target),path.basename(target,path.extname(target))+expectedExtension);
+ const info=await prepareWorkingOutput(target,[expectedExtension]);
+ let verification;
+ if(info.ext===".docx")verification=await runPowerShellTask(CREATE_WORD_SCRIPT,{path:info.target,title:String(title||"").slice(0,300),content});
+ else{
+  const temp=info.target+"."+crypto.randomUUID()+".tmp";
+  await fs.promises.writeFile(temp,(title?String(title)+"\n\n":"")+content,{encoding:"utf8",flag:"wx"});
+  await fs.promises.rename(temp,info.target);
+  const text=await fs.promises.readFile(info.target,"utf8");
+  if(!text.trim())throw new Error("Проверка созданного текстового документа не пройдена: файл пуст.");
+  verification={verified:true,bytes:Buffer.byteLength(text,"utf8")};
+ }
+ const stat=await fs.promises.stat(info.target);
+ if(!stat.isFile()||stat.size===0)throw new Error("Файл документа не найден после сохранения.");
+ if(info.ext===".docx"&&verification?.verified!==true)throw new Error("Word не подтвердил повторное открытие созданного DOCX.");
+ return {success:true,path:info.target,bytes:stat.size,backupPath:info.backupPath,verification,message:(info.backupPath?"Документ обновлён и проверен; копия: "+info.backupPath:"Документ создан и проверен: "+info.target)};
+}
 async function createSpreadsheet(inputPath,title,sheets){
  if(!Array.isArray(sheets)||!sheets.length||sheets.length>20)throw new Error("Книга должна содержать от 1 до 20 листов.");
  const used=new Set();
@@ -1679,7 +1701,9 @@ async function createSpreadsheet(inputPath,title,sheets){
  if(totalCells>100000)throw new Error("Слишком большой объём таблицы: максимум 100000 ячеек за одну операцию.");
  const info=await prepareWorkingOutput(inputPath,[".xlsx"]);
  const result=await runPowerShellTask(CREATE_EXCEL_SCRIPT,{path:info.target,title:String(title||"").slice(0,200),sheets:normalized});
- return {success:true,path:info.target,backupPath:info.backupPath,message:"Книга XLSX создана и проверена: "+info.target+"; листов: "+normalized.length+"; ячеек: "+totalCells,verification:result};
+ const stat=await fs.promises.stat(info.target);
+ if(!stat.isFile()||stat.size===0||result?.verified!==true||Number(result.sheets)!==normalized.length)throw new Error("Проверка XLSX не пройдена: файл, размер или количество листов не совпадают с запросом.");
+ return {success:true,path:info.target,bytes:stat.size,backupPath:info.backupPath,message:"Книга XLSX создана, повторно открыта и проверена: "+info.target+"; листов: "+normalized.length+"; ячеек: "+totalCells,verification:result};
 }
 
 async function createPresentation(inputPath,title,slides){if(!Array.isArray(slides)||!slides.length||slides.length>30)throw new Error("Презентация должна содержать от 1 до 30 слайдов.");const data=slides.map((x,i)=>({title:String(x.title||("Слайд "+(i+1))).slice(0,200),body:String(x.body||"").slice(0,3500)}));if(data.reduce((n,x)=>n+x.title.length+x.body.length,0)>50000)throw new Error("Слишком большой объём презентации.");const info=await prepareWorkingOutput(inputPath,[".pptx"]);const verification=await runPowerShellTask(CREATE_PPT_SCRIPT,{path:info.target,title:String(title||"Презентация").slice(0,250),slides:data});const stat=await fs.promises.stat(info.target);if(!stat.isFile()||stat.size===0)throw new Error("PPTX не найден после сохранения.");return {success:true,path:info.target,bytes:stat.size,verification,backupPath:info.backupPath,message:"Презентация создана, повторно открыта и проверена: "+info.target+(info.backupPath?"; копия: "+info.backupPath:"")};}
@@ -1852,6 +1876,21 @@ async function saveGeneratedImagesFromText(content) {
     addDiagnosticLog("image_generated", { file: name, bytes: bytes.length, mime });
   }
   return saved;
+}
+
+function normalizeTokenUsage(source) {
+  const usage=source&&typeof source==="object"?source:{};
+  const pick=keys=>{
+    for(const key of keys){
+      const raw=usage[key],value=Number(raw);
+      if(Number.isFinite(value)&&value>=0&&raw!==null&&raw!=="")return value;
+    }
+    return 0;
+  };
+  const prompt=pick(["prompt_tokens","promptTokens","input_tokens","inputTokens","prompt"]);
+  const completion=pick(["completion_tokens","completionTokens","output_tokens","outputTokens","completion"]);
+  const reportedTotal=pick(["total_tokens","totalTokens","total"]);
+  return {prompt_tokens:prompt,completion_tokens:completion,total_tokens:reportedTotal||prompt+completion};
 }
 
 async function requestProvider(messages, includeFunctions) {
@@ -2069,7 +2108,7 @@ async function runAssistantTurn(messages, options = {}) {
       break;
     }
 
-    const modelUsage = data.usage || {};
+    const modelUsage = normalizeTokenUsage(data.usage || data.model_usage || data.token_usage || {});
     addDiagnosticLog("model_usage", {
       model: data.model || modelConfig.model, provider: modelConfig.provider,
       durationMs: Date.now() - modelStartedAt,
@@ -2080,10 +2119,10 @@ async function runAssistantTurn(messages, options = {}) {
     });
     const choice = data.choices?.[0];
     const message = choice?.message || {};
-    const usage = data.usage || {};
-    state.totalUsage.prompt_tokens += Number(usage.prompt_tokens || 0);
-    state.totalUsage.completion_tokens += Number(usage.completion_tokens || 0);
-    state.totalUsage.total_tokens += Number(usage.total_tokens || 0);
+    const usage = modelUsage;
+    state.totalUsage.prompt_tokens += usage.prompt_tokens;
+    state.totalUsage.completion_tokens += usage.completion_tokens;
+    state.totalUsage.total_tokens += usage.total_tokens;
 
     const modernCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
     const legacyCall = message.function_call || null;
@@ -2159,7 +2198,7 @@ async function runAssistantTurn(messages, options = {}) {
   try {
     const finalStartedAt = Date.now();
     const finalData = await requestProvider(finalTranscript, false);
-    const finalUsage = finalData.usage || {};
+    const finalUsage = normalizeTokenUsage(finalData.usage || finalData.model_usage || finalData.token_usage || {});
     addDiagnosticLog("model_final_usage", {
       model: finalData.model || modelConfig.model, provider: modelConfig.provider,
       durationMs: Date.now() - finalStartedAt,
@@ -2168,9 +2207,9 @@ async function runAssistantTurn(messages, options = {}) {
       totalTokens: Number(finalUsage.total_tokens || 0)
     });
     const finalMessage = finalData.choices?.[0]?.message || {};
-    state.totalUsage.prompt_tokens += Number(finalUsage.prompt_tokens || 0);
-    state.totalUsage.completion_tokens += Number(finalUsage.completion_tokens || 0);
-    state.totalUsage.total_tokens += Number(finalUsage.total_tokens || 0);
+    state.totalUsage.prompt_tokens += finalUsage.prompt_tokens;
+    state.totalUsage.completion_tokens += finalUsage.completion_tokens;
+    state.totalUsage.total_tokens += finalUsage.total_tokens;
     const finalImages = await saveGeneratedImagesFromText(finalMessage.content || "");
     const finalText = String(finalMessage.content || fallbackFromTrace(state.actions)).replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
     return {
