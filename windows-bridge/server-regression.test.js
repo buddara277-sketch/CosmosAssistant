@@ -342,5 +342,7 @@ test("ordinary browser navigation and clicks do not require confirmation; send/c
   const textClick=source.slice(source.indexOf("async function clickBrowserElement"),source.indexOf("async function typeBrowserText"));
   assert.match(refClick,/отправ\|послать[\s\S]*?удал[\s\S]*?сохранить[\s\S]*?изменить/);
   assert.match(textClick,/отправ\|послать[\s\S]*?удал[\s\S]*?сохранить[\s\S]*?изменить/);
-  assert.doesNotMatch(textClick,/применить\|подтверд\|завершить\|apply\|confirm/);
+  const riskExpression=textClick.match(/const risky=\/(.*?)\/i\.test\(txt\);/s)?.[1]||"";
+  assert.ok(riskExpression.length>0);
+  assert.doesNotMatch(riskExpression,/применить|завершить|apply|confirm/);
 });
