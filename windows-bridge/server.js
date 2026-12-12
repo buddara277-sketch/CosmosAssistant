@@ -300,7 +300,20 @@ const LOCAL_FUNCTIONS = [
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
   { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
   { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, переиспользуй активную вкладку; не создавай новые окна или вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
-  { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
+  { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте.", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
+  { name: "select_pc_folder", description: "Открыть системный диалог выбора папки. Папка, выбранная пользователем, добавляется в разрешённые корни для чтения и записи.", parameters: { type: "object", properties: {} } },
+  { name: "run_local_command", description: "Выполнить PowerShell или cmd команду в явно разрешённой рабочей папке. Обычные диагностические и проектные команды запускай самостоятельно; удаление, изменение системных настроек, остановка процессов, форматирование и другие разрушительные действия требуют подтверждения.", parameters: { type: "object", properties: { command: { type: "string" }, shell: { type: "string", enum: ["powershell", "cmd"] }, cwd: { type: "string" }, confirmed: { type: "boolean" } }, required: ["command", "cwd"] } },
+  { name: "capture_screen", description: "Сделать скриншот рабочего стола Windows и сохранить PNG в папке Cosmos Assistant. При GigaChat скриншот автоматически передаётся модели для визуального анализа.", parameters: { type: "object", properties: { monitor: { type: "integer", minimum: 0 } } } },
+  { name: "desktop_control", description: "Управлять мышью и клавиатурой Windows: click, move, scroll, key, type. Координаты в пикселях.", parameters: { type: "object", properties: { action: { type: "string", enum: ["click", "move", "scroll", "key", "type"] }, x: { type: "integer" }, y: { type: "integer" }, delta: { type: "integer" }, key: { type: "string" }, text: { type: "string" } }, required: ["action"] } },
+  { name: "clipboard_read", description: "Прочитать текст из буфера обмена Windows.", parameters: { type: "object", properties: {} } },
+  { name: "clipboard_write", description: "Записать текст в буфер обмена Windows.", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
+  { name: "open_browser_tab", description: "Открыть публичный HTTP/HTTPS URL в новой вкладке Edge Cosmos и вернуть идентификатор вкладки.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
+  { name: "switch_browser_tab", description: "Переключиться на вкладку Edge по её идентификатору.", parameters: { type: "object", properties: { tabId: { type: "string" } }, required: ["tabId"] } },
+  { name: "close_browser_tab", description: "Закрыть указанную вкладку Edge. Последнюю вкладку закрывать нельзя.", parameters: { type: "object", properties: { tabId: { type: "string" } }, required: ["tabId"] } },
+  { name: "handle_browser_dialog", description: "Обработать открытый JavaScript alert/confirm/prompt в Edge: accept или dismiss.", parameters: { type: "object", properties: { action: { type: "string", enum: ["accept", "dismiss"] }, promptText: { type: "string" } }, required: ["action"] } },
+  { name: "submit_browser_form", description: "Отправить заполненную HTML-форму. Без confirmed=true только проверяет форму и запрашивает явное подтверждение пользователя.", parameters: { type: "object", properties: { selector: { type: "string" }, site: { type: "string" }, confirmed: { type: "boolean" } }, required: ["confirmed"] } },
+  { name: "download_browser_file", description: "Скачать файл через Edge с использованием текущей авторизованной сессии и сохранить в папку Загрузки.", parameters: { type: "object", properties: { url: { type: "string" }, filename: { type: "string" } }, required: ["url"] } },
+  { name: "delete_pc_file", description: "Переместить файл в корзину Windows. Всегда требует отдельного подтверждения пользователя.", parameters: { type: "object", properties: { path: { type: "string" }, confirmed: { type: "boolean" } }, required: ["path", "confirmed"] } }
 ];
 
 function launchDetached(executable, args = []) {
@@ -880,6 +893,65 @@ async function clickBrowserElement(site,text,confirmed) {
   if(inspected.candidate)result.candidate=inspected.candidate;
   return result;
 }
+
+async function selectPcFolder() {
+  if(process.platform!=="win32")throw new Error("Выбор папки доступен только в Windows.");
+  const script = 'Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description="Выберите папку, к которой Cosmos Assistant получит доступ"; $d.ShowNewFolderButton=$true; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){[Console]::WriteLine($d.SelectedPath)}';
+  const out=spawnSync("powershell.exe",["-NoProfile","-STA","-Command",script],{encoding:"utf8",timeout:120000,windowsHide:false});
+  if(out.error)throw out.error;if(out.status!==0)throw new Error((out.stderr||"Не удалось открыть диалог выбора папки.").trim());
+  const selected=String(out.stdout||"").trim().split(/\r?\n/).pop();if(!selected)return {cancelled:true,message:"Выбор папки отменён."};
+  const target=path.resolve(selected);let roots=[];try{roots=JSON.parse(await fs.promises.readFile(APPROVED_ROOTS_FILE,"utf8"));}catch{}
+  if(!Array.isArray(roots))roots=[];if(!roots.includes(target))roots.push(target);
+  await fs.promises.writeFile(APPROVED_ROOTS_FILE,JSON.stringify(roots,null,2),"utf8");
+  return {success:true,path:target,roots:searchRoots(),message:"Папка добавлена в разрешённые. Чтение и запись доступны внутри неё."};
+}
+function runPowerShellInline(script, timeout=60000) {
+  return new Promise((resolve,reject)=>{
+    const child=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","RemoteSigned","-Command",script],{windowsHide:true});
+    let stdout="",stderr="",done=false;const timer=setTimeout(()=>{if(!done){done=true;child.kill();reject(new Error("Команда PowerShell превысила лимит времени."));}},timeout);
+    child.stdout.on("data",chunk=>{stdout+=chunk.toString("utf8");if(stdout.length>200000)child.kill();});child.stderr.on("data",chunk=>{stderr+=chunk.toString("utf8");if(stderr.length>20000)child.kill();});
+    child.on("error",error=>{if(!done){done=true;clearTimeout(timer);reject(error);}});
+    child.on("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0)return reject(new Error((stderr||stdout||"PowerShell завершился с ошибкой").trim().slice(0,4000)));resolve({stdout:stdout.trim(),stderr:stderr.trim(),exitCode:code});});
+  });
+}
+function commandNeedsConfirmation(command) {
+  return /\b(remove-item|del(?:ete)?|erase|rmdir|rd\s|format(?:-volume)?|diskpart|stop-computer|restart-computer|shutdown|reg\s+(?:add|delete)|set-executionpolicy|clear-disk|remove-itemproperty|takeown|cipher\s+\/w)\b/i.test(String(command||""));
+}
+async function runLocalCommand(command, shell, cwd, confirmed) {
+  if(process.platform!=="win32")throw new Error("Локальные команды доступны только в Windows.");
+  const text=String(command||"").trim();if(!text||text.length>12000)throw new Error("Команда должна содержать от 1 до 12000 символов.");
+  const dir=safePath(cwd||"");if(!isInsideSearchRoots(dir))throw new Error("Команду можно запускать только в рабочей или явно выбранной папке.");
+  const stat=await fs.promises.stat(dir);if(!stat.isDirectory())throw new Error("Рабочий каталог не существует.");
+  if(commandNeedsConfirmation(text)&&confirmed!==true)throw new Error("Команда может удалять данные или менять системные настройки и требует подтверждения пользователя.");
+  const kind=shell==="cmd"?"cmd":"powershell",args=kind==="cmd"?["/d","/s","/c",text]:["-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","RemoteSigned","-Command",text],exe=kind==="cmd"?"cmd.exe":"powershell.exe";
+  return await new Promise((resolve,reject)=>{const child=spawn(exe,args,{cwd:dir,windowsHide:true});let stdout="",stderr="",done=false;const timer=setTimeout(()=>{if(!done){done=true;child.kill();reject(new Error("Локальная команда превысила лимит 120 секунд."));}},120000);child.stdout.on("data",x=>{stdout+=x.toString("utf8");if(stdout.length>100000)child.kill();});child.stderr.on("data",x=>{stderr+=x.toString("utf8");if(stderr.length>30000)child.kill();});child.on("error",e=>{if(!done){done=true;clearTimeout(timer);reject(e);}});child.on("close",code=>{if(done)return;done=true;clearTimeout(timer);resolve({success:code===0,exitCode:code,cwd:dir,stdout:stdout.slice(-60000),stderr:stderr.slice(-20000),message:code===0?"Команда выполнена.":"Команда завершилась с ненулевым кодом."});});});
+}
+async function desktopControl(args) {
+  if(process.platform!=="win32")throw new Error("Управление рабочим столом доступно только в Windows.");
+  const action=String(args.action||""),x=Math.max(0,Math.min(20000,Number(args.x)||0)),y=Math.max(0,Math.min(20000,Number(args.y)||0)),delta=Math.max(-1200,Math.min(1200,Number(args.delta)||120));
+  const key=String(args.key||"").replace(/'/g,"''"),text=String(args.text||"").replace(/'/g,"''");
+  const source="Add-Type -AssemblyName System.Windows.Forms; Add-Type -TypeDefinition @'\nusing System; using System.Runtime.InteropServices;\npublic static class CosmosNative { [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X,int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags,uint dx,uint dy,int data,UIntPtr extra); }\n'@; ";
+  const commands={move:"[CosmosNative]::SetCursorPos("+x+","+y+")|Out-Null; 'Курсор перемещён'",click:"[CosmosNative]::SetCursorPos("+x+","+y+")|Out-Null; [CosmosNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [CosmosNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero); 'Клик выполнен'",scroll:"[CosmosNative]::mouse_event(0x0800,0,0,"+delta+",[UIntPtr]::Zero); 'Прокрутка выполнена'",key:"[System.Windows.Forms.SendKeys]::SendWait('"+key+"'); 'Клавиша отправлена'",type:"Set-Clipboard -Value '"+text+"'; [System.Windows.Forms.SendKeys]::SendWait('^v'); 'Текст вставлен из буфера обмена'"};
+  if(!commands[action])throw new Error("Неизвестное действие desktop_control.");
+  const result=await runPowerShellInline(source+commands[action],15000);return {success:true,message:result.stdout||"Действие выполнено."};
+}
+async function clipboardRead() { if(process.platform!=="win32")throw new Error("Буфер обмена доступен только в Windows.");const r=await runPowerShellInline("Get-Clipboard -Raw",15000);return {text:r.stdout.slice(0,50000),message:"Буфер обмена прочитан."}; }
+async function clipboardWrite(text) { if(process.platform!=="win32")throw new Error("Буфер обмена доступен только в Windows.");const safe=String(text||"").slice(0,50000),encoded=Buffer.from(safe,"utf8").toString("base64");await runPowerShellInline("$v=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+encoded+"')); Set-Clipboard -Value $v",15000);return {success:true,characters:safe.length,message:"Текст помещён в буфер обмена."}; }
+async function captureScreen(monitor=0) {
+  if(process.platform!=="win32")throw new Error("Скриншоты доступны только в Windows.");
+  const directory=path.join(DATA_DIR,"screenshots");await fs.promises.mkdir(directory,{recursive:true});const name=crypto.randomUUID()+".png",target=path.join(directory,name),idx=Math.max(0,Math.min(8,Number(monitor)||0)),encoded=Buffer.from(target,"utf8").toString("base64");
+  const ps="Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $screens=[System.Windows.Forms.Screen]::AllScreens; $i="+idx+"; if($i -ge $screens.Length){throw 'Монитор не найден'}; $b=$screens[$i].Bounds; $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height); $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+encoded+"')); $bmp.Save($p,[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose(); Write-Output ($b.Width.ToString()+'x'+$b.Height.ToString())";
+  const out=await runPowerShellInline(ps,30000),st=await fs.promises.stat(target);return {success:true,path:target,name,bytes:st.size,resolution:out.stdout,message:"Скриншот рабочего стола сохранён."};
+}
+async function deletePcFile(inputPath, confirmed) {
+  if(confirmed!==true)throw new Error("Удаление файла требует отдельного подтверждения пользователя.");
+  const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Удалять можно только файлы из разрешённых папок.");
+  const st=await fs.promises.lstat(target);if(st.isSymbolicLink()||!st.isFile())throw new Error("Разрешено перемещать в корзину только обычные файлы.");
+  const encoded=Buffer.from(target,"utf8").toString("base64");
+  const ps="Add-Type -AssemblyName Microsoft.VisualBasic; $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+encoded+"')); [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p,[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin); 'Файл перемещён в корзину'";
+  const out=await runPowerShellInline(ps,30000);return {success:true,path:target,message:out.stdout};
+}
+
 async function typeBrowserText(site,field,value) {
   const label=String(field||"").trim(),content=String(value==null?"":value);
   if(!label||label.length>200)throw new Error("Укажи подпись, placeholder или имя поля.");
@@ -1257,6 +1329,13 @@ async function executeLocalFunction(name, args) {
     }), truncated: entries.length > MAX_RESULTS };
   }
   if (name === "write_project_file") return await writeProjectFile(args.path, args.content);
+  if (name === "select_pc_folder") return await selectPcFolder();
+  if (name === "run_local_command") return await runLocalCommand(args.command,args.shell,args.cwd,args.confirmed===true);
+  if (name === "capture_screen") return await captureScreen(args.monitor);
+  if (name === "desktop_control") return await desktopControl(args);
+  if (name === "clipboard_read") return await clipboardRead();
+  if (name === "clipboard_write") return await clipboardWrite(args.text);
+  if (name === "delete_pc_file") return await deletePcFile(args.path,args.confirmed===true);
   if (name === "search_internet") return await searchInternet(args.query);
   if (name === "fetch_web_page") return await fetchWebPage(args.url);
   if (name === "read_pc_document") return await readPcDocument(args.path);
@@ -1466,6 +1545,7 @@ async function runAssistantTurn(messages, options = {}) {
     if (budget.blockedPaths.has(failurePathKey)) {
       result = { ok:false, error:"Этот путь заблокирован после трёх одинаковых ошибок. Выбери другой селектор, ref, вкладку или альтернативный инструмент.", code:"PATH_BLOCKED", data:{pathKey:failurePathKey} };
       actions.push({name:callName,ok:false,summary:result.error,code:"PATH_BLOCKED"});
+      budget.used += 1;
       transcript.push({role:"assistant",content:message.content||"",...(modernCall?{tool_calls:[modernCall]}:{function_call:call})});
       transcript.push(modernCall?{role:"tool",tool_call_id:modernCall.id,content:JSON.stringify(result)}:{role:"function",name:callName,content:JSON.stringify(result)});
       continue;
