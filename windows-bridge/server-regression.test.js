@@ -141,4 +141,5 @@ test("long research retains older site results in compact form",()=>{
   const toolResults=result.filter(item=>item.role==="tool");
   assert.ok(toolResults.length>20);
   assert.ok(toolResults.some(item=>item.content.includes("старый результат инструмента сокращён")));
+  assert.ok(toolResults.filter(item=>item.content.includes("старый результат инструмента сокращён")).every(item=>JSON.parse(item.content).truncated===true));
 });
