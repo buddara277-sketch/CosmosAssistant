@@ -2124,7 +2124,7 @@ function parseImageGenerationFailure(content) {
   if(status!=="fail"&&status!=="error"&&value.success!==false&&!value.error)return null;
   const errorValue=value.error;
   const message=typeof errorValue==="string"?errorValue:(errorValue&&typeof errorValue==="object"?(errorValue.message||errorValue.description):value.message);
-  return {status:status||"error",code:String(value.code||value.error_code||"").slice(0,100),message:String(message||"Провайдер вернул отказ без описания причины.").replace(/(?:Bearer\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]").slice(0,700)};
+  return {status:status||"error",code:String(value.code||value.error_code||(errorValue&&typeof errorValue==="object"?errorValue.code:"")||"").slice(0,100),message:String(message||"Провайдер вернул отказ без описания причины.").replace(/(?:Bearer\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]").slice(0,700)};
 }
 
 function imageResponseErrorDetails(rawText) {
