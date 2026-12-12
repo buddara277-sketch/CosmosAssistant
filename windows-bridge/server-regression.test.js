@@ -102,3 +102,23 @@ test("media playback is reported only after verified active state",()=>{
   assert.match(source,/verified:true,paused:false/);
   assert.match(source,/verified:true,paused:true/);
 });
+
+test("tool budget is bounded and counts actual tool invocations",()=>{
+  const normalize=vm.runInNewContext("("+extractFunction("normalizeToolBudget")+")",{MAX_TOOL_BUDGET:100,DEFAULT_TOOL_BUDGET:75});
+  assert.equal(normalize(25),50);
+  assert.equal(normalize(75),75);
+  assert.equal(normalize(1000),100);
+  assert.ok(source.includes("state.toolCallsUsed++"));
+  assert.ok(source.includes("state.consecutiveFailureCount >= 3"));
+});
+test("working folders include Desktop Ai and validate saved output",()=>{
+  assert.ok(source.includes('path.join(desktop, "Ai")'));
+  assert.ok(source.includes("fs.realpathSync(parent)"));
+  assert.ok(source.includes("verification?.verified!==true"));
+  assert.ok(source.includes("Number(result.sheets)!==normalized.length"));
+});
+test("expired and missing browser refs trigger a fresh snapshot",()=>{
+  assert.ok(source.includes('["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED"]'));
+  assert.ok(source.includes("refreshedSnapshot"));
+  assert.ok(source.includes("totalElements: fresh.elements.length"));
+});
