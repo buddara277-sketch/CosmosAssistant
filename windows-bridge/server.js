@@ -2373,11 +2373,11 @@ function imageResponseErrorDetails(rawText) {
   }
 }
 
-async function saveGeneratedImagesFromText(content) {
+async function saveGeneratedImagesFromText(content, providerMeta = {}) {
   if (modelConfig.provider !== "gigachat") return [];
   const ids = [...String(content || "").matchAll(/<img\b[^>]*\bsrc=["']([0-9a-f-]{36})["'][^>]*>/gi)].map(match => match[1]);
   if (!ids.length) return [];
-  addDiagnosticLog("image_generation_result_received",{provider:modelConfig.provider,model:modelConfig.model,imageCount:Math.min(ids.length,4),stage:"provider_result"});
+  addDiagnosticLog("image_generation_result_received",{provider:modelConfig.provider,model:modelConfig.model,imageCount:Math.min(ids.length,4),stage:"provider_result",httpStatus:providerMeta.httpStatus??null,requestId:providerMeta.requestId||null,contentType:providerMeta.contentType||null,responseReceived:providerMeta.responseReceived===true});
   const directory = path.join(DATA_DIR, "generated");
   try{await fs.promises.mkdir(directory, { recursive: true });}catch(error){addDiagnosticLog("image_generation_failed",{stage:"local_prepare",provider:"gigachat",model:modelConfig.model,errorCode:error.code||"LOCAL_DIRECTORY_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
   const saved = [];
@@ -2481,7 +2481,8 @@ async function requestProvider(messages, includeFunctions) {
         method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(90000)
       });
     } catch(error) {
-      addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",message:String(error.message||error).slice(0,500)});
+      const causeInfo=getErrorCauseChain(error);
+      addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",nativeCode:causeInfo.nativeCode,errorChain:causeInfo.chain,httpStatus:null,requestId:null,contentType:null,responseReceived:false,message:String(error.message||error).slice(0,500)});
       throw error;
     }
     if(modelConfig.provider!=="gigachat"||response.status!==401||authAttempt===1)break;
@@ -2491,21 +2492,26 @@ async function requestProvider(messages, includeFunctions) {
   const rawBody=await response.text();
   let data={};
   try{data=rawBody?JSON.parse(rawBody):{};}catch{
-    addDiagnosticLog("provider_response_invalid",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:response.status,contentType:response.headers.get("content-type")||"",bodyBytes:Buffer.byteLength(rawBody,"utf8")});
+    addDiagnosticLog("provider_response_invalid",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:Number.isFinite(response.status)?response.status:null,requestId:response.headers.get("x-request-id")||response.headers.get("x-correlation-id")||response.headers.get("request-id")||null,contentType:response.headers.get("content-type")||"",bodyBytes:Buffer.byteLength(rawBody,"utf8"),responseReceived:true,responseError:imageResponseErrorDetails(rawBody)});
     throw new Error("Провайдер вернул некорректный JSON (HTTP "+response.status+").");
   }
   if(!response.ok) {
     const details=imageResponseErrorDetails(rawBody);
-    addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:response.status,durationMs:Date.now()-startedAt,...details});
+    addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:Number.isFinite(response.status)?response.status:null,requestId:response.headers.get("x-request-id")||response.headers.get("x-correlation-id")||response.headers.get("request-id")||null,contentType:response.headers.get("content-type")||"",bodyBytes:Buffer.byteLength(rawBody,"utf8"),responseReceived:true,durationMs:Date.now()-startedAt,...details});
     throw new Error(details.message||("Провайдер вернул HTTP "+response.status));
   }
   if(modelConfig.provider==="gigachat"){
     const message=data.choices?.[0]?.message||{};
     const functionName=String(message.function_call?.name||"");
     const failure=parseImageGenerationFailure(message.content);
-    if(functionName==="text2image")addDiagnosticLog("image_generation_provider_call",{stage:"provider_function_call",provider:modelConfig.provider,model:modelConfig.model,callName:functionName,hasArguments:!!message.function_call?.arguments});
+    if(functionName==="text2image")addDiagnosticLog("image_generation_provider_call",{stage:"provider_function_call",provider:modelConfig.provider,model:modelConfig.model,callName:functionName,hasArguments:!!message.function_call?.arguments,httpStatus:Number.isFinite(response.status)?response.status:null,requestId:response.headers.get("x-request-id")||response.headers.get("x-correlation-id")||response.headers.get("request-id")||null,contentType:response.headers.get("content-type")||"",responseReceived:true,finishReason:data.choices?.[0]?.finish_reason||null});
     if(failure)addDiagnosticLog("image_generation_failed",{stage:"provider_result",provider:modelConfig.provider,model:modelConfig.model,httpStatus:response.status,requestId:response.headers.get("x-request-id")||response.headers.get("x-correlation-id")||null,...failure});
   }
+  Object.defineProperty(data,"__cosmosProviderMeta",{value:{
+    httpStatus:Number.isFinite(response.status)?response.status:null,
+    requestId:response.headers.get("x-request-id")||response.headers.get("x-correlation-id")||response.headers.get("request-id")||null,
+    contentType:response.headers.get("content-type")||"",responseReceived:true
+  },enumerable:false});
   return data;
 }
 
@@ -2882,7 +2888,7 @@ async function runAssistantTurn(messages, options = {}) {
     state.totalUsage.prompt_tokens += finalUsage.prompt_tokens;
     state.totalUsage.completion_tokens += finalUsage.completion_tokens;
     state.totalUsage.total_tokens += finalUsage.total_tokens;
-    const finalImages = await saveGeneratedImagesFromText(finalMessage.content || "");
+    const finalImages = await saveGeneratedImagesFromText(finalMessage.content || "", finalData.__cosmosProviderMeta || {});
     state.images=(state.images||[]).concat(finalImages);
     state.files=(state.files||[]).concat(finalImages.map(image=>({path:image.path,name:image.name,operation:"created",kind:"generated_image",bytes:image.bytes})));
     if(finalImages.length)state.actions.push({name:"text2image",ok:true,summary:"Изображение создано, сохранено во внутреннюю папку Bridge и проверено по сигнатуре/размеру."});
