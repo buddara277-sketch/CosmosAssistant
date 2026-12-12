@@ -59,7 +59,7 @@ function safeLogValue(value, key = "") {
   if (value == null || typeof value === "number" || typeof value === "boolean") return value;
   if (typeof value === "string") {
     if (/^(text|content|body|html|pageText)$/i.test(key)) return `[содержимое скрыто; ${value.length} символов]`;
-    if (/^message$/i.test(key)) return value.replace(/(?:Bearer\\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]").replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\\s*[:=]\\s*)[^\\s,;]+/gi,"$1[скрыто]").slice(0,1200);
+    if (/^message$/i.test(key)) return value.replace(/(?:Bearer\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]").replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*)[^\s,;]+/gi,"$1[скрыто]").slice(0,1200);
     if (/^(url|href)$/i.test(key)) { try { const url = new URL(value); for (const name of [...url.searchParams.keys()]) if (/token|key|auth|code|secret|signature|session|password/i.test(name)) url.searchParams.set(name, "[скрыто]"); return url.toString().slice(0, 1200); } catch {} }
     return value.slice(0, 1200);
   }
