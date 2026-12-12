@@ -878,7 +878,7 @@ async function edgeEvaluate(target, expression) {
       if (packet.id !== id) return;
       clearTimeout(timer);
       ws.close();
-      if (packet.error) return reject(new Error(packet.error.message || "Ошибка DevTools."));
+      if (packet.error) { const error=new Error(packet.error.message || "Ошибка DevTools.");error.code="EDGE_DEVTOOLS_ERROR";error.details={targetId:target.id,url:target.url,method:"Runtime.evaluate",devtoolsError:packet.error};return reject(error); }
       const result = packet.result?.result;
       if (result?.subtype === "error") return reject(new Error(result.description || "Ошибка выполнения скрипта Edge."));
       const envelope = result?.value;
@@ -890,7 +890,7 @@ async function edgeEvaluate(target, expression) {
       }
       resolve(envelope && envelope.__cosmosEvalOk === true ? envelope.value : envelope);
     });
-    ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error("Не удалось подключиться к вкладке Edge.")); });
+    ws.addEventListener("error", () => { clearTimeout(timer); const error=new Error("Не удалось подключиться к вкладке Edge через DevTools.");error.code="EDGE_WEBSOCKET_ERROR";error.details={targetId:target.id,url:target.url,method:"Runtime.evaluate"};reject(error); });
   });
 }
 
@@ -900,8 +900,8 @@ async function edgeCommand(target,method,params={}) {
     const ws=new WebSocket(target.webSocketDebuggerUrl),id=1;
     const timer=setTimeout(()=>{try{ws.close();}catch{}const error=new Error("Истекло время ожидания команды Edge. Команда могла успеть выполниться; не повторяй её вслепую.");error.code="EDGE_COMMAND_TIMEOUT";error.details={targetId:target.id,url:target.url,method,timeoutMs:25000,mayHaveCompleted:true};reject(error);},25000);
     ws.addEventListener("open",()=>ws.send(JSON.stringify({id,method,params})));
-    ws.addEventListener("message",event=>{let packet;try{packet=JSON.parse(String(event.data));}catch{return;}if(packet.id!==id)return;clearTimeout(timer);ws.close();if(packet.error)return reject(new Error(packet.error.message||"Ошибка DevTools."));resolve(packet.result||{});});
-    ws.addEventListener("error",()=>{clearTimeout(timer);reject(new Error("Не удалось подключиться к Edge."));});
+    ws.addEventListener("message",event=>{let packet;try{packet=JSON.parse(String(event.data));}catch{return;}if(packet.id!==id)return;clearTimeout(timer);ws.close();if(packet.error){const error=new Error(packet.error.message||"Ошибка DevTools.");error.code="EDGE_DEVTOOLS_ERROR";error.details={targetId:target.id,url:target.url,method,devtoolsError:packet.error};return reject(error);}resolve(packet.result||{});});
+    ws.addEventListener("error",()=>{clearTimeout(timer);const error=new Error("Не удалось подключиться к Edge через DevTools.");error.code="EDGE_WEBSOCKET_ERROR";error.details={targetId:target.id,url:target.url,method};reject(error);});
   });
 }
 
