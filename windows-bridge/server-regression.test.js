@@ -156,3 +156,38 @@ test("confirmed actions are recorded and repeated confirmed failures stop",()=>{
   assert.equal(failed.consecutiveFailureCount,3);
   assert.match(failed.stopReason,/три раза подряд/);
 });
+
+test("Edge timeout recovery inspects open tabs without replaying the command",async()=>{
+  const code=extractFunction("getEdgeRecoveryContext",true);
+  const fn=vm.runInNewContext("("+code+")",{
+    URL,AbortSignal:{timeout:ms=>({timeout:ms})},activeBrowserTargetId:"tab-1"
+  });
+  const result=await fn("tab-1",async(url,options)=>{
+    assert.equal(url,"http://127.0.0.1:9222/json/list");
+    assert.equal(options.signal.timeout,3000);
+    return {ok:true,json:async()=>[
+      {id:"tab-1",type:"page",title:"VK",url:"https://vk.com/audio?token=private#player"},
+      {id:"tab-2",type:"page",title:"Other",url:"https://example.com/path?secret=hidden"},
+      {id:"worker",type:"service_worker",title:"",url:""}
+    ]};
+  });
+  assert.equal(result.cdpReachable,true);
+  assert.equal(result.targetStillOpen,true);
+  assert.equal(result.activeTargetId,"tab-1");
+  assert.deepEqual(JSON.parse(JSON.stringify(result.tabs)),[
+    {id:"tab-1",title:"VK",url:"https://vk.com/audio"},
+    {id:"tab-2",title:"Other",url:"https://example.com/path"}
+  ]);
+  assert.match(source,/mayHaveCompleted:true,recovery:await getEdgeRecoveryContext\(target\.id\)/);
+});
+test("Edge timeout recovery reports an unavailable CDP endpoint safely",async()=>{
+  const code=extractFunction("getEdgeRecoveryContext",true);
+  const fn=vm.runInNewContext("("+code+")",{
+    URL,AbortSignal:{timeout:()=>({})},activeBrowserTargetId:null
+  });
+  const result=await fn("missing",async()=>{throw new Error("connection refused")});
+  assert.equal(result.cdpReachable,false);
+  assert.equal(result.targetStillOpen,false);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.tabs)),[]);
+  assert.match(result.error,/connection refused/);
+});
