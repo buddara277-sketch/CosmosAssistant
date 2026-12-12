@@ -143,3 +143,15 @@ test("long research retains older site results in compact form",()=>{
   assert.ok(toolResults.some(item=>item.content.includes("старый результат инструмента сокращён")));
   assert.ok(toolResults.filter(item=>item.content.includes("старый результат инструмента сокращён")).every(item=>JSON.parse(item.content).truncated===true));
 });
+
+test("confirmed actions are recorded and repeated confirmed failures stop",()=>{
+  const record=vm.runInNewContext("("+extractFunction("recordConfirmedAction")+")",{Map});
+  const state={actions:[],repeatedFailures:new Map(),consecutiveFailureCount:0,lastFailureKey:null,stopReason:""};
+  record(state,"click_browser_element",{ok:true,data:{message:"Clicked and verified"}});
+  assert.equal(state.actions[0].ok,true);
+  assert.equal(state.actions[0].summary,"Clicked and verified");
+  const failed={actions:[],repeatedFailures:new Map(),consecutiveFailureCount:0,lastFailureKey:null,stopReason:""};
+  for(let i=0;i<3;i++)record(failed,"run_powershell",{ok:false,error:"PowerShell failed",code:"POWERSHELL_EXIT_1"});
+  assert.equal(failed.consecutiveFailureCount,3);
+  assert.match(failed.stopReason,/три раза подряд/);
+});
