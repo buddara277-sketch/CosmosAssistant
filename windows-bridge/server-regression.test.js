@@ -310,3 +310,35 @@ test("overlay-still-present errors attach a fresh snapshot",()=>{
   assert.match(source,/method:"closeButton"/);
   assert.match(source,/method:"Escape"/);
 });
+
+test("confirmation controls stay visible in the tools panel and remain disabled without a pending action",()=>{
+  const html=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
+  const panel=html.slice(html.indexOf('id="confirmationPanel"')-300,html.indexOf('id="confirmationPanel"')+900);
+  assert.match(panel,/class="confirmation-panel"/);
+  assert.match(panel,/id="confirmAction"[^>]*disabled/);
+  assert.match(panel,/id="cancelAction"[^>]*disabled/);
+  assert.match(panel,/только для отправки, изменения или удаления/);
+  assert.equal((html.match(/id="confirmationPanel"/g)||[]).length,1);
+  assert.match(html,/\.confirmation-panel\{display:flex/);
+  assert.match(html,/function showConfirmation\(pending\)[\s\S]*?disabled=false/);
+  const resolve=html.slice(html.indexOf("async function resolveConfirmation"),html.indexOf("async function loadJournal"));
+  assert.match(resolve,/catch\(e\)[\s\S]*?disabled=false/);
+  assert.doesNotMatch(resolve,/catch\(e\)[\s\S]*?hideConfirmation\(\)/);
+});
+
+test("confirmation endpoint validates before consuming pending action and allows browser element confirmation",()=>{
+  const route=source.slice(source.indexOf('url.pathname === "/api/assistant/confirm"'),source.indexOf('url.pathname === "/api/assistant/extend"'));
+  const validate=route.indexOf("confirmableTools.includes(pending.name)");
+  const consume=route.indexOf("pendingConfirmations.delete(id)");
+  assert.ok(validate>=0&&consume>validate);
+  assert.match(route,/body\.decision !== "confirm" && body\.decision !== "cancel"/);
+  assert.match(route,/"click_browser_element"/);
+});
+
+test("ordinary browser navigation and clicks do not require confirmation; send/change/delete actions do",()=>{
+  const refClick=source.slice(source.indexOf("async function clickBrowserRef"),source.indexOf("async function dismissBrowserOverlay"));
+  const textClick=source.slice(source.indexOf("async function clickBrowserElement"),source.indexOf("async function typeBrowserText"));
+  assert.match(refClick,/отправ\|послать[\s\S]*?удал[\s\S]*?сохранить[\s\S]*?изменить/);
+  assert.match(textClick,/отправ\|послать[\s\S]*?удал[\s\S]*?сохранить[\s\S]*?изменить/);
+  assert.doesNotMatch(textClick,/применить\|подтверд\|завершить\|apply\|confirm/);
+});
