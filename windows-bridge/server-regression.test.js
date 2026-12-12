@@ -346,3 +346,20 @@ test("ordinary browser navigation and clicks do not require confirmation; send/c
   assert.ok(riskExpression.length>0);
   assert.doesNotMatch(riskExpression,/применить|завершить|apply|confirm/);
 });
+
+test("overwriting existing documents and project files requires confirmation; new files do not",async()=>{
+  const code=extractFunction("requireOverwriteConfirmation",true);
+  const existingFs={promises:{lstat:async()=>({isSymbolicLink:()=>false,isFile:()=>true})}};
+  const missingFs={promises:{lstat:async()=>{const error=new Error("missing");error.code="ENOENT";throw error;}}};
+  const existing=vm.runInNewContext("("+code+")",{safePath:value=>value,fs:existingFs,Error});
+  const missing=vm.runInNewContext("("+code+")",{safePath:value=>value,fs:missingFs,Error});
+  await assert.rejects(()=>existing("C:/Ai/existing.docx",false,"документа"),/требует отдельного подтверждения/);
+  await existing("C:/Ai/existing.docx",true,"документа");
+  await missing("C:/Ai/new.docx",false,"документа");
+  assert.match(source,/old && confirmed !== true/);
+  assert.match(source,/writeProjectFile\(args\.path, args\.content, userConfirmed\)/);
+  assert.match(source,/createOrEditDocument\(args\.path, args\.title, args\.content, args\.format, userConfirmed\)/);
+  assert.match(source,/createSpreadsheet\(args\.path, args\.title, args\.sheets, userConfirmed\)/);
+  assert.match(source,/createPresentation\(args\.path, args\.title, args\.slides, userConfirmed\)/);
+  assert.match(source,/"write_project_file", "create_or_edit_document", "create_presentation", "create_spreadsheet"/);
+});
