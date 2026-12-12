@@ -1402,11 +1402,14 @@ async function requestProvider(messages, includeFunctions) {
 }
 
 function normalizeTranscript(input) {
-  const systemMessages = input.filter(message => message && message.role === "system");
-  const rest = input.filter(message => message && message.role !== "system");
-  if (!systemMessages.length) return rest;
+  const source = Array.isArray(input) ? input : [];
+  const systemMessages = source.filter(message => message && message.role === "system");
+  const rest = source.filter(message => message && message.role !== "system");
   const systemContent = systemMessages.map(message => String(message.content || "").trim()).filter(Boolean).join("\n\n");
-  return [{ role: "system", content: systemContent }, ...rest];
+  return [{
+    role: "system",
+    content: systemContent || "Ты Cosmos Assistant — автономный помощник для безопасной работы с файлами, приложениями Windows и браузером. Выполняй порученные действия последовательно, проверяй результаты и соблюдай границы подтверждения опасных действий."
+  }, ...rest];
 }
 
 function fallbackFromTrace(actions) {
@@ -1452,6 +1455,10 @@ async function runAssistantTurn(messages, options = {}) {
   async function processToolQueue(queue) {
     for (let index = 0; index < queue.length; index++) {
       const item = queue[index];
+      if (state.stopReason) {
+        appendToolResult(state, item, { ok: false, error: state.stopReason, code: "TASK_PATH_BLOCKED" });
+        continue;
+      }
       const call = item.call || {};
       const callName = String(call.name || item.name || "");
       let args = call.arguments || item.args || {};
@@ -1524,7 +1531,7 @@ async function runAssistantTurn(messages, options = {}) {
         const threshold = errorCode === "INTERNAL_ERROR" ? 2 : 3;
         if (failureCount >= threshold) {
           state.stopReason = "Остановка повторов: инструмент " + callName + " вернул " + errorCode + " " + failureCount + " раза за один ход. Этот путь заблокирован до следующего запроса.";
-          break;
+          continue;
         }
       }
     }
