@@ -1831,7 +1831,7 @@ async function runAssistantTurn(messages, options = {}) {
         }
       } catch (error) {
         const messageText = error.message || "Инструмент завершился с ошибкой.";
-        if (/требует отдельного подтверждения|нуждается в отдельном подтверждении/i.test(messageText)) {
+        if (/требует (?:отдельного )?подтверждения|нуждается в (?:отдельном )?подтверждении/i.test(messageText)) {
           const confirmationId = crypto.randomUUID();
           const resumeState = {
             ...state,
@@ -1854,12 +1854,20 @@ async function runAssistantTurn(messages, options = {}) {
                 ? "Закрыть вкладку Edge: " + String(args.site || "current")
                 : callName === "run_powershell" || callName === "run_cmd"
                   ? "Выполнить команду в " + String(args.cwd || "рабочей папке")
-                  : "Нажать элемент браузера (ref " + String(args.ref || "неизвестен") + ") на сайте " + String(args.site || "current");
+                  : callName === "send_keyboard_input"
+                    ? "Отправить клавиатурную комбинацию: " + String(args.keys || "")
+                    : callName === "click_screen_point"
+                      ? "Кликнуть мышью: " + String(args.description || "") + " (" + String(args.x) + ", " + String(args.y) + ")"
+                      : "Нажать элемент браузера (ref " + String(args.ref || "неизвестен") + ") на сайте " + String(args.site || "current");
           const details = callName === "send_telegram_message"
             ? { recipient: String(args.recipient || ""), message: String(args.text || "") }
             : callName === "run_powershell" || callName === "run_cmd"
               ? { cwd: String(args.cwd || ""), command: String(args.script || args.command || "").slice(0, 3000) }
-              : { site: String(args.site || "current"), element: String(args.text || args.ref || "") };
+              : callName === "send_keyboard_input"
+                ? { keys: String(args.keys || "") }
+                : callName === "click_screen_point"
+                  ? { x: args.x, y: args.y, button: String(args.button || "left"), description: String(args.description || "") }
+                  : { site: String(args.site || "current"), element: String(args.text || args.ref || "") };
           addDiagnosticLog("confirmation_pending", { tool: callName, summary, confirmationId, toolCallNumber: state.toolCallsUsed });
           return {
             pendingConfirmation: {
