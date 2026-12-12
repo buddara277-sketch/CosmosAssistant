@@ -94,6 +94,23 @@ try {
 
 function confirmationRequired(message, details = null) { const error = new Error(message || "Действие требует подтверждения пользователя."); error.code = "CONFIRMATION_REQUIRED"; if (details) error.details = details; return error; }
 
+function send(res, status, data) {function confirmationRequired(message, details = null) { const error = new Error(message || "Действие требует подтверждения пользователя."); error.code = "CONFIRMATION_REQUIRED"; if (details) error.details = details; return error; }
+
+function isRiskyBrowserActionElement(el) {
+ if(!el)return false;
+ const tag=String(el.tagName||"").toLowerCase(),role=String(el.getAttribute&&el.getAttribute("role")||"").toLowerCase(),type=String(el.type||"").toLowerCase();
+ const isButton=tag==="button"||role==="button"||(tag==="input"&&(type==="submit"||type==="button"));
+ if(!isButton)return false;
+ const form=el.form||(el.closest?el.closest("form"):null);
+ const formAction=String(form&&form.action||"").toLowerCase(),formRole=String(form&&form.getAttribute("role")||"").toLowerCase(),formMethod=String(form&&form.method||"").toLowerCase();
+ const searchForm=!!form&&(formRole==="search"||!!form.querySelector("input[type=search]")||(formMethod==="get"&&/(search|query|find)/i.test(formAction)));
+ if(searchForm)return false;
+ const label=[el.innerText,el.textContent,el.getAttribute&&el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
+ const riskyLabel=/(?:^|[^а-яё])(?:отправить|отправка|послать|оплатить|оплата|купить|покупка|удалить|удаление|опубликовать|публикация|откликнуться|заказать|сохранить|применить изменения|подтвердить отправку|подтвердить удаление)(?=$|[^а-яё])|\b(?:send|submit|delete|publish|pay|buy|checkout|place order|save changes|confirm payment|confirm deletion)\b/i.test(label);
+ const submit=el.matches("button[type=submit],input[type=submit]")||(!!form&&formMethod==="post");
+ return riskyLabel||submit;
+}
+
 function send(res, status, data) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
@@ -224,7 +241,7 @@ function runPowerShell(script, cwd, confirmed = false) {
         const blocked = /(?:Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|Invoke-Expression|\biex\b|Start-BitsTransfer|Net\.WebClient|WebClient|WebRequest|DownloadString|DownloadFile|HttpClient|TcpClient|UdpClient|Socket|\bcurl\b|\bwget\b|\bssh\b|\bscp\b|\bftp\b|cmdkey|Get-Credential|Get-StoredCredential|vaultcmd|Login Data|Cookies|Local State|\.ssh|\.aws|\.azure|Set-Location|Push-Location|Pop-Location|\.\.[\\/]|[A-Z]:[\\/]|Start-Process|Start-Job|Register-ScheduledTask|schtasks|netsh|bcdedit)/i;
   if (blocked.test(source)) throw new Error("Сценарий содержит сетевую операцию или обращение к хранилищу секретов, которое Bridge блокирует.");
         const risky = /(?:Remove-Item|\bdel\b|\berase\b|\brmdir\b|\bFormat-Volume\b|\bClear-Disk\b|Stop-Computer|Restart-Computer|\bshutdown\b|reg\s+(?:add|delete)|Set-ExecutionPolicy|Set-MpPreference|Add-MpPreference|Disable-(?:Service|NetAdapter|ComputerRestore)|Stop-Service|Set-Service|Stop-Process|taskkill|Set-ItemProperty|Clear-Content|Set-Content|Move-Item|Rename-Item|\bnpm\s+(?:install|i)|\bpnpm\s+(?:add|install)|\bgit\s+(?:commit|push|reset|clean|merge|rebase))/i.test(source);
-  if (risky && confirmed !== true) throw new Error("Сценарий может удалять, перезаписывать или менять настройки Windows и требует отдельного подтверждения.");
+  if (risky && confirmed !== true) throw confirmationRequired("Сценарий может удалять, перезаписывать или менять настройки Windows и требует отдельного подтверждения.");
   const wrapper = "$ErrorActionPreference='Stop'; Set-Location -LiteralPath " + psQuote(working) + "; " + source;
   const result = spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-Command", wrapper], { cwd: working, encoding: "utf8", timeout: 60000, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
   if (result.error) throw result.error;
@@ -241,7 +258,7 @@ function runCommandPrompt(command, cwd, confirmed = false) {
       const blocked = /(?:curl|wget|bitsadmin|certutil\s+-urlcache|ftp|ssh|scp|cmdkey|vaultcmd|Login Data|Cookies|Local State|\.ssh|\.aws|\.azure|Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|\bcd\b|\bpushd\b|\bpopd\b|\.\.[\\/]|[A-Z]:[\\/]|node\s+-e|python(?:3)?\s+-c)/i;
   if (blocked.test(source)) throw new Error("Команда содержит сетевую операцию или обращение к хранилищу секретов, которое Bridge блокирует.");
       const risky = /(?:\bdel\b|\berase\b|\brmdir\b|\brd\s|\bformat\b|diskpart|shutdown|reg\s+(?:add|delete)|netsh|bcdedit|takeown|icacls|taskkill|\bsc\s+(?:config|delete|stop)|\bmove\b|\bnpm\s+(?:install|i|publish)|\bpnpm\s+(?:add|install)|\bgit\s+(?:commit|push|reset|clean|merge|rebase))/i.test(source);
-  if (risky && confirmed !== true) throw new Error("Команда может удалять данные или менять настройки Windows и требует отдельного подтверждения.");
+  if (risky && confirmed !== true) throw confirmationRequired("Команда может удалять данные или менять настройки Windows и требует отдельного подтверждения.");
   const result = spawnSync("cmd.exe", ["/d", "/s", "/c", "cd /d \"" + working + "\" && " + source], {
     cwd: working, encoding: "utf8", timeout: 60000, maxBuffer: 2 * 1024 * 1024, windowsHide: true
   });
@@ -294,7 +311,7 @@ function setWindowState(processId, state, confirmed = false) {
   const id = Math.floor(Number(processId));
   if (!Number.isInteger(id) || id <= 0) throw new Error("Укажи корректный processId из list_windows.");
   if (!["minimize", "maximize", "restore", "close"].includes(state)) throw new Error("Состояние должно быть minimize, maximize, restore или close.");
-  if (state === "close" && confirmed !== true) throw new Error("Закрытие окна может потерять несохранённые данные и требует отдельного подтверждения.");
+  if (state === "close" && confirmed !== true) throw confirmationRequired("Закрытие окна может потерять несохранённые данные и требует отдельного подтверждения.");
   if (state === "close") {
     const script = "$p=Get-Process -Id " + id + " -ErrorAction Stop; if(-not $p.CloseMainWindow()){throw 'Приложение не приняло команду закрытия окна'}; 'close-requested'";
     const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 15000, windowsHide: true });
@@ -315,7 +332,7 @@ function sendKeyboardInput(keys, confirmed = false) {
   const value = String(keys || "");
   if (!value || value.length > 120 || !/^[A-Za-z0-9{}+^%~()\[\] _.-]+$/.test(value)) throw new Error("Недопустимая комбинация клавиш.");
   const risky = /(?:%\{F4\}|\^w|\^q|\{DELETE\}|\{BACKSPACE\}|\^\+s)/i.test(value);
-  if (risky && confirmed !== true) throw new Error("Эта комбинация может закрыть окно или изменить/удалить данные и требует подтверждения.");
+  if (risky && confirmed !== true) throw confirmationRequired("Эта комбинация может закрыть окно или изменить/удалить данные и требует подтверждения.");
   const value64 = Buffer.from(value, "utf8").toString("base64");
   const encoded = Buffer.from("Add-Type -AssemblyName System.Windows.Forms; $k=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + value64 + "')); [System.Windows.Forms.SendKeys]::SendWait($k)", "utf16le").toString("base64");
   const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-EncodedCommand", encoded], { encoding: "utf8", timeout: 10000, windowsHide: true });
@@ -1175,7 +1192,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
   let entry;
   try{entry=getSnapshotEntry(snapshotId,ref,target);}
   catch(error){throw await attachFreshSnapshot(site,error);}
-  const action=function(selector,signature,approved,overlayResolver){
+  const action=function(selector,signature,approved,overlayResolver,riskClassifier){
     const el=document.querySelector(selector);
     if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
     const norm=value=>String(value||"").replace(/\s+/g," ").trim().slice(0,180);
@@ -1190,11 +1207,11 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
       return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом.",blocker};
     }
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
-    const risky=/(отправ|послать|опубликов|удал|убрать|купить|оплат|плат[её]ж|отклик|заказать|сохранить|изменить|редактир|применить изменения|submit|send|publish|delete|remove|buy|pay|checkout|save|edit|update)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
-    if(risky&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
+    const risky=riskClassifier?riskClassifier(el):false;
+    if(risky&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     el.click();return {ok:true,message:"Нажат элемент по ref: "+label.slice(0,160)};
   };
-  const runAction=async(actionTarget,item)=>edgeEvaluate(actionTarget,"("+action.toString()+")("+JSON.stringify(item.selector)+","+JSON.stringify(item.signature)+","+(confirmed===true?"true":"false")+",("+browserOverlaySelectorInPage.toString()+"))");
+  const runAction=async(actionTarget,item)=>edgeEvaluate(actionTarget,"("+action.toString()+")("+JSON.stringify(item.selector)+","+JSON.stringify(item.signature)+","+(confirmed===true?"true":"false")+",("+browserOverlaySelectorInPage.toString()+"),("+isRiskyBrowserActionElement.toString()+"))");
   let result;
   try{result=await runAction(target,entry);}
   catch(error){error.details={...(error.details||{}),snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};throw await attachFreshSnapshot(site,error);}
@@ -1224,7 +1241,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
   if(!result||!result.ok){
     const message=result&&result.error||"Не удалось выполнить клик по ref.";
     const error=new Error(message);
-    error.code=(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
+    error.code=(result&&result.code)||(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
     error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector,remapAttempted:attemptedRemap,remapAccepted:!!remappedSnapshotId,remap:remapMeta,...(result&&result.blocker?{blocker:result.blocker}:{})};
     throw await attachFreshSnapshot(site,error);
   }
@@ -1326,7 +1343,7 @@ async function pressBrowserKey(site,key,confirmed=false){
   const spec=keys[value];if(!spec)throw new Error("Клавиша не разрешена. Используй Enter, Tab, Escape, стрелки, Space или Ctrl+A.");
   if(value==="Enter"||value==="Space"){
     const state=await edgeEvaluate(target,"(()=>{const el=document.activeElement,form=el&&(el.form||el.closest('form')),label=el?[el.innerText,el.textContent,el.value,el.getAttribute('aria-label'),el.title].filter(Boolean).join(' '):'',riskyLabel=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(label);if(!form)return {risky:riskyLabel||!!(el&&el.matches('button[type=submit],input[type=submit]'))};const role=(form.getAttribute('role')||'').toLowerCase(),action=(form.getAttribute('action')||location.href).toLowerCase(),search=role==='search'||el.type==='search'||/search|query|find/.test(action);const submit=[...form.querySelectorAll('button[type=submit],input[type=submit]')].map(x=>(x.innerText||x.value||x.getAttribute('aria-label')||'').trim()).join(' ');const riskySubmit=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(submit);return {risky:riskyLabel||(!search&&(riskySubmit||form.method.toLowerCase()==='post'||!!form.querySelector('button[type=submit],input[type=submit]'))),formAction:form.action,submit};})()");
-    if(state?.risky&&confirmed!==true)throw new Error("Enter/Space может отправить форму или выполнить необратимое действие и требует отдельного подтверждения.");
+    if(state?.risky&&confirmed!==true)throw confirmationRequired("Enter/Space может отправить форму или выполнить необратимое действие и требует отдельного подтверждения.");
   }
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyUp"},spec));
@@ -1400,7 +1417,7 @@ async function switchBrowserTab(targetId) {
 async function closeBrowserTab(site, confirmed) {
   const target = await activeSiteTarget(site || "current");
   const state = await edgeEvaluate(target, "(()=>({dirty:[...document.querySelectorAll('input,textarea,select')].some(el=>{if(el.disabled||el.type==='hidden'||el.type==='password')return false;if(el.type==='checkbox'||el.type==='radio')return el.checked!==el.defaultChecked;return String(el.value||'')!==String(el.defaultValue||'')}),forms:document.forms.length}))()");
-  if (state?.dirty && confirmed !== true) throw new Error("Закрытие вкладки может потерять незаполненные или изменённые данные и требует отдельного подтверждения.");
+  if (state?.dirty && confirmed !== true) throw confirmationRequired("Закрытие вкладки может потерять незаполненные или изменённые данные и требует отдельного подтверждения.");
   const response = await fetch("http://127.0.0.1:9222/json/close/" + encodeURIComponent(target.id), { signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error("Edge не смог закрыть вкладку: HTTP " + response.status);
   const remaining = await edgeTargets().catch(() => []);
@@ -1409,7 +1426,7 @@ async function closeBrowserTab(site, confirmed) {
 }
 
 async function handleBrowserDialog(site, accept, promptText, confirmed = false) {
-  if (accept === true && confirmed !== true) throw new Error("Принятие диалога сайта может подтвердить отправку или удаление и требует отдельного подтверждения.");
+  if (accept === true && confirmed !== true) throw confirmationRequired("Принятие диалога сайта может подтвердить отправку или удаление и требует отдельного подтверждения.");
   const target = await activeSiteTarget(site || "current");
   await edgeCommand(target, "Page.handleJavaScriptDialog", {
     accept: accept === true,
@@ -1468,7 +1485,7 @@ async function writeProjectFile(inputPath, inputContent, confirmed = false) {
   const backupDir = path.join(DATA_DIR,"backups");
   await fs.promises.mkdir(backupDir,{recursive:true});
   let backupPath = null;
-  if (old && confirmed !== true) throw new Error("Изменение существующего файла проекта требует отдельного подтверждения: " + target);
+  if (old && confirmed !== true) throw confirmationRequired("Изменение существующего файла проекта требует отдельного подтверждения: " + target);
   if (old) {
     const stamp = new Date().toISOString().replace(/[:.]/g,"-");
     backupPath = path.join(backupDir,stamp+"-"+crypto.randomUUID().slice(0,8)+"-"+path.basename(target).replace(/[^a-zA-Z0-9._-]/g,"_")+".bak");
@@ -1545,7 +1562,7 @@ async function clickBrowserElement(site,text,confirmed) {
     throw error;
   }
   const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
-  const action=function(wanted,approved,expectedHref,overlayResolver) {
+  const action=function(wanted,approved,expectedHref,overlayResolver,riskClassifier) {
     const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),rect=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&rect.width>0&&rect.height>0;};
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
@@ -1559,13 +1576,12 @@ async function clickBrowserElement(site,text,confirmed) {
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
     const rect=el.getBoundingClientRect(),x=Math.max(0,Math.min(innerWidth-1,rect.left+rect.width/2)),y=Math.max(0,Math.min(innerHeight-1,rect.top+rect.height/2)),top=document.elementFromPoint(x,y);if(!top||!(top===el||el.contains(top))){const blocker=top?{tag:top.tagName.toLowerCase(),role:top.getAttribute("role")||"",text:String(top.innerText||top.textContent||"").trim().slice(0,160),ariaLabel:top.getAttribute("aria-label")||"",className:String(top.className||"").slice(0,160),overlay:overlayResolver?overlayResolver(top,x,y):null}:null;return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом.",blocker};}
-    const risky=/(отправ|послать|опубликов|публикац|удал|убрать|купить|оплат|плат[её]ж|отклик|заказать|сохранить|изменить|редактир|применить изменения|подтвердить отправ|send|publish|delete|remove|buy|pay|checkout|submit|save|edit|update)/i.test(txt);
-    const submit=el.matches("input[type='submit'],button[type='submit']");
-    if((risky||submit)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
+    const risky=riskClassifier?riskClassifier(el):false;
+    if(risky&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&expectedHref)el.target="_self";
     el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180),href:expectedHref||null};
   };
-  const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+",("+browserOverlaySelectorInPage.toString()+"))");
+  const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+",("+browserOverlaySelectorInPage.toString()+"),("+isRiskyBrowserActionElement.toString()+"))");
   if(!result||!result.ok){const error=new Error(result&&result.error?result.error:"Не удалось нажать элемент.");if(result&&result.code)error.code=result.code;if(result&&result.diagnostic){result.diagnostic.targetId=target.id;error.code="AMBIGUOUS";error.details=result.diagnostic;}else if(result&&result.blocker){error.code="CLICK_BLOCKED";error.details={targetId:target.id,targetUrl:target.url,wanted:label,blocker:result.blocker};}throw await attachFreshSnapshot(site,error);}
   if(inspected.candidate)result.candidate=inspected.candidate;
   return result;
@@ -1911,7 +1927,7 @@ async function createSpreadsheet(inputPath,title,sheets,confirmed=false){
 
 async function createPresentation(inputPath,title,slides,confirmed=false){if(!Array.isArray(slides)||!slides.length||slides.length>30)throw new Error("Презентация должна содержать от 1 до 30 слайдов.");const data=slides.map((x,i)=>({title:String(x.title||("Слайд "+(i+1))).slice(0,200),body:String(x.body||"").slice(0,3500)}));if(data.reduce((n,x)=>n+x.title.length+x.body.length,0)>50000)throw new Error("Слишком большой объём презентации.");await requireOverwriteConfirmation(inputPath,confirmed,"презентации");const info=await prepareWorkingOutput(inputPath,[".pptx"]);const verification=await runPowerShellTask(CREATE_PPT_SCRIPT,{path:info.target,title:String(title||"Презентация").slice(0,250),slides:data});const stat=await fs.promises.stat(info.target);if(!stat.isFile()||stat.size===0)throw new Error("PPTX не найден после сохранения.");return {success:true,path:info.target,bytes:stat.size,verification,backupPath:info.backupPath,message:"Презентация создана, повторно открыта и проверена: "+info.target+(info.backupPath?"; копия: "+info.backupPath:"")};}
 async function uploadBrowserFile(site,inputPath,selector){const target=await activeSiteTarget(site||"current"),file=safePath(inputPath);if(!isInsideSearchRoots(file))throw new Error("Файл должен быть в рабочей папке Cosmos.");const st=await fs.promises.lstat(file);if(st.isSymbolicLink()||!st.isFile()||st.size>25*1024*1024)throw new Error("Файл недоступен или больше 25 МБ.");const css=String(selector||"input[type=file]").trim();if(!css||css.length>300)throw new Error("Некорректный селектор загрузки.");const doc=await edgeCommand(target,"DOM.getDocument",{depth:-1,pierce:true}),found=await edgeCommand(target,"DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:css});if(!found.nodeIds||found.nodeIds.length!==1)throw new Error("Нужно однозначно определить одно поле загрузки.");await edgeCommand(target,"DOM.setFileInputFiles",{nodeId:found.nodeIds[0],files:[file]});return {success:true,path:file,message:"Файл прикреплён; форма не отправлена."};}
-async function sendTelegramMessage(recipient,message,confirmed){const who=String(recipient||"").trim(),body=String(message||"");if(!who||!body.trim()||body.length>12000)throw new Error("Укажи получателя и текст сообщения.");if(confirmed!==true)throw new Error("Нуждается в отдельном подтверждении отправки.");const target=await activeSiteTarget("telegram"),fn=function(who,body){const norm=x=>String(x||"").replace(/\s+/g," ").trim().toLowerCase(),header=[...document.querySelectorAll("header,[class*='chat-info'],[class*='ChatInfo']")].map(x=>x.innerText||"").join(" ")+document.title;if(!norm(header).includes(norm(who)))return {ok:false,error:"Заголовок открытого чата не совпадает с получателем."};const vis=x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return s.display!=="none"&&s.visibility!=="hidden"&&r.width>0&&r.height>0;},fields=[...document.querySelectorAll(".input-message-input,[contenteditable='true'],textarea")].filter(vis).filter(x=>!/(search|поиск)/i.test((x.getAttribute("placeholder")||"")+" "+(x.getAttribute("aria-label")||"")+" "+x.className));if(fields.length!==1)return {ok:false,error:"Поле сообщения не найдено однозначно."};const field=fields[0];field.focus();if(field.isContentEditable){field.textContent=body;field.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:body}));}else{const proto=field.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,set=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(set)set.call(field,body);else field.value=body;field.dispatchEvent(new Event("input",{bubbles:true}));}const buttons=[...document.querySelectorAll("button,[role='button']")].filter(vis).filter(x=>/^(send|отправить)$/i.test((x.getAttribute("aria-label")||x.title||x.innerText||"").trim()));if(buttons.length!==1)return {ok:false,error:"Кнопка отправки не найдена однозначно; сообщение не отправлено."};buttons[0].click();return {ok:true,message:"Сообщение отправлено контакту "+who};};const result=await edgeEvaluate(target,"("+fn.toString()+")("+JSON.stringify(who)+","+JSON.stringify(body)+")");if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось отправить сообщение.");return result;}
+async function sendTelegramMessage(recipient,message,confirmed){const who=String(recipient||"").trim(),body=String(message||"");if(!who||!body.trim()||body.length>12000)throw new Error("Укажи получателя и текст сообщения.");if(confirmed!==true)throw confirmationRequired("Нуждается в отдельном подтверждении отправки.");const target=await activeSiteTarget("telegram"),fn=function(who,body){const norm=x=>String(x||"").replace(/\s+/g," ").trim().toLowerCase(),header=[...document.querySelectorAll("header,[class*='chat-info'],[class*='ChatInfo']")].map(x=>x.innerText||"").join(" ")+document.title;if(!norm(header).includes(norm(who)))return {ok:false,error:"Заголовок открытого чата не совпадает с получателем."};const vis=x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return s.display!=="none"&&s.visibility!=="hidden"&&r.width>0&&r.height>0;},fields=[...document.querySelectorAll(".input-message-input,[contenteditable='true'],textarea")].filter(vis).filter(x=>!/(search|поиск)/i.test((x.getAttribute("placeholder")||"")+" "+(x.getAttribute("aria-label")||"")+" "+x.className));if(fields.length!==1)return {ok:false,error:"Поле сообщения не найдено однозначно."};const field=fields[0];field.focus();if(field.isContentEditable){field.textContent=body;field.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:body}));}else{const proto=field.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,set=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(set)set.call(field,body);else field.value=body;field.dispatchEvent(new Event("input",{bubbles:true}));}const buttons=[...document.querySelectorAll("button,[role='button']")].filter(vis).filter(x=>/^(send|отправить)$/i.test((x.getAttribute("aria-label")||x.title||x.innerText||"").trim()));if(buttons.length!==1)return {ok:false,error:"Кнопка отправки не найдена однозначно; сообщение не отправлено."};buttons[0].click();return {ok:true,message:"Сообщение отправлено контакту "+who};};const result=await edgeEvaluate(target,"("+fn.toString()+")("+JSON.stringify(who)+","+JSON.stringify(body)+")");if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось отправить сообщение.");return result;}
 
 async function executeLocalFunction(name, args, context = {}) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Некорректные аргументы инструмента.");
