@@ -2144,11 +2144,7 @@ function imageResponseErrorDetails(rawText) {
 async function saveGeneratedImagesFromText(content) {
   if (modelConfig.provider !== "gigachat") return [];
   const ids = [...String(content || "").matchAll(/<img\b[^>]*\bsrc=["']([0-9a-f-]{36})["'][^>]*>/gi)].map(match => match[1]);
-  if (!ids.length) {
-    const failure=parseImageGenerationFailure(content);
-    if(failure)addDiagnosticLog("image_generation_failed",{stage:"provider_result",provider:modelConfig.provider,model:modelConfig.model,...failure});
-    return [];
-  }
+  if (!ids.length) return [];
   addDiagnosticLog("image_generation_result_received",{provider:modelConfig.provider,model:modelConfig.model,imageCount:Math.min(ids.length,4),stage:"provider_result"});
   const directory = path.join(DATA_DIR, "generated");
   try{await fs.promises.mkdir(directory, { recursive: true });}catch(error){addDiagnosticLog("image_generation_failed",{stage:"local_prepare",provider:"gigachat",model:modelConfig.model,errorCode:error.code||"LOCAL_DIRECTORY_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
