@@ -594,3 +594,16 @@ test("selected working folder is persisted and becomes the base for relative pat
  assert.match(source,/activeWorkingRoot=real;\s*saveActiveWorkingRoot\(\)/);
  assert.match(source,/activeRoot:real/);
 });
+
+
+test("image generation capability instructions match the active provider",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("applyProviderCapabilityContext")+")");
+ const transcript=[{role:"system",content:"Base system prompt"}];
+ fn(transcript,"openrouter");
+ assert.match(transcript[0].content,/text2image.*недоступна/);
+ assert.match(transcript[0].content,/переключить провайдера на GigaChat/);
+ fn(transcript,"gigachat");
+ assert.match(transcript[0].content,/Выбран GigaChat/);
+ assert.match(transcript[0].content,/доступна встроенная функция text2image/);
+ assert.doesNotMatch(transcript[0].content,/этому провайдеру недоступна/);
+});
