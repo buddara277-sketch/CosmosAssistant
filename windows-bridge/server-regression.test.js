@@ -579,3 +579,9 @@ test("server summary independently checks JPEG and PNG file signatures",()=>{
  assert.match(source,/head\[0\]===255&&head\[1\]===216&&head\[2\]===255/);
  assert.match(source,/Buffer\.from\(\[137,80,78,71,13,10,26,10\]\)/);
 });
+
+
+test("provider built-in text2image does not inflate local tool invocation totals",()=>{
+ assert.match(source,/const actualToolActions=actions\.filter\(a=>a\.name!=="text2image"\)/);
+ assert.match(source,/fileActions=actions\.filter\(a=>\[.*"text2image"/);
+});
