@@ -2469,6 +2469,18 @@ function appendToolResult(state, item, result) {
   }
 }
 
+function applyProviderCapabilityContext(transcript,provider){
+ const list=Array.isArray(transcript)?transcript:[];
+ const marker="\\n\\nТЕКУЩИЙ ПРОВАЙДЕР BRIDGE: ";
+ const selected=String(provider||"").toLowerCase();
+ const instruction=selected==="gigachat"
+  ?"Выбран GigaChat. Для генерации изображений с нуля доступна встроенная функция text2image; вызывай её через обычный запрос к модели. Это встроенная функция провайдера, не локальный инструмент. При отсутствии изображения в ответе не заявляй о генерации."
+  :"Выбран провайдер "+(selected||"неизвестен")+". Встроенная функция GigaChat text2image этому провайдеру недоступна: не вызывай text2image, не заявляй о генерации. Если пользователь просит создать изображение с нуля, сообщи, что для этого нужно переключить провайдера на GigaChat.";
+ const index=list.findIndex(item=>item&&item.role==="system");
+ if(index<0)list.unshift({role:"system",content:marker+instruction});
+ else{const current=String(list[index].content||"");const base=current.split(marker)[0];list[index]={...list[index],content:base+marker+instruction};}
+ return list;
+}
 async function runAssistantTurn(messages, options = {}) {
   const state = options.state || {
     transcript: normalizeTranscript(messages),
@@ -2484,6 +2496,7 @@ async function runAssistantTurn(messages, options = {}) {
     modelRounds: 0
   };
   if (!(state.repeatedFailures instanceof Map)) state.repeatedFailures = new Map(state.repeatedFailures || []);
+  state.transcript=applyProviderCapabilityContext(state.transcript,modelConfig.provider);
   if (options.completedCall) appendToolResult(state, options.completedCall.item, options.completedCall.result);
 
   async function processToolQueue(queue) {
