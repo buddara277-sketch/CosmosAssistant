@@ -177,7 +177,7 @@ function isSafeWorkingRoot(input) {
     const rel = path.relative(root, candidate);
     return rel === "" || (!rel.startsWith(".." + path.sep) && rel !== ".." && !path.isAbsolute(rel));
   };
-  if (forbidden.some(root => inside(root, normalized))) return false;
+  if (forbidden.some(root => inside(root, normalized) || inside(normalized, root))) return false;
   const blockedNames = new Set(["windows", "system32", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information", ".ssh", ".aws", ".azure", ".gnupg"]);
   if (normalized.split(path.sep).some(part => blockedNames.has(part.toLowerCase()))) return false;
   return true;
@@ -226,6 +226,25 @@ function runPowerShell(script, cwd, confirmed = false) {
   if (result.status !== 0) { const error = new Error(stderr || ("PowerShell завершился с кодом " + result.status)); error.code = "POWERSHELL_EXIT_" + String(result.status); error.details = { cwd: working, stdout, stderr, status: result.status }; throw error; }
   return { success: true, cwd: working, stdout, stderr, exitCode: result.status, message: "PowerShell завершил сценарий без ошибки." };
 }
+function runCommandPrompt(command, cwd, confirmed = false) {
+  if (process.platform !== "win32") throw new Error("Командная строка доступна только в Windows.");
+  const source = String(command || "").trim();
+  if (!source || source.length > 8000) throw new Error("Команда должна содержать от 1 до 8000 символов.");
+  const working = safePath(cwd || searchRoots()[0] || os.homedir());
+  if (!isInsideSearchRoots(working) || !fs.statSync(working).isDirectory()) throw new Error("cmd разрешён только внутри рабочей или явно выбранной папки.");
+  const blocked = /(?:curl|wget|bitsadmin|certutil\\s+-urlcache|ftp|ssh|scp|cmdkey|vaultcmd|Login Data|Cookies|Local State|\\.ssh|\\.aws|\\.azure|Invoke-WebRequest|Invoke-RestMethod)/i;
+  if (blocked.test(source)) throw new Error("Команда содержит сетевую операцию или обращение к хранилищу секретов, которое Bridge блокирует.");
+  const risky = /(?:\\bdel\\b|\\berase\\b|\\brmdir\\b|\\brd\\s|\\bformat\\b|diskpart|shutdown|reg\\s+(?:add|delete)|netsh|bcdedit|takeown|icacls|taskkill|\\bsc\\s+(?:config|delete|stop)|\\bmove\\b)/i.test(source);
+  if (risky && confirmed !== true) throw new Error("Команда может удалять данные или менять настройки Windows и требует отдельного подтверждения.");
+  const result = spawnSync("cmd.exe", ["/d", "/s", "/c", "cd /d \"" + working + "\" && " + source], {
+    cwd: working, encoding: "utf8", timeout: 60000, maxBuffer: 2 * 1024 * 1024, windowsHide: true
+  });
+  if (result.error) throw result.error;
+  const stdout = String(result.stdout || "").slice(0, MAX_TOOL_TEXT), stderr = String(result.stderr || "").slice(0, 4000);
+  if (result.status !== 0) { const error = new Error(stderr || ("cmd завершился с кодом " + result.status)); error.code = "CMD_EXIT_" + String(result.status); error.details = { cwd: working, stdout, stderr, status: result.status }; throw error; }
+  return { success: true, cwd: working, stdout, stderr, exitCode: result.status, message: "Команда cmd завершилась без ошибки." };
+}
+
 function getClipboardText() {
   if (process.platform !== "win32") throw new Error("Буфер обмена доступен только в Windows.");
   const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8", timeout: 10000, windowsHide: true });
@@ -443,6 +462,7 @@ const LOCAL_FUNCTIONS = [
   { name: "search_pc_folders", description: "Найти папки на локальных дисках Windows по точному имени.", parameters: { type: "object", properties: { name: { type: "string", description: "Имя папки, например 1" } }, required: ["name"] } },
   { name: "select_working_folder", description: "Открыть системный диалог, чтобы пользователь явно выбрал дополнительную рабочую папку. Системные каталоги и каталоги секретов не принимаются.", parameters: { type: "object", properties: {} } },
   { name: "run_powershell", description: "Выполнить PowerShell-сценарий в указанной рабочей папке. Сетевые команды и чтение хранилищ секретов блокируются; удаление, перезапись и изменение системных настроек требуют подтверждения.", parameters: { type: "object", properties: { script: { type: "string" }, cwd: { type: "string" }, confirmed: { type: "boolean" } }, required: ["script", "cwd", "confirmed"] } },
+  { name: "run_cmd", description: "Выполнить команду cmd.exe в выбранной рабочей папке. Сетевые команды и чтение хранилищ секретов блокируются; удаление и изменение системных настроек требуют подтверждения.", parameters: { type: "object", properties: { command: { type: "string" }, cwd: { type: "string" }, confirmed: { type: "boolean" } }, required: ["command", "cwd", "confirmed"] } },
   { name: "read_clipboard", description: "Прочитать текст из буфера обмена Windows. Используй только когда пользователь просит вставить или проанализировать содержимое буфера.", parameters: { type: "object", properties: {} } },
   { name: "write_clipboard", description: "Поместить текст в буфер обмена Windows.", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
   { name: "capture_screen", description: "Сохранить PNG-снимок основного экрана Windows в рабочей папке Cosmos. Вызывай только по запросу пользователя.", parameters: { type: "object", properties: {} } },
@@ -1490,6 +1510,7 @@ async function executeLocalFunction(name, args) {
   }
   if (name === "select_working_folder") return selectWorkingFolder();
   if (name === "run_powershell") return runPowerShell(args.script, args.cwd, args.confirmed === true);
+  if (name === "run_cmd") return runCommandPrompt(args.command, args.cwd, args.confirmed === true);
   if (name === "read_clipboard") return getClipboardText();
   if (name === "write_clipboard") return setClipboardText(args.text);
   if (name === "capture_screen") return captureScreen();
@@ -1776,13 +1797,13 @@ async function runAssistantTurn(messages, options = {}) {
               ? "Нажать элемент «" + String(args.text || "неизвестный элемент").slice(0, 160) + "» на сайте " + String(args.site || "current")
               : callName === "close_browser_tab"
                 ? "Закрыть вкладку Edge: " + String(args.site || "current")
-                : callName === "run_powershell"
-                  ? "Выполнить PowerShell-сценарий в " + String(args.cwd || "рабочей папке")
+                : callName === "run_powershell" || callName === "run_cmd"
+                  ? "Выполнить команду в " + String(args.cwd || "рабочей папке")
                   : "Нажать элемент браузера (ref " + String(args.ref || "неизвестен") + ") на сайте " + String(args.site || "current");
           const details = callName === "send_telegram_message"
             ? { recipient: String(args.recipient || ""), message: String(args.text || "") }
-            : callName === "run_powershell"
-              ? { cwd: String(args.cwd || ""), script: String(args.script || "").slice(0, 3000) }
+            : callName === "run_powershell" || callName === "run_cmd"
+              ? { cwd: String(args.cwd || ""), command: String(args.script || args.command || "").slice(0, 3000) }
               : { site: String(args.site || "current"), element: String(args.text || args.ref || "") };
           addDiagnosticLog("confirmation_pending", { tool: callName, summary, confirmationId, toolCallNumber: state.toolCallsUsed });
           return {
@@ -2111,7 +2132,7 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
       }
-      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "send_keyboard_input", "click_screen_point"].includes(pending.name)) {
+      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "run_cmd", "send_keyboard_input", "click_screen_point"].includes(pending.name)) {
         addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
         return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
       }
