@@ -2308,13 +2308,22 @@ async function requestProvider(messages, includeFunctions) {
   }
   const startedAt=Date.now();
   let response;
-  try {
-    response=await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
-      method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(90000)
-    });
-  } catch(error) {
-    addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",message:String(error.message||error).slice(0,500)});
-    throw error;
+  for(let authAttempt=0;authAttempt<2;authAttempt++){
+    if(authAttempt>0){
+      try{headers.Authorization="Bearer "+await providerAuthorization("gigachat");}
+      catch(error){addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"authorization_retry",errorCode:error.code||error.name||"AUTHORIZATION_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
+    }
+    try {
+      response=await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
+        method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(90000)
+      });
+    } catch(error) {
+      addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",message:String(error.message||error).slice(0,500)});
+      throw error;
+    }
+    if(modelConfig.provider!=="gigachat"||response.status!==401||authAttempt===1)break;
+    gigaAccessToken="";gigaAccessTokenExpiresAt=0;
+    addDiagnosticLog("gigachat_token_refresh",{stage:"chat_completion",reason:"HTTP_401",attempt:authAttempt+1});
   }
   const rawBody=await response.text();
   let data={};
