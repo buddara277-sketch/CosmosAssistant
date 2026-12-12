@@ -28,7 +28,7 @@
 
 ## Текущая автоматическая проверка
 
-- Node.js regression suite: 24 теста прошли на коммите `09f23f83`.
+- Node.js regression suite: 27 тестов прошли на коммите `55bb60cf`.
 - Windows PowerShell Parser: успешно проверены `READ_OFFICE_SCRIPT`, `CREATE_WORD_SCRIPT`, `CREATE_EXCEL_SCRIPT`, `CREATE_PPT_SCRIPT`.
 - Эти проверки не заменяют запуск Word/Excel/Edge на пользовательском ПК.
 - Пункты не переводить в «Проверен на Windows» без повторения соответствующего сценария и подтверждения результата.
