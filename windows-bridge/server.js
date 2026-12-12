@@ -94,8 +94,6 @@ try {
 
 function confirmationRequired(message, details = null) { const error = new Error(message || "Действие требует подтверждения пользователя."); error.code = "CONFIRMATION_REQUIRED"; if (details) error.details = details; return error; }
 
-function send(res, status, data) {function confirmationRequired(message, details = null) { const error = new Error(message || "Действие требует подтверждения пользователя."); error.code = "CONFIRMATION_REQUIRED"; if (details) error.details = details; return error; }
-
 function isRiskyBrowserActionElement(el) {
  if(!el)return false;
  const tag=String(el.tagName||"").toLowerCase(),role=String(el.getAttribute&&el.getAttribute("role")||"").toLowerCase(),type=String(el.type||"").toLowerCase();
