@@ -27,7 +27,7 @@ function extractJsonObjects(source){
   return found;
 }
 function parseTask(markdown){
-  const source=String(markdown??""),fence=String.fromCharCode(96).repeat(3);
+  const source=String(markdown??"").replace(/^\uFEFF/,"").replace(/[\u200B-\u200D\u2060]/g,""),fence=String.fromCharCode(96).repeat(3);
   const fenced=new RegExp(fence+"json\\s*([\\s\\S]*?)"+fence,"i").exec(source);
   let task=null,hadJsonCandidate=false;
   const candidates=fenced?[fenced[1].trim()]:[source.trim(),...extractJsonObjects(source)];
