@@ -86,7 +86,7 @@ test("research transcript compaction never starts with orphan tool results",()=>
 });
 test("browser navigation waits for DOM readiness",()=>{
   assert.match(source,/async function waitForBrowserNavigation/);
-  assert.match(source,/document\.addEventListener\\('DOMContentLoaded'/);
+  assert.ok(source.includes("document.addEventListener('DOMContentLoaded'"));
   assert.match(source,/EDGE_NAVIGATION_TIMEOUT/);
 });
 test("both browser click paths report click blockers instead of clicking through overlays",()=>{
