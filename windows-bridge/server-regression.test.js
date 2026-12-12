@@ -483,7 +483,7 @@ test("stale input remap requires unique exact placeholder or field name",()=>{
  const one=[{tag:"input",role:"textbox",text:"",ariaLabel:"",placeholder:"Search VK",name:"q",ref:"new1"}];
  assert.equal(fn(old,one).element.ref,"new1");
  assert.equal(fn(old,[...one,{...one[0],ref:"new2"}]),null);
- assert.equal(fn({...old,placeholder:""},[{...one[0],placeholder:"Different",ref:"x"}]),null);
+ assert.equal(fn({...old,placeholder:"",name:""},[{...one[0],placeholder:"Different",name:"different",ref:"x"}]),null);
 });
 
 test("typeBrowserRef has bounded same-tab same-page stale remap and read-back verification",()=>{
@@ -507,7 +507,7 @@ test("file format is validated from magic bytes, not extension alone",()=>{
  assert.equal(detect(Buffer.from([0x50,0x4b,0x03,0x04])),"zip");
  assert.equal(detect(Buffer.from([0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1])),"ole");
  assert.equal(detect(Buffer.from("%PDF-1.7")),"pdf");
- assert.equal(detect(Buffer.from("{\\rtf1")),"rtf");
+ assert.equal(detect(Buffer.from([0x7b,0x5c,0x72,0x74,0x66,0x31])),"rtf");
  assert.throws(()=>validate(Buffer.from("plain text"),".docx"),e=>e.code==="FILE_SIGNATURE_MISMATCH");
  assert.equal(validate(Buffer.from("%PDF-1.7"),".pdf"),"pdf");
 });
