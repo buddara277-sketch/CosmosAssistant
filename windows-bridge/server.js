@@ -857,7 +857,7 @@ async function getBrowserSnapshot(site) {
         placeholder:normalizeText(placeholderValue),
         name:nameValue,
         type:inputType,
-        value:("value" in element)?String(element.value||"").slice(0,300):null,
+        value:element.type==="password"?null:(("value" in element)?String(element.value||"").slice(0,300):null),
         checked:("checked" in element)?!!element.checked:null,
         disabled:!!element.disabled,
         readOnly:!!element.readOnly,
@@ -935,6 +935,7 @@ async function typeBrowserRef(site,snapshotId,ref,value){
   if(content.length>12000)throw new Error("Текст превышает 12000 символов.");
   const action=function(selector,signature,text){
     const el=document.querySelector(selector);if(!el)return {ok:false,error:"STALE_REF: поле исчезло."};
+    if(String(el.type||"").toLowerCase()==="password")return {ok:false,error:"Ввод в парольные поля через Cosmos запрещён."};
     const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
     const r=el.getBoundingClientRect();
     const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|");
