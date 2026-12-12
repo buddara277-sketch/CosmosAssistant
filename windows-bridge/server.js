@@ -2274,6 +2274,7 @@ async function runAssistantTurn(messages, options = {}) {
     totalUsage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
     toolCallsUsed: 0,
     toolBudget: normalizeToolBudget(options.toolBudget),
+    budgetExtensions: 0,
     modelRounds: 0
   };
   if (!(state.repeatedFailures instanceof Map)) state.repeatedFailures = new Map(state.repeatedFailures || []);
@@ -2676,6 +2677,7 @@ const server = http.createServer(async (req, res) => {
       const state = saved.state;
       const increment = Math.max(10, Math.min(50, Math.floor(Number(body.additional) || 25)));
       state.toolBudget = Math.min(MAX_TOOL_BUDGET, state.toolBudget + increment);
+      state.budgetExtensions = Number(state.budgetExtensions || 0) + 1;
       addDiagnosticLog("tool_budget_extended", { toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget });
       return send(res, 200, await runAssistantTurn([], { state }));
     }
