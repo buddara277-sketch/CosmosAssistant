@@ -472,3 +472,45 @@ test("network failures have stable DNS, timeout, connection and HTTP classificat
  assert.equal(fn({message:"Страница вернула HTTP 503."}).code,"REMOTE_SERVER_ERROR");
  assert.equal(fn({message:"Страница вернула HTTP 404."}).code,"REMOTE_CLIENT_ERROR");
 });
+
+
+test("stale input remap requires unique exact placeholder or field name",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("rankStaleBrowserRef")+")");
+ const old={tag:"input",role:"textbox",text:"",ariaLabel:"",placeholder:"Search VK",name:"q"};
+ const one=[{tag:"input",role:"textbox",text:"",ariaLabel:"",placeholder:"Search VK",name:"q",ref:"new1"}];
+ assert.equal(fn(old,one).element.ref,"new1");
+ assert.equal(fn(old,[...one,{...one[0],ref:"new2"}]),null);
+ assert.equal(fn({...old,placeholder:""},[{...one[0],placeholder:"Different",ref:"x"}]),null);
+});
+
+test("typeBrowserRef has bounded same-tab same-page stale remap and read-back verification",()=>{
+ const fn=source.slice(source.indexOf("async function typeBrowserRef"),source.indexOf("async function pressBrowserKey"));
+ assert.match(fn,/attemptedRemap=false/);
+ assert.match(fn,/rankStaleBrowserRef\(entry,freshSnapshot\.elements\)/);
+ assert.match(fn,/freshTarget\.id===oldSnapshot\.targetId/);
+ assert.match(fn,/sameBrowserPageIdentity\(oldSnapshot\.url,freshTarget\.url\)/);
+ assert.match(fn,/readBack===text/);
+});
+
+test("relative paths resolve inside the first allowed working root",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("safePath")+")",{path,searchRoots:()=>["/safe/work"]});
+ assert.equal(fn("reports/test.docx"),path.resolve("/safe/work","reports/test.docx"));
+ assert.equal(fn("/safe/work/absolute.txt"),path.resolve("/safe/work/absolute.txt"));
+});
+
+test("file format is validated from magic bytes, not extension alone",()=>{
+ const detect=vm.runInNewContext("("+extractFunction("detectFileSignature")+")",{Buffer});
+ const validate=vm.runInNewContext("("+extractFunction("validateFileSignature")+")",{Buffer,Error});
+ assert.equal(detect(Buffer.from([0x50,0x4b,0x03,0x04])),"zip");
+ assert.equal(detect(Buffer.from([0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1])),"ole");
+ assert.equal(detect(Buffer.from("%PDF-1.7")),"pdf");
+ assert.equal(detect(Buffer.from("{\\\\rtf1")),"rtf");
+ assert.throws(()=>validate(Buffer.from("plain text"),".docx"),e=>e.code==="FILE_SIGNATURE_MISMATCH");
+ assert.equal(validate(Buffer.from("%PDF-1.7"),".pdf"),"pdf");
+});
+
+test("search engine failures expose classified status instead of generic fetch failed",()=>{
+ assert.match(source,/web_search_engine_failed/);
+ assert.match(source,/httpClass:response\.status>=500\?"REMOTE_SERVER_ERROR"/);
+ assert.match(source,/nativeCode:failure\.nativeCode/);
+});
