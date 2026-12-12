@@ -34,6 +34,7 @@ button,input,select,textarea{font:inherit}.shell{height:100dvh;max-width:1700px;
   <h2>Подключение Cosmos Assistant</h2>
   <div class="field"><label for="token">Локальный токен Bridge</label><input id="token" type="password" autocomplete="off" placeholder="Вставь токен из окна Bridge"></div>
   <button id="connect" class="secondary" type="button" style="width:100%">Подключить Bridge</button>
+  <div class="field"><label for="edgeProfile">Профиль Microsoft Edge</label><select id="edgeProfile"><option value="cosmos">Изолированный профиль Cosmos</option></select><div class="actions"><button id="loadEdgeProfiles" class="secondary" type="button">Загрузить профили</button><button id="useEdgeProfile" class="secondary" type="button">Использовать профиль</button></div><div class="note">Для профиля с авторизацией закрой обычные окна Edge перед запуском. Cosmos не извлекает пароли и cookie.</div></div>
   <div class="field"><label for="provider">Провайдер</label><select id="provider"><option value="gigachat">GigaChat — Сбер</option><option value="openrouter">OpenRouter</option><option value="siliconflow">SiliconFlow</option></select></div>
   <div class="field"><label for="apiKey">Ключ авторизации модели</label><input id="apiKey" type="password" autocomplete="off" placeholder="Ключ GigaChat / OpenRouter / SiliconFlow"></div><div class="field"><label for="imageEditApiKey">Ключ редактирования изображений (OpenAI)</label><input id="imageEditApiKey" type="password" autocomplete="off" placeholder="OpenAI API key для style transfer и image edit"></div>
   <div class="field"><label for="model">Модель</label><input id="model" value="GigaChat-3-Ultra" placeholder="ID модели"><select id="modelChoices" style="margin-top:5px"><option value="">Список моделей</option></select></div>
@@ -190,10 +191,18 @@ async function loadRoots(){
  (d.searchRoots||[]).forEach((p,i)=>{const b=document.createElement("button");b.className="secondary";b.textContent="Открыть "+(labels[i]||p);b.title=p;b.onclick=async()=>{try{await api("/api/open-folder",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:p})});addMessage("ai","Открыта рабочая папка: "+p)}catch(e){addMessage("ai","Не удалось открыть папку: "+e.message)}};host.appendChild(b)});
  if(!host.children.length){host.textContent="Рабочие папки не найдены. Проверь их расположение."}
 }
+async function loadEdgeProfiles(){
+ const select=$("edgeProfile"),d=await api("/api/browser/profiles");select.innerHTML="";
+ const isolated=document.createElement("option");isolated.value="cosmos";isolated.textContent="Изолированный профиль Cosmos";select.appendChild(isolated);
+ (d.profiles||[]).forEach(profile=>{const option=document.createElement("option");option.value=profile.directory;option.textContent=profile.name+" ("+profile.directory+")";select.appendChild(option)});
+ select.value=d.selected?.mode==="user"?d.selected.directory:"cosmos";
+}
+$("loadEdgeProfiles").onclick=async()=>{const b=$("loadEdgeProfiles");b.disabled=true;try{await loadEdgeProfiles();$("modelStatus").textContent="Список профилей Edge обновлён."}catch(e){$("modelStatus").textContent="Не удалось загрузить профили: "+e.message}finally{b.disabled=false}};
+$("useEdgeProfile").onclick=async()=>{const b=$("useEdgeProfile");b.disabled=true;try{const d=await api("/api/browser/profile",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({directory:$("edgeProfile").value})});addMessage("ai",d.message||"Профиль Edge выбран.");}catch(e){addMessage("ai","Не удалось выбрать профиль Edge: "+e.message)}finally{b.disabled=false}};
 async function connectBridge(){
  accessToken=$("token").value.trim();if(!accessToken){setStatus("Нужен токен Bridge","bad");$("token").focus();return}
  const b=$("connect");b.disabled=true;b.textContent="Проверка…";
- try{const d=await api("/api/status");setStatus("Bridge подключён · "+d.platform+" · "+d.node,"good");setSession("Bridge активен · ожидает снапшот","wait");const c=await api("/api/assistant/config");$("provider").value=c.provider;$("model").value=c.model;$("modelStatus").textContent=c.configured?"Модель настроена":"Добавь ключ модели";await loadRoots();await refreshGitHubMonitor()}
+ try{const d=await api("/api/status");setStatus("Bridge подключён · "+d.platform+" · "+d.node,"good");setSession("Bridge активен · ожидает снапшот","wait");const c=await api("/api/assistant/config");$("provider").value=c.provider;$("model").value=c.model;$("modelStatus").textContent=c.configured?"Модель настроена":"Добавь ключ модели";await loadRoots();await loadEdgeProfiles();await refreshGitHubMonitor()}
  catch(e){setStatus("Ошибка подключения: "+e.message,"bad");setSession("Ошибка DOM / Bridge","bad")}
  finally{b.disabled=false;b.textContent="Подключить Bridge"}
 }
