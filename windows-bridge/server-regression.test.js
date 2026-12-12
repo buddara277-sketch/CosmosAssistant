@@ -561,3 +561,14 @@ test("diagnostic journal retains sanitized provider error messages without loggi
  assert.match(result.message,/api_key=\[скрыто\]/);
  assert.match(result.content,/содержимое скрыто/);
 });
+
+
+test("server summary separates generated images, target saves and model rounds from tool calls",()=>{
+ assert.match(source,/modelRounds:Number\(state&&state\.modelRounds\|\|0\)/);
+ assert.match(source,/modelRoundLimit:MAX_TOOL_ROUNDS/);
+ assert.match(source,/buildServerSummary\(state,\[\]\)/);
+ const ui=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
+ assert.match(ui,/сохранено в папку пользователя.*im\.saved/);
+ assert.match(ui,/раунды модели.*b\.modelRounds.*b\.modelRoundLimit/);
+ assert.doesNotMatch(ui,/сохранено\/проверено.*im\.verified/);
+});
