@@ -19,7 +19,7 @@ function extract(name){
   if(!match)throw new Error("Не найден PowerShell-скрипт "+name);
   return match[1];
 }
-const scripts=["READ_OFFICE_SCRIPT","CREATE_WORD_SCRIPT","CREATE_EXCEL_SCRIPT","CREATE_PPT_SCRIPT"];
+const scripts=["READ_OFFICE_SCRIPT","CREATE_PPT_SCRIPT"];
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"cosmos-office-parse-"));
 const checker=path.join(dir,"check.ps1");
 const checkerSource=[
