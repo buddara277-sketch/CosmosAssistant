@@ -1929,7 +1929,7 @@ function normalizeTokenUsage(source) {
   const pick=keys=>{
     for(const key of keys){
       const raw=usage[key],value=Number(raw);
-      if(Number.isFinite(value)&&value>=0&&raw!==null&&raw!=="")return value;
+      if(Number.isFinite(value)&&value>0&&raw!==null&&raw!=="")return value;
     }
     return 0;
   };
