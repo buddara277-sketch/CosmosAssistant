@@ -1130,7 +1130,9 @@ async function overlayGone(target,overlaySelector,evaluate=edgeEvaluate,sleep=ms
     try{
       check=await evaluate(target,"(function(sel){const ov=document.querySelector(sel);if(!ov||!ov.isConnected)return {gone:true};const r=ov.getBoundingClientRect(),s=getComputedStyle(ov);const visible=s.visibility!=='hidden'&&s.display!=='none'&&Number(s.opacity||1)>0&&r.width>0&&r.height>0;return {gone:!visible,visible,display:s.display,width:Math.round(r.width),height:Math.round(r.height)};})("+JSON.stringify(overlaySelector)+")");
     }catch(error){return {gone:false,checkFailed:true,error:String(error&&error.message||error)};}
-    if(check&&(check.gone||!check.visible))return {gone:true,attempts:attempt+1};
+    if(check&&check.gone===true)return {gone:true,attempts:attempt+1};
+    if(check&&check.visible===false)return {gone:true,attempts:attempt+1};
+    if(!check||typeof check.visible!=="boolean")return {gone:false,checkFailed:true,attempts:attempt+1};
   }
   return {gone:false,attempts:4};
 }
@@ -1210,7 +1212,7 @@ async function dismissBrowserOverlay(site,overlaySelector){
     const visible=element=>{const style=getComputedStyle(element),rect=element.getBoundingClientRect();return style.display!=="none"&&style.visibility!=="hidden"&&Number(style.opacity||1)>0&&rect.width>0&&rect.height>0;};
     if(!visible(root))return {gone:true};
     const controls=[...root.querySelectorAll("button,[role='button'],input[type='button'],input[type='submit']")].filter(visible);
-    const closePattern=/^(закрыть|закрыть окно|close|dismiss|cancel|отмена)$/i;
+    const closePattern=/^(закрыть|закрыть окно|close|dismiss)$/i;
     const candidates=controls.filter(element=>{
       const labels=[element.getAttribute("aria-label"),element.getAttribute("title"),element.getAttribute("data-testid"),element.innerText,element.value].map(value=>String(value||"").replace(/\s+/g," ").trim()).filter(Boolean);
       return labels.some(value=>closePattern.test(value)||/(^|[-_ ])(close|dismiss)([-_ ]|$)/i.test(value));
