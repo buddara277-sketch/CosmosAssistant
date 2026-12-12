@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - cosmos-agent-0.8
+      - cosmos-agent-0.9
   pull_request:
     branches:
       - cosmos-pc-bridge
