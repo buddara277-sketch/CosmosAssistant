@@ -92,8 +92,10 @@ test("browser navigation waits for DOM readiness",()=>{
   assert.match(source,/EDGE_NAVIGATION_TIMEOUT/);
 });
 test("both browser click paths report click blockers instead of clicking through overlays",()=>{
-  assert.match(source,/async function clickBrowserRef/);
-  assert.match(source,/async function clickBrowserElement/);
+  const refClick=source.slice(source.indexOf("async function clickBrowserRef"),source.indexOf("async function dismissBrowserOverlay"));
+  const textClick=source.slice(source.indexOf("async function clickBrowserElement"),source.indexOf("async function typeBrowserText"));
+  assert.ok(refClick.includes("browserOverlaySelectorInPage.toString()"));
+  assert.ok(textClick.includes("browserOverlaySelectorInPage.toString()"));
   assert.ok((source.match(/CLICK_BLOCKED: точка клика перекрыта другим элементом/g)||[]).length>=2);
 });
 test("confirmation resolution resumes the saved assistant turn",()=>{
@@ -286,13 +288,15 @@ test("overlay root diagnostics prefer semantic or covering positioned ancestors"
   assert.match(helper,/semanticSelector/);
   assert.match(helper,/positioned/);
   assert.match(helper,/coversPoint/);
-  assert.match(helper,/style\.position==="fixed"\\|\\|style\.position==="absolute"/);
-  assert.match(source,/overlay:overlayResolver\\?overlayResolver\\(top,x,y\\):null/);
+  assert.ok(helper.includes('style.position==="fixed"||style.position==="absolute"'));
+  assert.ok(source.includes("overlay:overlayResolver?overlayResolver(top,x,y):null"));
 });
 
 test("both browser click tools return a safe overlay selector for recovery",()=>{
-  assert.match(source,/async function clickBrowserRef[\\s\\S]*browserOverlaySelectorInPage\.toString\\(\\)/);
-  assert.match(source,/async function clickBrowserElement[\\s\\S]*browserOverlaySelectorInPage\.toString\\(\\)/);
+  const refClick=source.slice(source.indexOf("async function clickBrowserRef"),source.indexOf("async function dismissBrowserOverlay"));
+  const textClick=source.slice(source.indexOf("async function clickBrowserElement"),source.indexOf("async function typeBrowserText"));
+  assert.ok(refClick.includes("browserOverlaySelectorInPage.toString()"));
+  assert.ok(textClick.includes("browserOverlaySelectorInPage.toString()"));
   assert.match(source,/name: "dismiss_browser_overlay"/);
   assert.match(source,/name === "dismiss_browser_overlay"/);
 });
