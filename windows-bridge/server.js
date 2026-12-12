@@ -101,7 +101,7 @@ function isRiskyBrowserActionElement(el) {
  if(!isButton)return false;
  const form=el.form||(el.closest?el.closest("form"):null);
  const formAction=String(form&&form.action||"").toLowerCase(),formRole=String(form&&form.getAttribute("role")||"").toLowerCase(),formMethod=String(form&&form.method||"").toLowerCase();
- const searchForm=!!form&&(formRole==="search"||!!form.querySelector("input[type=search]")||(formMethod==="get"&&/(search|query|find)/i.test(formAction)));
+ const searchForm=!!form&&(formRole==="search"||!!form.querySelector("input[type=search]")||/(search|query|find)/i.test(formAction));
  if(searchForm)return false;
  const label=[el.innerText,el.textContent,el.getAttribute&&el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
  const riskyLabel=/(?:^|[^а-яё])(?:отправить|отправка|послать|оплатить|оплата|купить|покупка|удалить|удаление|опубликовать|публикация|откликнуться|заказать|сохранить|применить изменения|подтвердить отправку|подтвердить удаление|подтвердить заказ|подтвердить покупку)(?=$|[^а-яё])|\b(?:send|submit|delete|remove|publish|pay|buy|checkout|place order|save|confirm payment|confirm deletion|confirm order|confirm purchase|confirm submission)\b/i.test(label);
