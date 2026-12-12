@@ -10,6 +10,7 @@ const net = require("node:net");
 const dns = require("node:dns").promises;
 const https = require("node:https");
 const githubMonitor = require("./github-monitor");
+const openXml = require("./openxml");
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
@@ -519,8 +520,8 @@ const LOCAL_FUNCTIONS = [
   { name: "send_telegram_message", description: "Отправить сообщение в открытый чат Telegram только после отдельного явного подтверждения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" } }, required: ["recipient", "text"] } },
   { name: "upload_browser_file", description: "Прикрепить файл из рабочих папок Cosmos к полю загрузки на открытом сайте. Не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
   { name: "read_pc_document", description: "Прочитать текстовый документ или извлечь текст из DOCX/DOC, PDF, XLSX/XLS и PPTX/PPT на компьютере.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
-  { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Если пользователь просит Word/DOCX, обязательно передай format='docx' и путь с расширением .docx; никогда не подменяй DOCX на TXT. Для существующего файла создаёт резервную копию и проверяет открытие.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" }, format: { type: "string", enum: ["docx", "txt", "md"] } }, required: ["path", "content", "format"] } },
-  { name: "create_spreadsheet", description: "Создать полноценную книгу XLSX с несколькими листами, заголовками, данными, формулами, автофильтром, закреплённой строкой заголовков и диаграммами. Созданный файл повторно открывается и проверяется через Excel. Требуется установленный Microsoft Excel.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheets: { type: "array", items: { type: "object", properties: { name: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: {} } }, formulas: { type: "array", items: { type: "object", properties: { cell: { type: "string" }, formula: { type: "string" } }, required: ["cell", "formula"] } }, autoFilter: { type: "boolean" }, freezeHeader: { type: "boolean" }, chart: { type: "object", properties: { type: { type: "string", enum: ["column", "line", "pie"] }, title: { type: "string" }, range: { type: "string" } }, required: ["range"] } }, required: ["name", "headers", "rows"] } } }, required: ["path", "sheets"] } },
+  { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. DOCX создаётся встроенным OpenXML-генератором и проверяется повторным чтением; Microsoft Word не требуется. Если пользователь просит Word/DOCX, обязательно передай format='docx' и путь с расширением .docx; никогда не подменяй DOCX на TXT. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" }, format: { type: "string", enum: ["docx", "txt", "md"] } }, required: ["path", "content", "format"] } },
+  { name: "create_spreadsheet", description: "Создать книгу XLSX с несколькими листами, заголовками, данными, автофильтром и закреплённой строкой заголовков. Файл формируется встроенным OpenXML-генератором и повторно читается для проверки; Microsoft Excel не требуется.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheets: { type: "array", items: { type: "object", properties: { name: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: {} } }, formulas: { type: "array", items: { type: "object", properties: { cell: { type: "string" }, formula: { type: "string" } }, required: ["cell", "formula"] } }, autoFilter: { type: "boolean" }, freezeHeader: { type: "boolean" }, chart: { type: "object", properties: { type: { type: "string", enum: ["column", "line", "pie"] }, title: { type: "string" }, range: { type: "string" } }, required: ["range"] } }, required: ["name", "headers", "rows"] } } }, required: ["path", "sheets"] } },
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
   { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
   { name: "list_browser_tabs", description: "Показать открытые вкладки Edge: ID, заголовок, URL и активную вкладку.", parameters: { type: "object", properties: {} } },
@@ -1583,83 +1584,6 @@ async function searchInternet(query) {
 async function runPowerShellTask(script,payload){if(process.platform!=="win32")throw new Error("Office-действия доступны только в Windows.");const id=crypto.randomUUID(),sp=path.join(DATA_DIR,"task-"+id+".ps1"),pp=path.join(DATA_DIR,"task-"+id+".json");await fs.promises.writeFile(sp,"\uFEFF"+script,{encoding:"utf8",flag:"wx"});await fs.promises.writeFile(pp,JSON.stringify(payload),{encoding:"utf8",flag:"wx"});try{const out=await new Promise((resolve,reject)=>{const c=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass","-File",sp,pp],{windowsHide:true});let stdout="",stderr="",done=false;const timer=setTimeout(()=>{if(!done){done=true;c.kill();reject(new Error("Office не завершил задачу за 120 секунд."));}},120000);c.stdout.on("data",x=>stdout+=x.toString("utf8"));c.stderr.on("data",x=>stderr+=x.toString("utf8"));c.on("error",e=>{if(!done){done=true;clearTimeout(timer);reject(e);}});c.on("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0){const message=(stderr||stdout||"Ошибка PowerShell").trim().slice(0,2000);const error=new Error(message);error.code=/ParserError|строка:\s*\d+/i.test(message)?"POWERSHELL_PARSER_ERROR":"POWERSHELL_EXIT_"+String(code);error.details={script:path.basename(sp),exitCode:code,stdout:stdout.slice(-6000),stderr:stderr.slice(-6000)};return reject(error);}resolve(stdout.trim());});});const line=out.split(/\r?\n/).filter(Boolean).pop();return JSON.parse(line.replace(/^\uFEFF/,""));}finally{await fs.promises.rm(sp,{force:true}).catch(()=>{});await fs.promises.rm(pp,{force:true}).catch(()=>{});}}
 async function prepareWorkingOutput(inputPath,exts){const target=safePath(inputPath),ext=path.extname(target).toLowerCase();if(!exts.includes(ext))throw new Error("Формат должен быть: "+exts.join(", "));const parent=path.dirname(target);if(!isInsideSearchRoots(parent)){const roots=searchRoots();throw new Error("Путь должен находиться в разрешённой рабочей папке Cosmos. Разрешённые корни: "+(roots.length?roots.join("; "):"(нет доступных корней)")+". Добавь нужную папку через select_working_folder или выбери путь внутри одного из перечисленных корней.");}await fs.promises.mkdir(parent,{recursive:true});if(!isInsideSearchRoots(await fs.promises.realpath(parent)))throw new Error("Папка назначения вне рабочих каталогов.");let backupPath=null;try{const st=await fs.promises.lstat(target);if(st.isSymbolicLink()||!st.isFile())throw new Error("Целевой путь не является обычным файлом.");const dir=path.join(DATA_DIR,"backups");await fs.promises.mkdir(dir,{recursive:true});backupPath=path.join(dir,Date.now()+"-"+crypto.randomUUID().slice(0,8)+"-"+path.basename(target)+".bak");await fs.promises.copyFile(target,backupPath);}catch(e){if(e.code!=="ENOENT")throw e;}return {target,ext,backupPath};}
 const READ_OFFICE_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop'\n$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json\n$ext=[IO.Path]::GetExtension($p.path).ToLowerInvariant();$text=''\nswitch($ext){\n {$_ -in '.docx','.doc','.rtf','.pdf'} {$app=New-Object -ComObject Word.Application;try{$app.Visible=$false;$app.DisplayAlerts=0;$doc=$app.Documents.Open($p.path,$false,$true,$false);$text=$doc.Content.Text;$doc.Close($false)}finally{$app.Quit()}}\n {$_ -in '.pptx','.ppt'} {$app=New-Object -ComObject PowerPoint.Application;try{$pres=$app.Presentations.Open($p.path,$true,$false,$false);$list=New-Object System.Collections.Generic.List[string];foreach($slide in $pres.Slides){$list.Add('СЛАЙД '+$slide.SlideNumber);foreach($shape in $slide.Shapes){try{if($shape.HasTextFrame -and $shape.TextFrame.HasText){$list.Add($shape.TextFrame.TextRange.Text)}}catch{}}};$text=$list -join [Environment]::NewLine;$pres.Close()}finally{$app.Quit()}}\n {$_ -in '.xlsx','.xls'} {$app=New-Object -ComObject Excel.Application;try{$app.Visible=$false;$app.DisplayAlerts=$false;$book=$app.Workbooks.Open($p.path,0,$true);$list=New-Object System.Collections.Generic.List[string];foreach($sheet in $book.Worksheets){$list.Add('ЛИСТ '+$sheet.Name);$used=$sheet.UsedRange;for($r=1;$r -le [Math]::Min($used.Rows.Count,200);$r++){$row=New-Object System.Collections.Generic.List[string];for($c=1;$c -le [Math]::Min($used.Columns.Count,30);$c++){$v=[string]$used.Cells.Item($r,$c).Text;if($v){$row.Add($v)}};if($row.Count){$list.Add($row -join ' | ')}}};$text=$list -join [Environment]::NewLine;$book.Close($false)}finally{$app.Quit()}}\n default{throw 'Формат не поддерживается.'}\n}\n[Console]::WriteLine((ConvertTo-Json -Compress @{path=$p.path;content=$text.Substring(0,[Math]::Min($text.Length,45000))}))";
-const CREATE_EXCEL_SCRIPT = String.raw`[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-$ErrorActionPreference='Stop'
-$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json
-$app=New-Object -ComObject Excel.Application
-try{
- $app.Visible=$false;$app.DisplayAlerts=$false
- $book=$app.Workbooks.Add()
- while($book.Worksheets.Count -gt $p.sheets.Count){$book.Worksheets.Item($book.Worksheets.Count).Delete()}
- while($book.Worksheets.Count -lt $p.sheets.Count){$null=$book.Worksheets.Add()}
- $index=0
- foreach($spec in $p.sheets){
-  $ws=$book.Worksheets.Item($index+1)
-  $ws.Name=[string]$spec.name
-  for($c=0;$c -lt $spec.headers.Count;$c++){
-   $cell=$ws.Cells.Item(1,$c+1);$cell.NumberFormat='@';$cell.Value2=[string]$spec.headers[$c]
-  }
-  for($r=0;$r -lt $spec.rows.Count;$r++){
-   $row=$spec.rows[$r]
-   for($c=0;$c -lt $row.Count;$c++){
-    $cell=$ws.Cells.Item($r+2,$c+1);$v=$row[$c]
-    if($null -eq $v){continue}
-    if($v -is [string]){$cell.NumberFormat='@';$cell.Value2=$v}else{$cell.Value2=$v}
-   }
-  }
-  foreach($f in $spec.formulas){$ws.Range([string]$f.cell).Formula=[string]$f.formula}
-  $lastCol=[Math]::Max(1,$spec.headers.Count);$lastRow=[Math]::Max(1,$spec.rows.Count+1)
-  $header=$ws.Range($ws.Cells.Item(1,1),$ws.Cells.Item(1,$lastCol))
-  $header.Font.Bold=$true;$header.Font.Color=16777215;$header.Interior.Color=4473924;$header.RowHeight=24
-  $ws.UsedRange.Columns.AutoFit() | Out-Null
-  if($spec.autoFilter -and $lastRow -gt 1){$ws.Range($ws.Cells.Item(1,1),$ws.Cells.Item($lastRow,$lastCol)).AutoFilter() | Out-Null}
-  if($spec.freezeHeader){$ws.Activate();$app.ActiveWindow.SplitRow=1;$app.ActiveWindow.FreezePanes=$true}
-  if($spec.chart -and $spec.chart.range){
-   $chartType=51;if($spec.chart.type -eq 'line'){$chartType=4}elseif($spec.chart.type -eq 'pie'){$chartType=5}
-   $chart=$ws.Shapes.AddChart2(-1,$chartType,360,35,520,300).Chart
-   $chart.SetSourceData($ws.Range([string]$spec.chart.range))
-   if($spec.chart.title){$chart.HasTitle=$true;$chart.ChartTitle.Text=[string]$spec.chart.title}
-  }
-  $index++
- }
- $book.SaveAs($p.path,51);$book.Close($true)
- $check=$app.Workbooks.Open($p.path,0,$true);$verifiedSheets=$check.Worksheets.Count;$check.Close($false)
- if($verifiedSheets -ne $p.sheets.Count){throw 'Проверка XLSX не прошла: количество листов не совпало.'}
-}finally{$app.Quit()}
-$size=(Get-Item -LiteralPath $p.path).Length
-if($size -le 0){throw 'Созданный XLSX пуст.'}
-[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;bytes=$size;sheets=$p.sheets.Count;verified=$true}))
-`;
-const CREATE_WORD_SCRIPT = String.raw`[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-$ErrorActionPreference='Stop'
-$p=Get-Content -LiteralPath $args[0] -Raw -Encoding UTF8 | ConvertFrom-Json
-$app=New-Object -ComObject Word.Application
-$doc=$null
-try{
- $app.Visible=$false
- $app.DisplayAlerts=0
- if(Test-Path -LiteralPath $p.path){$doc=$app.Documents.Open([string]$p.path,$false,$false,$false)}else{$doc=$app.Documents.Add()}
- $fullText=''
- if($p.title){$fullText=[string]$p.title+[Environment]::NewLine+[Environment]::NewLine}
- $fullText+=[string]$p.content
- $doc.Content.Text=$fullText
- if($p.title){try{$doc.Paragraphs.Item(1).Range.Style='Title'}catch{}}
- $doc.SaveAs2([string]$p.path,12)
- $doc.Close($false)
- $doc=$null
-}finally{
- if($doc){$doc.Close($false)}
- $app.Quit()
-}
-$verifyApp=New-Object -ComObject Word.Application
-try{
- $verifyApp.Visible=$false
- $verify=$verifyApp.Documents.Open([string]$p.path,$false,$true,$false)
- $wordCount=$verify.Words.Count
- $verify.Close($false)
-}finally{$verifyApp.Quit()}
-if($wordCount -le 0){throw 'Проверка DOCX не прошла: документ пуст.'}
-[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;words=$wordCount;verified=$true}))`;
 const CREATE_PPT_SCRIPT = String.raw`[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $ErrorActionPreference='Stop'
 $p=Get-Content -LiteralPath $args[0] -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -1694,7 +1618,7 @@ try{
 }finally{$verifyApp.Quit()}
 if($slideCount -ne ($p.slides.Count+1)){throw 'Проверка PPTX не прошла: количество слайдов не совпало.'}
 [Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;slides=$slideCount;verified=$true}))`;
-async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
+async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");if(ext===".docx")return {path:target,content:openXml.readDocx(await fs.promises.readFile(target)),message:"DOCX прочитан встроенным OpenXML-парсером без Microsoft Word."};if(ext===".xlsx"){const sheets=openXml.readXlsx(await fs.promises.readFile(target));return {path:target,content:sheets.map(sheet=>"ЛИСТ "+sheet.name+"\n"+sheet.rows.map(row=>row.join(" | ")).join("\n")).join("\n\n"),sheets,message:"XLSX прочитан встроенным OpenXML-парсером без Microsoft Excel."};}return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
 async function createOrEditDocument(inputPath,title,content,format){
  if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");
  const requested=String(format||"").toLowerCase();
@@ -1704,7 +1628,7 @@ async function createOrEditDocument(inputPath,title,content,format){
  if(path.extname(target).toLowerCase()!==expectedExtension)target=path.join(path.dirname(target),path.basename(target,path.extname(target))+expectedExtension);
  const info=await prepareWorkingOutput(target,[expectedExtension]);
  let verification;
- if(info.ext===".docx")verification=await runPowerShellTask(CREATE_WORD_SCRIPT,{path:info.target,title:String(title||"").slice(0,300),content});
+ if(info.ext===".docx"){const docx=openXml.makeDocx(String(title||"").slice(0,300),content);if(docx.length>20*1024*1024)throw new Error("DOCX превышает допустимый размер.");await fs.promises.writeFile(info.target,docx,{flag:"w"});const reopened=openXml.readDocx(await fs.promises.readFile(info.target));if(!reopened.trim()||!reopened.includes(String(content).split(/\r?\n/)[0]))throw new Error("Проверка DOCX не пройдена: после сохранения содержимое не совпадает.");verification={verified:true,method:"OpenXML",characters:reopened.length};}
  else{
   const temp=info.target+"."+crypto.randomUUID()+".tmp";
   await fs.promises.writeFile(temp,(title?String(title)+"\n\n":"")+content,{encoding:"utf8",flag:"wx"});
@@ -1747,7 +1671,7 @@ async function createSpreadsheet(inputPath,title,sheets){
  const totalCells=normalized.reduce((n,x)=>n+x.headers.length*(x.rows.length+1),0);
  if(totalCells>100000)throw new Error("Слишком большой объём таблицы: максимум 100000 ячеек за одну операцию.");
  const info=await prepareWorkingOutput(inputPath,[".xlsx"]);
- const result=await runPowerShellTask(CREATE_EXCEL_SCRIPT,{path:info.target,title:String(title||"").slice(0,200),sheets:normalized});
+ const xlsx=openXml.makeXlsx(normalized);if(xlsx.length>20*1024*1024)throw new Error("XLSX превышает допустимый размер.");await fs.promises.writeFile(info.target,xlsx,{flag:"w"});const reopened=openXml.readXlsx(await fs.promises.readFile(info.target));if(reopened.length!==normalized.length||reopened.some((sheet,index)=>sheet.name!==normalized[index].name||sheet.rows.length!==normalized[index].rows.length+1||normalized[index].headers.some((value,col)=>String(sheet.rows[0]?.[col]??"")!==String(value))||normalized[index].rows.some((row,r)=>row.some((value,col)=>String(sheet.rows[r+1]?.[col]??"")!==String(value??"")))))throw new Error("Проверка XLSX не пройдена: содержимое листов после повторного чтения отличается.");const result={verified:true,method:"OpenXML",sheets:reopened.length,rows:reopened.reduce((n,x)=>n+x.rows.length,0)};
  const stat=await fs.promises.stat(info.target);
  if(!stat.isFile()||stat.size===0||result?.verified!==true||Number(result.sheets)!==normalized.length)throw new Error("Проверка XLSX не пройдена: файл, размер или количество листов не совпадают с запросом.");
  return {success:true,path:info.target,bytes:stat.size,backupPath:info.backupPath,message:"Книга XLSX создана, повторно открыта и проверена: "+info.target+"; листов: "+normalized.length+"; ячеек: "+totalCells,verification:result};
