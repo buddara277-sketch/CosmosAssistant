@@ -132,9 +132,7 @@ function searchRoots() {
   if (process.platform !== "win32") return [os.homedir()];
   const desktop = path.join(os.homedir(), "Desktop");
   const candidates = [
-    path.join(desktop, "Ai"),
-    path.join(desktop, "проекты"),
-    path.join(desktop, "ЛИЗА"),
+    desktop,
     path.join(os.homedir(), "Documents"),
     path.join(os.homedir(), "Downloads"),
     path.join(DATA_DIR, "downloads"),
