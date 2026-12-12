@@ -724,7 +724,11 @@ async function requestPublicPage(input, redirects = 0) {
       }
       if (status < 200 || status >= 300) {
         response.resume();
-        return reject(new Error("Страница вернула HTTP " + status + "."));
+        const error=new Error("Страница вернула HTTP "+status+".");
+        const failure=classifyNetworkFailure(error);
+        error.code=failure.code;error.details={httpStatus:status,networkStage:failure.stage};
+        addDiagnosticLog("web_request_failed",{url:parsed.href,host,httpStatus:status,...failure});
+        return reject(error);
       }
       const contentType = String(response.headers["content-type"] || "").toLowerCase();
       if (!/(text\/html|application\/xhtml\+xml|text\/plain)/i.test(contentType)) {
