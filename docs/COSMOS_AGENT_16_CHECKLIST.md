@@ -41,9 +41,9 @@
 
 ## Текущая автоматическая проверка
 
-- Node.js regression suite: в актуальном CI на HEAD `151bb33cb7178d80a3bd56e35dbe439d3a32ed86` пройдены все 32 теста (0 ошибок); лог workflow run `48994438321` подтверждает результат.
+- Node.js regression suite: после добавления диагностики Edge timeout на кодовом коммите `d7d9f67bf152ed1f24be0f199ec7f5d00707cf31` пройдены все 34 теста (0 ошибок); workflow run `49001755794`, job `node-check`.
 - Windows PowerShell Parser: проверяются оставшиеся COM-скрипты `READ_OFFICE_SCRIPT` и `CREATE_PPT_SCRIPT`; генерация DOCX/XLSX больше не зависит от PowerShell или Office COM.
-- Проверенный кодовый HEAD: `151bb33cb7178d80a3bd56e35dbe439d3a32ed86`. На нём job `node-check` (включая `node --check`, inline JS и `npm test`) и `windows-office-script-check` завершились успешно в run `48994438321`.
+- Проверка нового кода: job `bridge-syntax` прошёл на коммите `9e1f681a9d497703a388d1a9231da9c3dea52356` (run `49001740253`); job `node-check` и `windows-office-script-check` прошли на коммите `d7d9f67bf152ed1f24be0f199ec7f5d00707cf31` (run `49001755794`). На документальном HEAD `69b57fd580ba4a463dd75a2028679bc7a23f6dfc` job `bridge-syntax` также завершился успешно (run `49001803893`).
 - Эти проверки не заменяют запуск Word/Excel/Edge на пользовательском ПК.
 - Пункты не переводить в «Проверен на Windows» без повторения соответствующего сценария и подтверждения результата.
 
