@@ -936,7 +936,16 @@ async function openBrowserSite(input) {
       targetOrigin: new URL(targetUrl).origin
     });
     const processInfo = await launchDetached(edge, launchArgs);
-    const loaded = await waitForNewBrowserTarget(targetUrl);
+    let loaded;
+    try {
+      loaded = await waitForNewBrowserTarget(targetUrl);
+    } catch (error) {
+      error.details = {
+        ...(error.details || {}), launchPid: processInfo?.pid || null,
+        userDataDir: config.userDataDir, attempt: attemptNumber
+      };
+      throw error;
+    }
     addDiagnosticLog("edge_launch_cdp_ready", {
       pid: processInfo?.pid || null, targetId: loaded.id,
       targetOrigin: new URL(loaded.url).origin, debuggingPort: 9222, attempt: attemptNumber,
