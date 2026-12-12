@@ -442,6 +442,7 @@ test("screen click risk ignores model-supplied purpose and uses only inspected t
  assert.equal(fn(target,"delete everything").required,false);
  assert.equal(fn(target,"send payment").required,false);
  assert.equal(fn({...target,name:"Send message"},"checking title").required,true);
+ assert.equal(fn({...target,role:"link",name:"Delete account"},"checking title").required,false);
  assert.equal(fn({processName:"bank.exe",windowTitle:"Bank",role:"button",name:"Continue"},"read-only").required,true);
 });
 
