@@ -497,7 +497,7 @@ const LOCAL_FUNCTIONS = [
   { name: "send_telegram_message", description: "Отправить сообщение в открытый чат Telegram только после отдельного явного подтверждения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["recipient", "text", "confirmed"] } },
   { name: "upload_browser_file", description: "Прикрепить файл из рабочих папок Cosmos к полю загрузки на открытом сайте. Не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
   { name: "read_pc_document", description: "Прочитать текстовый документ или извлечь текст из DOCX/DOC, PDF, XLSX/XLS и PPTX/PPT на компьютере.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
-  { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
+  { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Если пользователь просит Word/DOCX, обязательно передай format='docx' и путь с расширением .docx; никогда не подменяй DOCX на TXT. Для существующего файла создаёт резервную копию и проверяет открытие.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" }, format: { type: "string", enum: ["docx", "txt", "md"] } }, required: ["path", "content"] } },
   { name: "create_spreadsheet", description: "Создать полноценную книгу XLSX с несколькими листами, заголовками, данными, формулами, автофильтром, закреплённой строкой заголовков и диаграммами. Созданный файл повторно открывается и проверяется через Excel. Требуется установленный Microsoft Excel.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheets: { type: "array", items: { type: "object", properties: { name: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: {} } }, formulas: { type: "array", items: { type: "object", properties: { cell: { type: "string" }, formula: { type: "string" } }, required: ["cell", "formula"] } }, autoFilter: { type: "boolean" }, freezeHeader: { type: "boolean" }, chart: { type: "object", properties: { type: { type: "string", enum: ["column", "line", "pie"] }, title: { type: "string" }, range: { type: "string" } }, required: ["range"] } }, required: ["name", "headers", "rows"] } } }, required: ["path", "sheets"] } },
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
   { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
@@ -1427,9 +1427,10 @@ try{
  $app.Visible=$false;$app.DisplayAlerts=$false
  $book=$app.Workbooks.Add()
  while($book.Worksheets.Count -gt $p.sheets.Count){$book.Worksheets.Item($book.Worksheets.Count).Delete()}
+ while($book.Worksheets.Count -lt $p.sheets.Count){$null=$book.Worksheets.Add()}
  $index=0
  foreach($spec in $p.sheets){
-  if($index -eq 0){$ws=$book.Worksheets.Item(1)}else{$ws=$book.Worksheets.Add()}
+  $ws=$book.Worksheets.Item($index+1)
   $ws.Name=[string]$spec.name
   for($c=0;$c -lt $spec.headers.Count;$c++){
    $cell=$ws.Cells.Item(1,$c+1);$cell.NumberFormat='@';$cell.Value2=[string]$spec.headers[$c]
@@ -1467,53 +1468,37 @@ if($size -le 0){throw 'Созданный XLSX пуст.'}
 `;
 const CREATE_WORD_SCRIPT = String.raw`[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $ErrorActionPreference='Stop'
-$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json
+$p=Get-Content -LiteralPath $args[0] -Raw -Encoding UTF8 | ConvertFrom-Json
 $app=New-Object -ComObject Word.Application
+$doc=$null
 try{
- $app.Visible=$false;$app.DisplayAlerts=0
- if(Test-Path -LiteralPath $p.path){$doc=$app.Documents.Open($p.path,$false,$false,$false);$doc.Content.Delete()}else{$doc=$app.Documents.Add()}
- $sel=$app.Selection
- if($p.title){$sel.Style='Title';$sel.TypeText([string]$p.title);$sel.TypeParagraph()}
- $lines=[string]$p.content -split "\r?\n"
- for($i=0;$i -lt $lines.Count;){
-  $line=$lines[$i]
-  if($line.Trim().StartsWith('|')){
-   $tableRows=New-Object System.Collections.Generic.List[object];$colCount=0
-   while($i -lt $lines.Count -and $lines[$i].Trim().StartsWith('|')){
-    $parts=@($lines[$i].Trim().Trim('|').Split('|') | ForEach-Object {$_.Trim()})
-    $isSeparator=$true;foreach($part in $parts){if($part -notmatch '^:?-+:?$'){$isSeparator=$false}};if($parts.Count -gt 0 -and -not $isSeparator){$tableRows.Add($parts);$colCount=[Math]::Max($colCount,$parts.Count)}
-    $i++
-   }
-   if($tableRows.Count -gt 0 -and $colCount -gt 0){
-    $table=$doc.Tables.Add($sel.Range,$tableRows.Count,$colCount)
-    for($r=0;$r -lt $tableRows.Count;$r++){
-     for($c=0;$c -lt $colCount;$c++){
-      $value='';if($c -lt $tableRows[$r].Count){$value=[string]$tableRows[$r][$c]}
-      $table.Cell($r+1,$c+1).Range.Text=$value
-     }
-    }
-    $table.Borders.Enable=1;$table.Rows.Item(1).Range.Bold=1;$table.Rows.Item(1).Shading.BackgroundPatternColor=14277081
-    $sel.SetRange($table.Range.End,$table.Range.End);$sel.TypeParagraph()
-   }
-   continue
-  }
-  if($line -match '^# (.+)$'){$sel.Style='Heading 1';$sel.TypeText($Matches[1])}
-  elseif($line -match '^## (.+)$'){$sel.Style='Heading 2';$sel.TypeText($Matches[1])}
-  elseif($line -match '^### (.+)$'){$sel.Style='Heading 3';$sel.TypeText($Matches[1])}
-  elseif($line -match '^- (.+)$'){$sel.Style='List Bullet';$sel.TypeText($Matches[1])}
-  elseif($line -match '^\d+\.\s+(.+)$'){$sel.Style='List Number';$sel.TypeText($Matches[1])}
-  else{$sel.Style='Normal';$sel.TypeText($line)}
-  $sel.TypeParagraph();$i++
- }
- $doc.SaveAs2($p.path,12);$doc.Close($true)
- $check=$app.Documents.Open($p.path,$false,$true,$false)
- $wordCount=$check.Words.Count;$check.Close($false)
-}finally{$app.Quit()}
+ $app.Visible=$false
+ $app.DisplayAlerts=0
+ if(Test-Path -LiteralPath $p.path){$doc=$app.Documents.Open([string]$p.path,$false,$false,$false)}else{$doc=$app.Documents.Add()}
+ $fullText=''
+ if($p.title){$fullText=[string]$p.title+[Environment]::NewLine+[Environment]::NewLine}
+ $fullText+=[string]$p.content
+ $doc.Content.Text=$fullText
+ if($p.title){try{$doc.Paragraphs.Item(1).Range.Style='Title'}catch{}}
+ $doc.SaveAs2([string]$p.path,12)
+ $doc.Close($false)
+ $doc=$null
+}finally{
+ if($doc){$doc.Close($false)}
+ $app.Quit()
+}
+$verifyApp=New-Object -ComObject Word.Application
+try{
+ $verifyApp.Visible=$false
+ $verify=$verifyApp.Documents.Open([string]$p.path,$false,$true,$false)
+ $wordCount=$verify.Words.Count
+ $verify.Close($false)
+}finally{$verifyApp.Quit()}
 if($wordCount -le 0){throw 'Проверка DOCX не прошла: документ пуст.'}
 [Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;words=$wordCount;verified=$true}))`;
 const CREATE_PPT_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop';$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json;$app=New-Object -ComObject PowerPoint.Application\ntry{$app.Visible=-1;$pres=$app.Presentations.Add();$first=$pres.Slides.Add(1,1);$first.Shapes.Title.TextFrame.TextRange.Text=[string]$p.title;try{$first.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text='Подготовлено Cosmos Assistant'}catch{}\nforeach($item in $p.slides){$slide=$pres.Slides.Add($pres.Slides.Count+1,2);$slide.Shapes.Title.TextFrame.TextRange.Text=[string]$item.title;$body=$slide.Shapes.Placeholders.Item(2).TextFrame.TextRange;$body.Text=[string]$item.body;$body.Font.Size=22}\n$pres.SaveAs($p.path,24);$pres.Close()}finally{$app.Quit()}\n[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;slides=$p.slides.Count}))";
 async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
-async function createOrEditDocument(inputPath,title,content){if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");const info=await prepareWorkingOutput(inputPath,[".docx",".txt",".md"]);if(info.ext===".docx")await runPowerShellTask(CREATE_WORD_SCRIPT,{path:info.target,title:String(title||"").slice(0,300),content});else{const temp=info.target+"."+crypto.randomUUID()+".tmp";await fs.promises.writeFile(temp,(title?String(title)+"\n\n":"")+content,{encoding:"utf8",flag:"wx"});await fs.promises.rename(temp,info.target);}return {success:true,path:info.target,backupPath:info.backupPath,message:(info.backupPath?"Документ обновлён; копия: "+info.backupPath:"Документ создан: "+info.target)};}
+async function createOrEditDocument(inputPath,title,content,format){if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");let target=safePath(inputPath);const requested=String(format||"").toLowerCase();if(requested==="docx"&&path.extname(target).toLowerCase()!==".docx")target=path.join(path.dirname(target),path.basename(target,path.extname(target))+".docx");if(requested==="txt"&&path.extname(target).toLowerCase()!==".txt")target=path.join(path.dirname(target),path.basename(target,path.extname(target))+".txt");if(requested==="md"&&path.extname(target).toLowerCase()!==".md")target=path.join(path.dirname(target),path.basename(target,path.extname(target))+".md");const info=await prepareWorkingOutput(target,[".docx",".txt",".md"]);let verification;if(info.ext===".docx")verification=await runPowerShellTask(CREATE_WORD_SCRIPT,{path:info.target,title:String(title||"").slice(0,300),content});else{const temp=info.target+"."+crypto.randomUUID()+".tmp";await fs.promises.writeFile(temp,(title?String(title)+"\\n\\n":"")+content,{encoding:"utf8",flag:"wx"});await fs.promises.rename(temp,info.target);const stat=await fs.promises.stat(info.target);if(!stat.isFile()||stat.size===0)throw new Error("Проверка созданного текстового документа не пройдена.");verification={verified:true,bytes:stat.size};}const stat=await fs.promises.stat(info.target);if(!stat.isFile()||stat.size===0)throw new Error("Файл документа не найден после сохранения.");return {success:true,path:info.target,backupPath:info.backupPath,verification,message:(info.backupPath?"Документ обновлён; копия: "+info.backupPath:"Документ создан и проверен: "+info.target)};}
 async function createSpreadsheet(inputPath,title,sheets){
  if(!Array.isArray(sheets)||!sheets.length||sheets.length>20)throw new Error("Книга должна содержать от 1 до 20 листов.");
  const used=new Set();
@@ -1588,7 +1573,7 @@ async function executeLocalFunction(name, args) {
   if (name === "search_internet") return await searchInternet(args.query);
   if (name === "fetch_web_page") return await fetchWebPage(args.url);
   if (name === "read_pc_document") return await readPcDocument(args.path);
-  if (name === "create_or_edit_document") return await createOrEditDocument(args.path, args.title, args.content);
+  if (name === "create_or_edit_document") return await createOrEditDocument(args.path, args.title, args.content, args.format);
   if (name === "create_presentation") return await createPresentation(args.path, args.title, args.slides);
   if (name === "create_spreadsheet") return await createSpreadsheet(args.path, args.title, args.sheets);
   if (name === "upload_browser_file") return await uploadBrowserFile(args.site, args.path, args.selector);
