@@ -1157,7 +1157,9 @@ function rankStaleBrowserRef(oldEntry,candidates){
   if(second&&top.score-second.score<3)return null;
   return {element:top.element,score:top.score,matchedBy:{
     text:!!oldText&&norm(top.element.text)===oldText,
-    ariaLabel:!!oldAria&&norm(top.element.ariaLabel)===oldAria
+    ariaLabel:!!oldAria&&norm(top.element.ariaLabel)===oldAria,
+    placeholder:inputLike&&!!oldPlaceholder&&norm(top.element.placeholder)===oldPlaceholder,
+    name:inputLike&&!!oldName&&norm(top.element.name)===oldName
   }};
 }
 function browserOverlaySelectorInPage(blocker,x,y){
@@ -1843,11 +1845,12 @@ async function searchInternet(query) {
       diagnostics.push({
         engine: engine.name,
         status: response.status,
+        httpClass:response.status>=500?"REMOTE_SERVER_ERROR":response.status>=400?"REMOTE_CLIENT_ERROR":"OK",
         finalUrl: response.url,
         bytes: Buffer.byteLength(html),
         challenge
       });
-      if (!response.ok || challenge) continue;
+      if (!response.ok || challenge) {if(!response.ok)addDiagnosticLog("web_search_engine_failed",{engine:engine.name,code:response.status>=500?"REMOTE_SERVER_ERROR":"REMOTE_CLIENT_ERROR",stage:"http",httpStatus:response.status});continue;}
 
       const results = extractSearchResults(html, engine.name);
       if (results.length) {
@@ -1860,10 +1863,9 @@ async function searchInternet(query) {
         };
       }
     } catch (error) {
-      diagnostics.push({
-        engine: engine.name,
-        error: String(error?.name || "Error") + ": " + String(error?.message || error).slice(0, 240)
-      });
+      const failure=classifyNetworkFailure(error);
+      diagnostics.push({engine:engine.name,code:failure.code,stage:failure.stage,nativeCode:failure.nativeCode,error:String(error?.name||"Error")+": "+String(error?.message||error).slice(0,240)});
+      addDiagnosticLog("web_search_engine_failed",{engine:engine.name,...failure});
     }
   }
 
