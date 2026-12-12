@@ -58,7 +58,7 @@ function makeXlsx(sheets){
    if(typeof v==="number"&&Number.isFinite(v))return '<c r="'+ref+'" t="n"><v>'+v+'</v></c>';
    if(typeof v==="boolean")return '<c r="'+ref+'" t="b"><v>'+(v?1:0)+'</v></c>';
    return '<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+escapeXml(v)+'</t></is></c>';
-  }).join("")+'</row>').join("");
+  }).join("")+(s.formulas||[]).filter(f=>Number(String(f.cell).match(/[0-9]+$/)?.[0])===r+1).map(f=>'<c r="'+f.cell+'"><f>'+escapeXml(String(f.formula).replace(/^=/,""))+'</f></c>').join("")+'</row>').join("");
   files["xl/worksheets/sheet"+(i+1)+".xml"]='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0">'+(s.freezeHeader?'<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>':"")+'</sheetView></sheetViews><sheetData>'+data+'</sheetData>'+(s.autoFilter&&rows.length>1?'<autoFilter ref="A1:'+colName(Math.max(0,s.headers.length-1))+rows.length+'"/>':"")+'</worksheet>';
  });
  return zip(files);
@@ -80,7 +80,7 @@ function readXlsx(buffer){
   for(const rm of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)){
    const row=[];for(const cm of rm[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)){
     const a=cm[1],body=cm[2],ref=a.match(/\br="([A-Z]+)([0-9]+)"/),type=(a.match(/\bt="([^"]+)"/)||[])[1],col=ref?ref[1].split("").reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0)-1:row.length;
-    let v="";if(type==="inlineStr")v=Array.from(body.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g),t=>unescapeXml(t[1])).join("");else{const raw=(body.match(/<v>([\s\S]*?)<\/v>/)||[])[1]||"";v=type==="s"?(shared[Number(raw)]||""):type==="b"?raw==="1":raw;}
+    let v="";const formula=(body.match(/<f>([\s\S]*?)<\/f>/)||[])[1];if(formula!==undefined)v="="+unescapeXml(formula);else if(type==="inlineStr")v=Array.from(body.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g),t=>unescapeXml(t[1])).join("");else{const raw=(body.match(/<v>([\s\S]*?)<\/v>/)||[])[1]||"";v=type==="s"?(shared[Number(raw)]||""):type==="b"?raw==="1":raw;}
     row[col]=v;
    }rows.push(row.map(v=>v===undefined?"":v));
   }result.push({name,rows});
