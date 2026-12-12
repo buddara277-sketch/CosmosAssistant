@@ -362,7 +362,7 @@ test("overwriting existing documents and project files requires confirmation; ne
   assert.match(source,/createOrEditDocument\(args\.path, args\.title, args\.content, args\.format, userConfirmed\)/);
   assert.match(source,/createSpreadsheet\(args\.path, args\.title, args\.sheets, userConfirmed\)/);
   assert.match(source,/createPresentation\(args\.path, args\.title, args\.slides, userConfirmed\)/);
-  assert.match(source,/"write_project_file", "create_or_edit_document", "create_presentation", "create_spreadsheet"/);
+  assert.match(source,/"write_project_file", "save_generated_image", "create_or_edit_document", "create_presentation", "create_spreadsheet"/);
 });
 
 test("confirmation uses structured CONFIRMATION_REQUIRED and ten-minute expiry",()=>{assert.match(source,/error.code === "CONFIRMATION_REQUIRED"/);assert.match(source,/expiresAt: Date.now\(\) \+ 10 \* 60 \* 1000/);assert.match(source,/code: "CONFIRMATION_EXPIRED"/);});
@@ -378,7 +378,7 @@ test("screen risk classifier requires confirmation for a messenger send button r
 test("screen risk classifier defaults unknown UIA role to confirmation",()=>{const fn=vm.runInNewContext("("+extractFunction("classifyScreenPointRisk")+")");assert.equal(fn({processName:"msedge",role:"unknown",name:""},"checking title").required,true);});
 test("screen risk classifier allows neutral navigation in a known browser",()=>{const fn=vm.runInNewContext("("+extractFunction("classifyScreenPointRisk")+")");assert.equal(fn({processName:"msedge",role:"link",name:"Open report"},"checking title").required,false);});
 test("server summary marks a successful tool response with a missing file as unverified",async()=>{const fn=vm.runInNewContext("("+extractFunction("buildServerSummary",true)+")",{fs:{promises:{stat:async()=>{const e=new Error("missing");e.code="ENOENT";throw e;}}},path,Buffer});const result=await fn({actions:[{name:"create_or_edit_document",ok:true}],files:[{path:"C:/missing.docx",name:"missing.docx"}],toolCallsUsed:1,toolBudget:100},[]);assert.equal(result.files.successfulCalls,1);assert.equal(result.files.verified,0);assert.equal(result.files.unverified,1);assert.equal(result.files.items[0].verified,false);});
-test("screen click confirmation ignores model-supplied confirmed argument",()=>{assert.match(source,/clickScreenPoint\(args\.x, args\.y, args\.button, args\.description, userConfirmed\)/);assert.doesNotMatch(source,/clickScreenPoint\([^;]*args\.confirmed/);});
+test("screen click confirmation ignores model-supplied confirmed argument",()=>{assert.match(source,/clickScreenPoint\(args\.x, args\.y, args\.button, args\.description, userConfirmed, expectedScreenTarget\)/);assert.doesNotMatch(source,/clickScreenPoint\([^;]*args\.confirmed/);});
 
 test("confirmationRequired helper is module-scoped for all risk gates",()=>{assert.ok(source.indexOf("function confirmationRequired(")<source.indexOf("function send("));assert.match(source,/error\.code = "CONFIRMATION_REQUIRED"/);});
 
