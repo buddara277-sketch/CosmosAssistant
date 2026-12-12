@@ -36,6 +36,8 @@ const MAX_TOOL_ROUNDS = 100;
 const DEFAULT_TOOL_BUDGET = 75;
 const MAX_TOOL_BUDGET = 100;
 const MAX_TOOL_TEXT = 12000;
+const MAX_TRANSCRIPT_CHARS = 140000;
+const MAX_TRANSCRIPT_MESSAGES = 80;
 const DIAGNOSTIC_LOG_LIMIT = 500;
 const diagnosticLogs = [];
 const DIAGNOSTIC_LOG_FILE = path.join(DATA_DIR, "diagnostics.jsonl");
@@ -772,9 +774,10 @@ async function openBrowserSite(input) {
     const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
     activeBrowserTargetId = target.id;
     await edgeEvaluate(target, "location.href = " + JSON.stringify(targetUrl));
+    const loaded=await waitForBrowserNavigation(target.id,target.url,targetUrl);
     return {
-      success: true, url: targetUrl, reusedTab: true, profile: launchConfig.userDataDir,
-      message: "Переход выполнен в уже открытой вкладке Edge Cosmos. Новая вкладка не создавалась."
+      success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState, reusedTab: true, profile: launchConfig.userDataDir,
+      message: "Переход выполнен; Edge подтвердил готовность документа. Новая вкладка не создавалась."
     };
   }
 
@@ -788,9 +791,10 @@ async function openBrowserSite(input) {
   if (launchConfig.profileDirectory) launchArgs.push("--profile-directory=" + launchConfig.profileDirectory);
   launchArgs.push(targetUrl);
   await launchDetached(edge, launchArgs);
+  const loaded=await waitForNewBrowserTarget(targetUrl);
   return {
-    success: true, url: targetUrl, reusedTab: false, profile: launchConfig.userDataDir,
-    message: "Edge Cosmos запущен с одной вкладкой. Последующие переходы будут использовать её."
+    success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState, reusedTab: false, profile: launchConfig.userDataDir,
+    message: "Edge Cosmos запущен; загрузка первой страницы подтверждена."
   };
 }
 
@@ -814,6 +818,45 @@ async function edgeTargets() {
   const error = new Error("Edge CDP не отвечает после трёх попыток. Открой сайт через Cosmos Assistant для повторного подключения. Причина: " + String(lastError?.message || lastError || "неизвестная ошибка"));
   error.code = "EDGE_CONNECTION_TIMEOUT";
   error.details = { attempts: 3, endpoint: "127.0.0.1:9222" };
+  throw error;
+}
+
+async function waitForBrowserNavigation(targetId,previousUrl,expectedUrl,timeoutMs=15000) {
+  const deadline=Date.now()+timeoutMs;
+  let lastUrl=previousUrl||"",lastError=null;
+  while(Date.now()<deadline){
+    const tabs=await edgeTargets().catch(error=>{lastError=error;return [];});
+    const target=tabs.find(item=>item.id===targetId);
+    if(target&&target.url&&(target.url!==lastUrl||target.url===expectedUrl)){
+      try{
+        await assertPublicBrowserUrl(target.url);
+        const ready=await edgeEvaluate(target,"new Promise(resolve=>{if(document.readyState!=='loading')resolve(document.readyState);else document.addEventListener('DOMContentLoaded',()=>resolve(document.readyState),{once:true})})");
+        if(ready==="interactive"||ready==="complete"){
+          activeBrowserTargetId=target.id;
+          return {id:target.id,url:target.url,title:target.title||"",readyState:ready};
+        }
+      }catch(error){lastError=error;if(error.code&&error.code!=="INTERNAL_ERROR")throw error;}
+    }
+    await new Promise(resolve=>setTimeout(resolve,300));
+  }
+  const error=new Error("Edge не подтвердил завершение навигации за "+timeoutMs+" мс. Последний адрес: "+lastUrl+". "+(lastError?String(lastError.message||lastError):""));
+  error.code="EDGE_NAVIGATION_TIMEOUT";
+  error.details={targetId,previousUrl:previousUrl||null,expectedUrl:expectedUrl||null,lastUrl,timeoutMs};
+  throw error;
+}
+
+async function waitForNewBrowserTarget(expectedUrl,timeoutMs=15000) {
+  const deadline=Date.now()+timeoutMs;
+  let lastError=null;
+  while(Date.now()<deadline){
+    const tabs=await edgeTargets().catch(error=>{lastError=error;return [];});
+    const target=tabs.find(item=>item.url===expectedUrl)||tabs.find(item=>{try{return new URL(item.url).origin===new URL(expectedUrl).origin;}catch{return false;}});
+    if(target)return await waitForBrowserNavigation(target.id,"about:blank",expectedUrl,Math.max(1000,deadline-Date.now()));
+    await new Promise(resolve=>setTimeout(resolve,400));
+  }
+  const error=new Error("Новая вкладка Edge не появилась или не завершила загрузку. "+(lastError?String(lastError.message||lastError):""));
+  error.code="EDGE_NAVIGATION_TIMEOUT";
+  error.details={expectedUrl,timeoutMs};
   throw error;
 }
 
@@ -1091,7 +1134,8 @@ async function openBrowserUrl(input) {
   if(!target)throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
   activeBrowserTargetId=target.id;
   await edgeEvaluate(target,"location.href = "+JSON.stringify(parsed.href));
-  return {success:true,url:parsed.href,message:"Открыта ссылка в активной вкладке Edge Cosmos. Новая вкладка не создавалась."};
+  const loaded=await waitForBrowserNavigation(target.id,target.url,parsed.href);
+  return {success:true,url:loaded.url,title:loaded.title,readyState:loaded.readyState,message:"Ссылка открыта; Edge подтвердил готовность документа. Новая вкладка не создавалась."};
 }
 
 async function listBrowserTabs() {
@@ -1111,7 +1155,8 @@ async function openBrowserTab(input) {
   const target = await response.json().catch(() => ({}));
   if (!response.ok || !target.id) throw new Error("Edge не смог открыть новую вкладку: HTTP " + response.status);
   activeBrowserTargetId = target.id;
-  return { success: true, id: target.id, title: target.title || "", url: target.url || targetUrl, message: "Открыта новая вкладка Edge." };
+  const loaded=await waitForBrowserNavigation(target.id,"about:blank",targetUrl);
+  return { success: true, id: target.id, title: loaded.title, url: loaded.url, readyState: loaded.readyState, message: "Новая вкладка открыта; готовность документа проверена." };
 }
 
 async function switchBrowserTab(targetId) {
@@ -1927,6 +1972,29 @@ function normalizeTranscript(input) {
   }, ...rest];
 }
 
+function compactTranscript(input) {
+  const normalized=normalizeTranscript(input);
+  const system=normalized[0];
+  const rest=normalized.slice(1);
+  const selected=[];
+  let chars=JSON.stringify(system).length;
+  for(let i=rest.length-1;i>=0;i--){
+    const message=rest[i];
+    const size=JSON.stringify(message).length;
+    if(selected.length>=MAX_TRANSCRIPT_MESSAGES||chars+size>MAX_TRANSCRIPT_CHARS){
+      if(selected.length===0&&typeof message.content==="string"){
+        const room=Math.max(1000,MAX_TRANSCRIPT_CHARS-chars-500);
+        selected.unshift({...message,content:message.content.slice(-room)});
+      }
+      break;
+    }
+    selected.unshift(message);
+    chars+=size;
+  }
+  while(selected.length&&["tool","function"].includes(selected[0].role))selected.shift();
+  return [system,...selected];
+}
+
 function fallbackFromTrace(actions) {
   if (!actions.length) return "Задача не завершена: модель достигла лимита шагов, подтверждённых действий нет.";
   const lines = actions.map((action, index) =>
@@ -2101,7 +2169,7 @@ async function runAssistantTurn(messages, options = {}) {
     let data;
     const modelStartedAt = Date.now();
     try {
-      data = await requestProvider(normalizeTranscript(state.transcript), true);
+      data = await requestProvider(compactTranscript(state.transcript), true);
     } catch (error) {
       state.stopReason = "Ошибка запроса к модели: " + String(error.message || error).slice(0, 500);
       addDiagnosticLog("model_request_error", { round: state.modelRounds, error: state.stopReason });
@@ -2165,7 +2233,7 @@ async function runAssistantTurn(messages, options = {}) {
     }
   }
 
-  const finalTranscript = normalizeTranscript(state.transcript);
+  const finalTranscript = compactTranscript(state.transcript);
   if (state.stopReason) {
     finalTranscript.push({
       role: "user",
