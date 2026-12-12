@@ -345,7 +345,7 @@ async function loadJournal(){
  try{
   const d=await api("/api/assistant/logs");
   const entries=d.entries||[];
-  const totals=entries.filter(x=>x.type==="model_usage"||x.type==="model_final_usage"||x.type==="vision_usage").reduce((a,x)=>{const u=x.usage||x.model_usage||{};return {prompt:a.prompt+Number(x.promptTokens??x.prompt_tokens??u.prompt_tokens??u.promptTokens??0),completion:a.completion+Number(x.completionTokens??x.completion_tokens??u.completion_tokens??u.completionTokens??0),total:a.total+Number(x.totalTokens??x.total_tokens??u.total_tokens??u.totalTokens??0)}},{prompt:0,completion:0,total:0});
+  const totals=entries.filter(x=>x.type==="model_usage"||x.type==="model_final_usage"||x.type==="vision_usage").reduce((a,x)=>{const u=x.usage||x.model_usage||x.token_usage||{};const num=(...values)=>{for(const v of values){const n=Number(v);if(v!==null&&v!==""&&Number.isFinite(n)&&n>=0)return n}return 0};const prompt=num(x.promptTokens,x.prompt_tokens,x.input_tokens,u.prompt_tokens,u.promptTokens,u.input_tokens,u.inputTokens);const completion=num(x.completionTokens,x.completion_tokens,x.output_tokens,u.completion_tokens,u.completionTokens,u.output_tokens,u.outputTokens);const total=num(x.totalTokens,x.total_tokens,u.total_tokens,u.totalTokens)||prompt+completion;return {prompt:a.prompt+prompt,completion:a.completion+completion,total:a.total+total}},{prompt:0,completion:0,total:0});
   const balanceText=d.balance?.available?"Баланс: "+(d.balance.entries||[]).map(x=>String(x.usage||"Пакет")+": "+String(x.value)).join(", "): (d.balance?.message||"Баланс не получен");
   summary.textContent="Записей: "+entries.length+" · Токены: "+totals.total+" (вход: "+totals.prompt+", выход: "+totals.completion+") · "+balanceText;
   box.textContent="";
