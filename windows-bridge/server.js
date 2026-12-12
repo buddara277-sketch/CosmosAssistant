@@ -1549,37 +1549,61 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "POST" && url.pathname === "/api/assistant/vision") {
-      if (modelConfig.provider !== "gigachat") return send(res, 400, { error: "Анализ изображений сейчас поддерживается через подключённый GigaChat." });
+      if (modelConfig.provider !== "gigachat") return send(res, 400, { error: "Анализ вложений сейчас поддерживается через подключённый GigaChat." });
       if (!modelConfig.apiKey) return send(res, 400, { error: "Сначала подключи GigaChat в настройках." });
-      const body = await readJson(req, 22 * 1024 * 1024);
-      const mime = String(body.mime || "").toLowerCase();
-      if (!["image/jpeg", "image/png", "image/tiff", "image/bmp"].includes(mime)) return send(res, 400, { error: "Поддерживаются JPG, PNG, TIFF и BMP." });
-      const base64 = String(body.base64 || "").replace(/^data:[^;]+;base64,/, "");
-      if (!base64 || base64.length > 21 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return send(res, 400, { error: "Некорректное изображение или слишком большой файл." });
-      const bytes = Buffer.from(base64, "base64");
-      if (!bytes.length || bytes.length > 15 * 1024 * 1024) return send(res, 413, { error: "Размер изображения должен быть не больше 15 МБ." });
-      const prompt = String(body.prompt || "Проанализируй изображение подробно.").trim().slice(0, 12000);
+      const body = await readJson(req, 55 * 1024 * 1024);
+      const attachments = Array.isArray(body.attachments) ? body.attachments : (body.base64 ? [{ name: body.name, mime: body.mime, base64: body.base64 }] : []);
+      if (!attachments.length || attachments.length > 10) return send(res, 400, { error: "Прикрепи от 1 до 10 файлов." });
+      const allowedMime = new Set([
+        "image/jpeg", "image/png", "image/tiff", "image/bmp",
+        "application/pdf", "text/plain", "text/csv", "text/markdown",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+      ]);
+      let totalBytes = 0;
+      const uploadedIds = [];
+      const attachmentInfo = [];
       const authorization = await providerAuthorization("gigachat");
-      const form = new FormData();
-      form.append("file", new Blob([bytes], { type: mime }), String(body.name || "image").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100));
-      form.append("purpose", "general");
-      const uploadStarted = Date.now();
-      const uploadResponse = await fetch(providerUrl("gigachat", "/files"), { method: "POST", headers: { Authorization: authorization }, body: form, signal: AbortSignal.timeout(90000) });
-      const uploaded = await uploadResponse.json().catch(() => ({}));
-      if (!uploadResponse.ok || !uploaded.id) throw new Error(uploaded.message || uploaded.error?.message || ("Не удалось загрузить изображение в GigaChat: HTTP " + uploadResponse.status));
-      addDiagnosticLog("vision_upload", { fileId: uploaded.id, bytes: bytes.length, mime, durationMs: Date.now() - uploadStarted });
-      const analysisStarted = Date.now();
-      const response = await fetch(providerUrl("gigachat", "/chat/completions"), {
-        method: "POST",
-        headers: { Authorization: authorization, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: modelConfig.model, messages: [{ role: "user", content: prompt, attachments: [uploaded.id] }], temperature: 0.2, stream: false }),
-        signal: AbortSignal.timeout(120000)
+      for (const item of attachments) {
+        const mime = String(item.mime || "").toLowerCase();
+        if (!allowedMime.has(mime)) return send(res, 400, { error: "Формат файла не поддерживается: " + String(item.name || "без имени") });
+        const base64 = String(item.base64 || "").replace(/^data:[^;]+;base64,/, "");
+        if (!base64 || base64.length > 21 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return send(res, 400, { error: "Некорректный файл или слишком большой файл: " + String(item.name || "без имени") });
+        const bytes = Buffer.from(base64, "base64");
+        if (!bytes.length || bytes.length > 15 * 1024 * 1024) return send(res, 413, { error: "Размер каждого файла не должен превышать 15 МБ." });
+        totalBytes += bytes.length;
+        if (totalBytes > 35 * 1024 * 1024) return send(res, 413, { error: "Общий размер вложений не должен превышать 35 МБ." });
+        const safeName = path.basename(String(item.name || "attachment")).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100) || "attachment";
+        const form = new FormData();
+        form.append("file", new Blob([bytes], { type: mime }), safeName);
+        form.append("purpose", "general");
+        const uploadStarted = Date.now();
+        const uploadResponse = await fetch(providerUrl("gigachat", "/files"), {
+          method: "POST", headers: { Authorization: authorization }, body: form, signal: AbortSignal.timeout(90000)
+        });
+        const uploaded = await uploadResponse.json().catch(() => ({}));
+        if (!uploadResponse.ok || !uploaded.id) throw new Error(uploaded.message || uploaded.error?.message || ("Не удалось загрузить файл " + safeName + ": HTTP " + uploadResponse.status));
+        uploadedIds.push(uploaded.id);
+        attachmentInfo.push({ name: safeName, mime, bytes: bytes.length });
+        addDiagnosticLog("vision_upload", { fileId: uploaded.id, file: safeName, bytes: bytes.length, mime, durationMs: Date.now() - uploadStarted });
+      }
+      const prompt = String(body.prompt || "Проанализируй прикреплённые файлы и сравни их.").trim().slice(0, 12000);
+      const system = [
+        "Ты анализируешь несколько вложений, переданных пользователем. Рассматривай их совместно, сопоставляй объекты, различия, сходства, детали и содержимое документов. Указывай имя файла, когда ссылаешься на него.",
+        "Если пользователь просит создать одну новую картинку на основе двух или нескольких прикреплённых фотографий, сначала внимательно проанализируй изображения, затем сформируй точное описание единой композиции и используй доступную функцию генерации изображений text2image. Не утверждай, что исходные пиксели были напрямую отредактированы или объединены, если генератор выполняет генерацию по текстовому описанию.",
+        "Не выполняй действия с файлами и внешними сервисами, если пользователь прямо этого не просил. Не выдумывай содержимое вложений."
+      ].join("\n\n");
+      const started = Date.now();
+      const result = await runAssistantTurn([
+        { role: "system", content: system },
+        { role: "user", content: prompt, attachments: uploadedIds }
+      ]);
+      addDiagnosticLog("vision_multi_complete", {
+        count: attachmentInfo.length, totalBytes, durationMs: Date.now() - started,
+        files: attachmentInfo.map(x => ({ name: x.name, mime: x.mime, bytes: x.bytes }))
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error?.message || data.message || ("GigaChat Vision вернул HTTP " + response.status));
-      const usage = data.usage || {};
-      addDiagnosticLog("vision_usage", { model: data.model || modelConfig.model, provider: "gigachat", durationMs: Date.now() - analysisStarted, promptTokens: Number(usage.prompt_tokens || 0), completionTokens: Number(usage.completion_tokens || 0), totalTokens: Number(usage.total_tokens || 0) });
-      return send(res, 200, { text: data.choices?.[0]?.message?.content || "Модель не вернула текстовый анализ.", model: data.model || modelConfig.model, provider: "gigachat", usage });
+      return send(res, 200, { ...result, attachments: attachmentInfo });
     }
     if (req.method === "POST" && url.pathname === "/api/assistant/confirm") {
       const body = await readJson(req, 30000);
