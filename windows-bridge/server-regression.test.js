@@ -611,5 +611,5 @@ test("image generation capability instructions match the active provider",()=>{
 
 test("saving a generated image records a copy without incrementing generated-image count",()=>{
  assert.match(source,/name:path\.basename\(toolData\.path\),generated:false,savedToTarget:true/);
- assert.match(source,/images\.generated:imageItems\.filter\(x=>x\.generated===true\)\.length/);
+ assert.match(source,/images:\{generated:imageItems\.filter\(x=>x\.generated===true\)\.length/);
 });
