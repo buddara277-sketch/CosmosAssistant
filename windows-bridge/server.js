@@ -35,6 +35,7 @@ const DIAGNOSTIC_LOG_LIMIT = 500;
 const diagnosticLogs = [];
 const DIAGNOSTIC_LOG_FILE = path.join(DATA_DIR, "diagnostics.jsonl");
 const pendingConfirmations = new Map();
+const resumableTasks = new Map();
 function safeLogValue(value, key = "") {
   if (/token|password|secret|cookie|authorization|api.?key/i.test(key)) return "[скрыто]";
   if (value == null || typeof value === "number" || typeof value === "boolean") return value;
@@ -1622,6 +1623,24 @@ async function runAssistantTurn(messages, options = {}) {
     content: "[Завершение задачи] Бюджет инструментов исчерпан или выполнение остановлено защитой. Сформируй итог только из полученных результатов. Перечисли подтверждённо выполненные действия, отдельно укажи ошибки и незавершённые шаги. Не вызывай инструменты и не утверждай, что непроверенное действие выполнено."
   });
 
+  let continuationId = null;
+  if (state.toolCallsUsed >= state.toolBudget && !state.stopReason && state.toolBudget < MAX_TOOL_BUDGET) {
+    continuationId = crypto.randomUUID();
+    resumableTasks.set(continuationId, {
+      createdAt: Date.now(),
+      state: {
+        ...state,
+        transcript: state.transcript.slice(),
+        actions: state.actions.slice(),
+        files: state.files.slice(),
+        repeatedFailures: new Map(state.repeatedFailures)
+      }
+    });
+    for (const [oldId, task] of resumableTasks) {
+      if (Date.now() - task.createdAt > 15 * 60 * 1000) resumableTasks.delete(oldId);
+    }
+  }
+
   try {
     const finalStartedAt = Date.now();
     const finalData = await requestProvider(finalTranscript, false);
@@ -1646,7 +1665,8 @@ async function runAssistantTurn(messages, options = {}) {
       model: finalData.model || modelConfig.model, usage: state.totalUsage,
       provider: modelConfig.provider, actions: state.actions,
       limitReached: state.toolCallsUsed >= state.toolBudget,
-      toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget
+      toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget,
+      continuationId
     };
   } catch (error) {
     addDiagnosticLog("model_final_error", { error: String(error.message || error).slice(0, 500) });
@@ -1656,6 +1676,7 @@ async function runAssistantTurn(messages, options = {}) {
       provider: modelConfig.provider, actions: state.actions,
       limitReached: state.toolCallsUsed >= state.toolBudget,
       toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget,
+      continuationId,
       finalModelCallFailed: true
     };
   }
@@ -1771,6 +1792,22 @@ const server = http.createServer(async (req, res) => {
       });
       return send(res, 200, { ...result, attachments: attachmentInfo });
     }
+    if (req.method === "POST" && url.pathname === "/api/assistant/extend") {
+      const body = await readJson(req, 4000);
+      const id = String(body.id || "");
+      const saved = resumableTasks.get(id);
+      if (!saved) return send(res, 404, { error: "Задача для продолжения не найдена или уже использована." });
+      if (Date.now() - saved.createdAt > 15 * 60 * 1000) {
+        resumableTasks.delete(id);
+        return send(res, 410, { error: "Время продолжения задачи истекло. Отправь запрос заново." });
+      }
+      resumableTasks.delete(id);
+      const state = saved.state;
+      const increment = Math.max(10, Math.min(50, Math.floor(Number(body.additional) || 25)));
+      state.toolBudget = Math.min(MAX_TOOL_BUDGET, state.toolBudget + increment);
+      addDiagnosticLog("tool_budget_extended", { toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget });
+      return send(res, 200, await runAssistantTurn([], { state }));
+    }
     if (req.method === "POST" && url.pathname === "/api/assistant/confirm") {
       const body = await readJson(req, 30000);
       const id = String(body.id || "");
@@ -1785,6 +1822,14 @@ const server = http.createServer(async (req, res) => {
       if (body.decision !== "confirm" && body.decision !== "cancel") return send(res, 400, { error: "Некорректное решение подтверждения." });
       if (body.decision === "cancel") {
         addDiagnosticLog("confirmation_cancelled", { tool: pending.name, confirmationId: id });
+        if (pending.resumeState) {
+          const continuation = await runAssistantTurn([], {
+            state: pending.resumeState,
+            completedCall: { item: pending.item, result: { ok: false, error: "Пользователь отменил действие.", code: "USER_CANCELLED" } },
+            pendingCalls: pending.remainingCalls || []
+          });
+          return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено. Исходная задача продолжена без него.", continuation });
+        }
         return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
       }
       if (!["click_browser_ref", "click_browser_element", "send_telegram_message"].includes(pending.name)) {
@@ -1953,7 +1998,7 @@ const server = http.createServer(async (req, res) => {
         const role = ["system", "user", "assistant"].includes(m.role) ? m.role : "user";
         return { role, content: String(m.content || "").slice(0, 15000), ...(typeof m.functions_state_id === "string" ? { functions_state_id: m.functions_state_id.slice(0, 100) } : {}) };
       });
-      const result = await runAssistantTurn(safeMessages);
+      const result = await runAssistantTurn(safeMessages, { toolBudget: body.toolBudget });
       return send(res, 200, result);
     }
     return send(res, 404, { error: "Маршрут не найден." });
