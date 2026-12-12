@@ -634,10 +634,16 @@ test("Edge launch records process startup and CDP failure diagnostics",()=>{
   assert.match(open,/edge_launch_cdp_failed/);
   assert.match(open,/getEdgeRecoveryContext\(null\)/);
 });
-test("unavailable Edge CDP reports the native connection failure",()=>{
-  const edge=extractFunction("edgeTargets",true);
-  assert.match(edge,/edge_cdp_unreachable/);
-  assert.match(edge,/nativeCode/);
-  assert.match(edge,/lastError/);
-  assert.doesNotMatch(edge,/Открой сайт через Cosmos Assistant для повторного подключения/);
+test("CDP diagnostics preserve nested native errors such as ECONNREFUSED",()=>{
+  const helper=vm.runInNewContext("("+extractFunction("getErrorCauseChain")+")");
+  const result=helper({name:"TypeError",message:"fetch failed",cause:{name:"Error",code:"ECONNREFUSED",message:"connect ECONNREFUSED 127.0.0.1:9222"}});
+  assert.equal(result.nativeCode,"ECONNREFUSED");
+  assert.equal(result.chain.length,2);
+  assert.match(source,/Порт 9222 отклонил соединение \(ECONNREFUSED\)/);
+  assert.match(source,/errorChain: causeInfo\.chain/);
+});
+test("waitForNewBrowserTarget does not disguise a dead CDP connection as navigation timeout",()=>{
+  const wait=extractFunction("waitForNewBrowserTarget",true);
+  assert.match(wait,/error\?\.code===\"EDGE_CONNECTION_TIMEOUT\"\) throw error/);
+  assert.match(wait,/EDGE_NAVIGATION_TIMEOUT/);
 });
