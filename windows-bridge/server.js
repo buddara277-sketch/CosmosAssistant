@@ -2219,7 +2219,6 @@ function recordConfirmedAction(state,name,result) {
   if(state.consecutiveFailureCount>=3)state.stopReason="Остановка повторов: подтверждённый инструмент "+name+" вернул одну и ту же ошибку "+code+" три раза подряд. Этот путь заблокирован до следующего запроса.";
 }
 
-function appendToolResult(state, item, result) {
 async function buildServerSummary(state,images=[]) {
  const actions=Array.isArray(state&&state.actions)?state.actions:[];
  const fileActions=actions.filter(a=>["create_or_edit_document","create_presentation","create_spreadsheet","write_project_file","show_text_in_notepad"].includes(a.name));
@@ -2228,6 +2227,8 @@ async function buildServerSummary(state,images=[]) {
  const sent=actions.filter(a=>a.name==="send_telegram_message");const imageItems=[...(Array.isArray(state&&state.images)?state.images:[]),...(Array.isArray(images)?images.map(x=>({...x,generated:true,verified:false})):[])];
  return {toolCalls:{total:Number(state&&state.toolCallsUsed||0),successes:actions.filter(a=>a.ok===true).length,errors:actions.filter(a=>a.ok===false).length},files:{calls:fileActions.length,successfulCalls:fileActions.filter(a=>a.ok===true).length,verified:checks.filter(x=>x.verified).length,unverified:checks.filter(x=>!x.verified).length,items:checks},changed:{status:"не подтверждено"},deleted:{status:"не подтверждено"},sent:{calls:sent.length,successfulCalls:sent.filter(a=>a.ok===true).length,status:sent.length?"ответ инструмента получен":"нет подтверждённых отправок"},images:{generated:imageItems.filter(x=>x.generated===true).length,saved:imageItems.filter(x=>x.verified===true).length,verified:imageItems.filter(x=>x.verified===true).length,items:imageItems},budget:{used:Number(state&&state.toolCallsUsed||0),limit:Number(state&&state.toolBudget||0),extensions:Number(state&&state.budgetExtensions||0)},evidencePolicy:"Вызов, ответ инструмента и независимая проверка учитываются отдельно; отсутствие доказательства помечается как не подтверждено."};
 }
+
+function appendToolResult(state, item, result) {
 
   const content = JSON.stringify(result);
   if (item.modern) {
