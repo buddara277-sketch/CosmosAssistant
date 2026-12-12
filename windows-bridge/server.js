@@ -133,6 +133,7 @@ function searchRoots() {
     path.join(os.homedir(), "Documents"),
     path.join(os.homedir(), "Downloads"),
     path.join(DATA_DIR, "downloads"),
+    path.join(DATA_DIR, "screenshots"),
     ...customRoots,
     "D:\\Ai проекты"
   ];
@@ -157,6 +158,7 @@ function safePath(input) {
   if (typeof input !== "string" || !path.isAbsolute(input)) throw new Error("Укажите абсолютный путь.");
   return path.resolve(input);
 }
+function psQuote(value) { return "'" + String(value).replace(/'/g, "''") + "'"; }
 
 function isSafeWorkingRoot(input) {
   let real;
@@ -217,7 +219,7 @@ function runPowerShell(script, cwd, confirmed = false) {
   if (blocked.test(source)) throw new Error("Сценарий содержит сетевую операцию или обращение к хранилищу секретов, которое Bridge блокирует.");
   const risky = /(?:Remove-Item|\bdel\b|\berase\b|\brmdir\b|\bFormat-Volume\b|\bClear-Disk\b|Stop-Computer|Restart-Computer|\bshutdown\b|reg\s+(?:add|delete)|Set-ExecutionPolicy|Set-MpPreference|Add-MpPreference|Disable-(?:Service|NetAdapter|ComputerRestore)|Stop-Service|Set-Service|Stop-Process|taskkill|Set-ItemProperty|Clear-Content|Set-Content|Move-Item|Rename-Item)/i.test(source);
   if (risky && confirmed !== true) throw new Error("Сценарий может удалять, перезаписывать или менять настройки Windows и требует отдельного подтверждения.");
-  const wrapper = "$ErrorActionPreference='Stop'; Set-Location -LiteralPath " + JSON.stringify(working) + "; " + source;
+  const wrapper = "$ErrorActionPreference='Stop'; Set-Location -LiteralPath " + psQuote(working) + "; " + source;
   const result = spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-Command", wrapper], { cwd: working, encoding: "utf8", timeout: 60000, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
   if (result.error) throw result.error;
   const stdout = String(result.stdout || "").slice(0, MAX_TOOL_TEXT), stderr = String(result.stderr || "").slice(0, 4000);
@@ -235,7 +237,8 @@ function setClipboardText(value) {
   if (process.platform !== "win32") throw new Error("Буфер обмена доступен только в Windows.");
   const textValue = String(value == null ? "" : value);
   if (textValue.length > MAX_TOOL_TEXT) throw new Error("Текст буфера обмена превышает 12000 символов.");
-  const encoded = Buffer.from("Set-Clipboard -Value " + JSON.stringify(textValue), "utf16le").toString("base64");
+  const value64 = Buffer.from(textValue, "utf8").toString("base64");
+  const encoded = Buffer.from("$v=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + value64 + "')); Set-Clipboard -Value $v", "utf16le").toString("base64");
   const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-EncodedCommand", encoded], { encoding: "utf8", timeout: 10000, windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось записать буфер обмена.").trim());
@@ -267,7 +270,8 @@ function sendKeyboardInput(keys, confirmed = false) {
   if (!value || value.length > 120 || !/^[A-Za-z0-9{}+^%~()\[\] _.-]+$/.test(value)) throw new Error("Недопустимая комбинация клавиш.");
   const risky = /(?:%\{F4\}|\^w|\^q|\{DELETE\}|\{BACKSPACE\}|\^\+s)/i.test(value);
   if (risky && confirmed !== true) throw new Error("Эта комбинация может закрыть окно или изменить/удалить данные и требует подтверждения.");
-  const encoded = Buffer.from("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait(" + JSON.stringify(value) + ")", "utf16le").toString("base64");
+  const value64 = Buffer.from(value, "utf8").toString("base64");
+  const encoded = Buffer.from("Add-Type -AssemblyName System.Windows.Forms; $k=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + value64 + "')); [System.Windows.Forms.SendKeys]::SendWait($k)", "utf16le").toString("base64");
   const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-EncodedCommand", encoded], { encoding: "utf8", timeout: 10000, windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось отправить клавиши.").trim());
@@ -279,7 +283,8 @@ function clickScreenPoint(x, y, button = "left", description = "", confirmed = f
   if (!Number.isInteger(px) || !Number.isInteger(py) || px < 0 || py < 0 || px > 10000 || py > 10000) throw new Error("Координаты мыши должны быть целыми неотрицательными числами.");
   if (!["left", "right", "middle"].includes(button)) throw new Error("Разрешены кнопки left, right и middle.");
   if (/(отправ|оплат|купить|удал|публиков|отклик|подтверд|send|pay|buy|delete|publish|submit)/i.test(String(description)) && confirmed !== true) throw new Error("Клик по потенциально необратимому элементу требует подтверждения.");
-  const script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class CosmosMouse { [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X,int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra); }'; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $x=" + px + "; $y=" + py + "; if($x -ge $b.Width -or $y -ge $b.Height){throw 'Координаты за пределами экрана'}; [CosmosMouse]::SetCursorPos($x,$y) | Out-Null; $down=@{left=2;right=8;middle=32}['" + button + "']; $up=@{left=4;right=16;middle=64}['" + button + "']; [CosmosMouse]::mouse_event($down,0,0,0,[UIntPtr]::Zero); [CosmosMouse]::mouse_event($up,0,0,0,[UIntPtr]::Zero)";
+  const flags = { left: [2, 4], right: [8, 16], middle: [32, 64] }[button];
+  const script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class CosmosMouse { [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X,int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra); }'; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $x=" + px + "; $y=" + py + "; if($x -ge $b.Width -or $y -ge $b.Height){throw 'Координаты за пределами экрана'}; [CosmosMouse]::SetCursorPos($x,$y) | Out-Null; [CosmosMouse]::mouse_event(" + flags[0] + ",0,0,0,[UIntPtr]::Zero); [CosmosMouse]::mouse_event(" + flags[1] + ",0,0,0,[UIntPtr]::Zero)";
   const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8", timeout: 10000, windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось выполнить клик мышью.").trim());
@@ -290,7 +295,7 @@ function captureScreen() {
   if (process.platform !== "win32") throw new Error("Снимок экрана доступен только в Windows.");
   const directory = path.join(DATA_DIR, "screenshots"); fs.mkdirSync(directory, { recursive: true });
   const target = path.join(directory, "screen-" + crypto.randomUUID() + ".png");
-  const script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap($b.Width,$b.Height); $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save(" + JSON.stringify(target) + ",[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $i.Dispose(); [Console]::WriteLine(" + JSON.stringify(target) + ")";
+  const script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap($b.Width,$b.Height); $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save(" + psQuote(target) + ",[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $i.Dispose(); [Console]::WriteLine(" + psQuote(target) + ")";
   const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8", timeout: 30000, windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось сделать снимок экрана.").trim());
@@ -1745,7 +1750,7 @@ async function runAssistantTurn(messages, options = {}) {
         }
         state.actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
         addDiagnosticLog("tool_success", { tool: callName, durationMs: Date.now() - toolStartedAt, toolCallNumber: state.toolCallsUsed, summary: toolData?.message || callName, result: toolData });
-        if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad"].includes(callName) && toolData?.path) {
+        if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad", "capture_screen"].includes(callName) && toolData?.path) {
           state.files.push({ path: toolData.path, name: path.basename(toolData.path) });
         }
       } catch (error) {
