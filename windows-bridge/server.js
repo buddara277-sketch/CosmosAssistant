@@ -507,7 +507,8 @@ const LOCAL_FUNCTIONS = [
   { name: "list_edge_profiles", description: "Показать имена доступных профилей Microsoft Edge без чтения паролей, cookie или токенов. Используй, когда пользователь просит работать в уже авторизованной сессии своего браузера.", parameters: { type: "object", properties: {} } },
   { name: "select_edge_profile", description: "Выбрать профиль Microsoft Edge по directory из list_edge_profiles. Перед выбором убедись, что пользователь явно разрешил работу в своём профиле; обычные окна Edge должны быть закрыты.", parameters: { type: "object", properties: { directory: { type: "string", description: "Точное поле directory из list_edge_profiles; например Default" } }, required: ["directory"] } },
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
-  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Проверяет сигнатуру, видимость и перекрытие в точке клика; после изменения DOM нужен новый снапшот. Для рискованных действий нужно подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
+  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Проверяет сигнатуру, видимость и перекрытие в точке клика; безопасно восстанавливает только уникальный STALE_REF на той же вкладке и странице. Для рискованных действий нужно подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
+  { name: "dismiss_browser_overlay", description: "Закрыть оверлей после CLICK_BLOCKED. Передавай только overlaySelector из blocker.overlay.selector в диагностике. Использует единственную явную кнопку закрытия или Escape и проверяет, что слой исчез.", parameters: { type: "object", properties: { site: { type: "string" }, overlaySelector: { type: "string" } }, required: ["site", "overlaySelector"] } },
   { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего снапшота и проверить значение чтением обратно.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
   { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" } }, required: ["site", "key"] } },
   { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на публичных сайтах и на локальном Cosmos Bridge по точному адресу localhost:47821.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
@@ -1012,7 +1013,7 @@ async function getBrowserSnapshot(site) {
   };
 }
 async function attachFreshSnapshot(site,error) {
-  if (!["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED"].includes(error.code)) return error;
+  if (!["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED","OVERLAY_STILL_PRESENT"].includes(error.code)) return error;
   try {
     const fresh = await getBrowserSnapshot(site || "current");
     error.details = {
@@ -1035,7 +1036,7 @@ function getSnapshotEntry(snapshotId,ref,target){
     const error=new Error("SNAPSHOT_EXPIRED: снапшот отсутствует или устарел. Создай новый.");
     error.code="SNAPSHOT_EXPIRED";error.details={...base,storedSnapshotIds:Array.from(browserSnapshots.keys()).slice(-8)};throw error;
   }
-  if(snap.targetId!==target.id||snap.url!==target.url){
+  if(snap.targetId!==target.id||!sameBrowserPageIdentity(snap.url,target.url)){
     const error=new Error("SNAPSHOT_STALE: вкладка изменилась. Создай новый снапшот.");
     error.code="SNAPSHOT_STALE";error.details={...base,storedTargetId:snap.targetId,storedUrl:snap.url};throw error;
   }
@@ -1046,40 +1047,210 @@ function getSnapshotEntry(snapshotId,ref,target){
   }
   return item;
 }
+
+function sameBrowserPageIdentity(leftUrl,rightUrl){
+  try{
+    const left=new URL(leftUrl),right=new URL(rightUrl);
+    return left.origin===right.origin&&left.pathname===right.pathname;
+  }catch{return false;}
+}
+function rankStaleBrowserRef(oldEntry,candidates){
+  if(!oldEntry||!Array.isArray(candidates))return null;
+  const norm=value=>String(value||"").replace(/\s+/g," ").trim().toLocaleLowerCase();
+  const oldText=norm(oldEntry.text),oldAria=norm(oldEntry.ariaLabel),oldTitle=norm(oldEntry.title);
+  const oldName=norm(oldEntry.name),oldPlaceholder=norm(oldEntry.placeholder),oldRole=norm(oldEntry.role),oldTag=norm(oldEntry.tag);
+  if(!oldText&&!oldAria)return null;
+  const exactText=candidates.filter(item=>oldText&&norm(item.text)===oldText);
+  const exactAria=candidates.filter(item=>oldAria&&norm(item.ariaLabel)===oldAria);
+  if(exactText.length>1||exactAria.length>1)return null;
+  const scored=candidates.map(element=>{
+    const text=norm(element.text),aria=norm(element.ariaLabel);
+    const exactName=(!!oldText&&text===oldText)||(!!oldAria&&aria===oldAria);
+    let score=0;
+    if(oldTag&&norm(element.tag)===oldTag)score+=3;
+    if(oldRole&&norm(element.role)===oldRole)score+=3;
+    if(oldName&&norm(element.name)===oldName)score+=2;
+    if(oldTitle&&norm(element.title)===oldTitle)score+=2;
+    if(oldPlaceholder&&norm(element.placeholder)===oldPlaceholder)score+=2;
+    if(oldText&&text===oldText)score+=100;
+    if(oldAria&&aria===oldAria)score+=100;
+    return {element,score,exactName};
+  }).filter(item=>item.score>0).sort((a,b)=>b.score-a.score);
+  const top=scored[0],second=scored[1];
+  if(!top||!top.exactName)return null;
+  if(second&&top.score-second.score<3)return null;
+  return {element:top.element,score:top.score,matchedBy:{
+    text:!!oldText&&norm(top.element.text)===oldText,
+    ariaLabel:!!oldAria&&norm(top.element.ariaLabel)===oldAria
+  }};
+}
+function browserOverlaySelectorInPage(blocker,x,y){
+  if(!blocker||!blocker.parentElement)return null;
+  const ancestors=[];
+  for(let node=blocker;node&&node!==document.body&&ancestors.length<16;node=node.parentElement)ancestors.push(node);
+  const coversPoint=node=>{
+    const rect=node.getBoundingClientRect();
+    return rect.left<=x&&rect.right>=x&&rect.top<=y&&rect.bottom>=y;
+  };
+  const semanticSelector='[role="dialog"],[aria-modal="true"],[data-testid*="modal" i],[data-testid*="overlay" i],[data-testid*="lightbox" i],[class*="modal" i],[class*="overlay" i],[class*="lightbox" i]';
+  const semantic=ancestors.filter(node=>{try{return node.matches(semanticSelector)&&coversPoint(node);}catch{return false;}});
+  let root=semantic.length?semantic[semantic.length-1]:null;
+  let kind=root?"semantic":"";
+  if(!root){
+    const positioned=ancestors.filter(node=>{
+      const style=getComputedStyle(node),z=Number.parseInt(style.zIndex,10);
+      return (style.position==="fixed"||style.position==="absolute")&&coversPoint(node)&&style.pointerEvents!=="none"&&Number.isFinite(z)&&z>0;
+    });
+    if(positioned.length){root=positioned[positioned.length-1];kind="positioned";}
+  }
+  if(!root){root=blocker;kind="blocker";}
+  function selectorPath(element){
+    if(element.id)return "#"+CSS.escape(element.id);
+    const parts=[];let current=element;
+    while(current&&current.nodeType===1&&current!==document.documentElement){
+      let part=current.tagName.toLowerCase(),parent=current.parentElement;
+      if(current.id){part+="#"+CSS.escape(current.id);parts.unshift(part);break;}
+      if(parent){
+        const siblings=Array.from(parent.children).filter(child=>child.tagName===current.tagName);
+        if(siblings.length>1)part+=":nth-of-type("+(siblings.indexOf(current)+1)+")";
+      }
+      parts.unshift(part);current=parent;
+    }
+    return parts.join(">");
+  }
+  return {selector:selectorPath(root),kind};
+}
+function selectUniqueOverlayCloseCandidate(candidates){
+  return Array.isArray(candidates)&&candidates.length===1?candidates[0]:null;
+}
+async function overlayGone(target,overlaySelector,evaluate=edgeEvaluate,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+  for(let attempt=0;attempt<4;attempt++){
+    if(attempt>0)await sleep(350);
+    let check;
+    try{
+      check=await evaluate(target,"(function(sel){const ov=document.querySelector(sel);if(!ov||!ov.isConnected)return {gone:true};const r=ov.getBoundingClientRect(),s=getComputedStyle(ov);const visible=s.visibility!=='hidden'&&s.display!=='none'&&Number(s.opacity||1)>0&&r.width>0&&r.height>0;return {gone:!visible,visible,display:s.display,width:Math.round(r.width),height:Math.round(r.height)};})("+JSON.stringify(overlaySelector)+")");
+    }catch(error){return {gone:false,checkFailed:true,error:String(error&&error.message||error)};}
+    if(check&&(check.gone||!check.visible))return {gone:true,attempts:attempt+1};
+  }
+  return {gone:false,attempts:4};
+}
+
 async function clickBrowserRef(site,snapshotId,ref,confirmed){
-  const target=await activeSiteTarget(site||"current");
+  let target=await activeSiteTarget(site||"current");
   let entry;
-  try { entry=getSnapshotEntry(snapshotId,ref,target); }
-  catch(error) { throw await attachFreshSnapshot(site,error); }
-  const action=function(selector,signature,approved){
+  try{entry=getSnapshotEntry(snapshotId,ref,target);}
+  catch(error){throw await attachFreshSnapshot(site,error);}
+  const action=function(selector,signature,approved,overlayResolver){
     const el=document.querySelector(selector);
     if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
-    const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
+    const norm=value=>String(value||"").replace(/\s+/g," ").trim().slice(0,180);
     const rect=el.getBoundingClientRect();
     const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(rect.x),Math.round(rect.y),Math.round(rect.width),Math.round(rect.height)].join("|");
     if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура элемента изменилась. Создай новый снапшот."};
-    const s=getComputedStyle(el);
-    if(s.display==="none"||s.visibility==="hidden"||rect.width<=0||rect.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
+    const style=getComputedStyle(el);
+    if(style.display==="none"||style.visibility==="hidden"||rect.width<=0||rect.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
     const x=Math.max(0,Math.min(innerWidth-1,rect.left+rect.width/2)),y=Math.max(0,Math.min(innerHeight-1,rect.top+rect.height/2)),top=document.elementFromPoint(x,y);
-    if(!top||!(top===el||el.contains(top))){const blocker=top?{tag:top.tagName.toLowerCase(),role:top.getAttribute("role")||"",text:String(top.innerText||top.textContent||"").trim().slice(0,160),ariaLabel:top.getAttribute("aria-label")||"",className:String(top.className||"").slice(0,160),rect:(()=>{const r=top.getBoundingClientRect();return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)}})()}:null;return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом.",blocker};}
+    if(!top||!(top===el||el.contains(top))){
+      const blocker=top?{tag:top.tagName.toLowerCase(),role:top.getAttribute("role")||"",text:String(top.innerText||top.textContent||"").trim().slice(0,160),ariaLabel:top.getAttribute("aria-label")||"",className:String(top.className||"").slice(0,160),rect:(()=>{const r=top.getBoundingClientRect();return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)}})(),overlay:overlayResolver?overlayResolver(top,x,y):null}:null;
+      return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом.",blocker};
+    }
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
     if(risky&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
-    el.click();return {ok:true,message:"Нажат элемент по свежему ref: "+label.slice(0,160)};
+    el.click();return {ok:true,message:"Нажат элемент по ref: "+label.slice(0,160)};
   };
+  const runAction=async(actionTarget,item)=>edgeEvaluate(actionTarget,"("+action.toString()+")("+JSON.stringify(item.selector)+","+JSON.stringify(item.signature)+","+(confirmed===true?"true":"false")+",("+browserOverlaySelectorInPage.toString()+"))");
   let result;
-  try { result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+(confirmed===true?"true":"false")+")"); }
-  catch(error) { error.details={...(error.details||{}),snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector}; throw await attachFreshSnapshot(site,error); }
+  try{result=await runAction(target,entry);}
+  catch(error){error.details={...(error.details||{}),snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};throw await attachFreshSnapshot(site,error);}
+  let attemptedRemap=false,remappedSnapshotId=null,remappedFrom=null,remapMeta=null;
+  if(result&&!result.ok&&String(result.error||"").startsWith("STALE_REF")&&!attemptedRemap){
+    attemptedRemap=true;
+    const oldSnapshot=browserSnapshots.get(String(snapshotId||""));
+    try{
+      const fresh=await getBrowserSnapshot(site||"current");
+      const freshSnapshot=browserSnapshots.get(fresh.snapshotId);
+      const freshTarget=await activeSiteTarget(site||"current");
+      if(oldSnapshot&&freshSnapshot&&freshSnapshot.targetId===oldSnapshot.targetId&&freshTarget.id===oldSnapshot.targetId&&sameBrowserPageIdentity(oldSnapshot.url,freshSnapshot.url)&&sameBrowserPageIdentity(oldSnapshot.url,freshTarget.url)){
+        const match=rankStaleBrowserRef(entry,freshSnapshot.elements);
+        if(match){
+          const retryTarget=await activeSiteTarget(site||"current");
+          if(retryTarget.id===oldSnapshot.targetId&&sameBrowserPageIdentity(oldSnapshot.url,retryTarget.url)){
+            remappedFrom=String(ref||"");entry=match.element;remappedSnapshotId=fresh.snapshotId;remapMeta=match.matchedBy;
+            target=retryTarget;
+            result=await runAction(target,entry);
+          }
+        }
+      }
+    }catch(remapError){
+      remapMeta={rejected:true,reason:String(remapError&&remapError.message||remapError).slice(0,240)};
+    }
+  }
   if(!result||!result.ok){
     const message=result&&result.error||"Не удалось выполнить клик по ref.";
     const error=new Error(message);
     error.code=(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
-    error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector,...(result&&result.blocker?{blocker:result.blocker}:{})};
+    error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector,remapAttempted:attemptedRemap,remapAccepted:!!remappedSnapshotId,remap:remapMeta,...(result&&result.blocker?{blocker:result.blocker}:{})};
     throw await attachFreshSnapshot(site,error);
   }
   browserSnapshots.delete(snapshotId);
+  if(remappedSnapshotId)browserSnapshots.delete(remappedSnapshotId);
+  if(remappedSnapshotId)result.refUpdated={from:remappedFrom,to:entry.ref,matchedBy:remapMeta};
   return result;
 }
+
+
+async function dismissBrowserOverlay(site,overlaySelector){
+  const selector=String(overlaySelector||"").trim();
+  if(!selector||selector.length>1200)throw new Error("Передай overlaySelector из диагностики CLICK_BLOCKED.");
+  const target=await activeSiteTarget(site||"current");
+  const inspect=function(sel,chooseUnique){
+    const root=document.querySelector(sel);
+    if(!root||!root.isConnected)return {gone:true};
+    const visible=element=>{const style=getComputedStyle(element),rect=element.getBoundingClientRect();return style.display!=="none"&&style.visibility!=="hidden"&&Number(style.opacity||1)>0&&rect.width>0&&rect.height>0;};
+    if(!visible(root))return {gone:true};
+    const controls=[...root.querySelectorAll("button,[role='button'],input[type='button'],input[type='submit']")].filter(visible);
+    const closePattern=/^(закрыть|закрыть окно|close|dismiss|cancel|отмена)$/i;
+    const candidates=controls.filter(element=>{
+      const labels=[element.getAttribute("aria-label"),element.getAttribute("title"),element.getAttribute("data-testid"),element.innerText,element.value].map(value=>String(value||"").replace(/\s+/g," ").trim()).filter(Boolean);
+      return labels.some(value=>closePattern.test(value)||/(^|[-_ ])(close|dismiss)([-_ ]|$)/i.test(value));
+    });
+    const button=chooseUnique(candidates);
+    if(!button)return {ok:false,reason:"no-unique-close",candidateCount:candidates.length};
+    const rect=button.getBoundingClientRect(),x=Math.max(0,Math.min(innerWidth-1,rect.left+rect.width/2)),y=Math.max(0,Math.min(innerHeight-1,rect.top+rect.height/2)),top=document.elementFromPoint(x,y);
+    if(!top||!(top===button||button.contains(top)))return {ok:false,reason:"close-button-blocked",candidateCount:1};
+    button.click();
+    return {ok:true,method:"closeButton"};
+  };
+  let inspected;
+  try{inspected=await edgeEvaluate(target,"("+inspect.toString()+")("+JSON.stringify(selector)+",("+selectUniqueOverlayCloseCandidate.toString()+"))");}
+  catch(error){error.details={...(error.details||{}),overlaySelector:selector,targetId:target.id,targetUrl:target.url};throw error;}
+  if(inspected&&inspected.gone){
+    for(const [id,snapshot] of browserSnapshots){if(snapshot.targetId===target.id)browserSnapshots.delete(id);}
+    return {success:true,verified:true,method:"alreadyGone",message:"Оверлей уже отсутствует; состояние проверено."};
+  }
+  if(inspected&&inspected.ok){
+    const verdict=await overlayGone(target,selector);
+    if(!verdict.gone){
+      const error=new Error("OVERLAY_STILL_PRESENT: клик по кнопке закрытия выполнен, но исчезновение слоя не подтверждено.");
+      error.code="OVERLAY_STILL_PRESENT";error.details={overlaySelector:selector,targetId:target.id,targetUrl:target.url,method:"closeButton",verification:verdict};
+      throw await attachFreshSnapshot(site,error);
+    }
+    for(const [id,snapshot] of browserSnapshots){if(snapshot.targetId===target.id)browserSnapshots.delete(id);}
+    return {success:true,verified:true,method:"closeButton",message:"Оверлей закрыт; исчезновение подтверждено. Создай новый снапшот."};
+  }
+  await edgeCommand(target,"Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27,nativeVirtualKeyCode:27});
+  await edgeCommand(target,"Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27,nativeVirtualKeyCode:27});
+  const verdict=await overlayGone(target,selector);
+  if(!verdict.gone){
+    const error=new Error("OVERLAY_STILL_PRESENT: после Escape слой остался видимым или его исчезновение не удалось проверить.");
+    error.code="OVERLAY_STILL_PRESENT";error.details={overlaySelector:selector,targetId:target.id,targetUrl:target.url,method:"Escape",closeAttempt:inspected||null,verification:verdict};
+    throw await attachFreshSnapshot(site,error);
+  }
+  for(const [id,snapshot] of browserSnapshots){if(snapshot.targetId===target.id)browserSnapshots.delete(id);}
+  return {success:true,verified:true,method:"Escape",message:"Оверлей закрыт клавишей Escape; исчезновение подтверждено. Создай новый снапшот."};
+}
+
 async function typeBrowserRef(site,snapshotId,ref,value){
   const target=await activeSiteTarget(site||"current");
   let entry;
@@ -1338,7 +1509,7 @@ async function clickBrowserElement(site,text,confirmed) {
     throw error;
   }
   const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
-  const action=function(wanted,approved,expectedHref) {
+  const action=function(wanted,approved,expectedHref,overlayResolver) {
     const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),rect=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&rect.width>0&&rect.height>0;};
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
@@ -1351,14 +1522,14 @@ async function clickBrowserElement(site,text,confirmed) {
     if(ranked.length>1&&ranked[0].score===ranked[1].score){const describe=(item,index)=>{const el=item.el,rect=el.getBoundingClientRect(),parent=el.parentElement;let checkVisibility=null;try{checkVisibility=typeof el.checkVisibility==="function"?el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}):null;}catch{}return {ref:"recheck:"+index+":"+el.tagName.toLowerCase(),tag:el.tagName.toLowerCase(),text:String(el.innerText||el.textContent||el.value||"").trim().slice(0,160),role:el.getAttribute("role")||"",rect:{x:Math.round(rect.x),y:Math.round(rect.y),width:Math.round(rect.width),height:Math.round(rect.height)},checkVisibility,parent:parent?parent.tagName.toLowerCase()+(parent.id?"#"+parent.id:""):null,htmlSnippet:String(el.outerHTML||"").slice(0,200)};};const candidates=ranked.slice(0,12).map(describe),pairs=[];for(let i=0;i<ranked.length&&i<12;i++)for(let j=i+1;j<ranked.length&&j<12;j++){const a=ranked[i].el,b=ranked[j].el,relation=a.contains(b)?"a-contains-b":b.contains(a)?"b-contains-a":"independent";pairs.push({a:candidates[i].ref,b:candidates[j].ref,relation});}return {ok:false,error:"После повторной проверки найдено несколько элементов; нажатие отменено.",diagnostic:{error:"AMBIGUOUS",snapshotId:null,targetId:null,targetUrl:location.href,wanted:norm(wanted),candidates,pairs}};}
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
-    const rect=el.getBoundingClientRect(),x=Math.max(0,Math.min(innerWidth-1,rect.left+rect.width/2)),y=Math.max(0,Math.min(innerHeight-1,rect.top+rect.height/2)),top=document.elementFromPoint(x,y);if(!top||!(top===el||el.contains(top))){const blocker=top?{tag:top.tagName.toLowerCase(),role:top.getAttribute("role")||"",text:String(top.innerText||top.textContent||"").trim().slice(0,160),ariaLabel:top.getAttribute("aria-label")||"",className:String(top.className||"").slice(0,160)}:null;return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом.",blocker};}
+    const rect=el.getBoundingClientRect(),x=Math.max(0,Math.min(innerWidth-1,rect.left+rect.width/2)),y=Math.max(0,Math.min(innerHeight-1,rect.top+rect.height/2)),top=document.elementFromPoint(x,y);if(!top||!(top===el||el.contains(top))){const blocker=top?{tag:top.tagName.toLowerCase(),role:top.getAttribute("role")||"",text:String(top.innerText||top.textContent||"").trim().slice(0,160),ariaLabel:top.getAttribute("aria-label")||"",className:String(top.className||"").slice(0,160),overlay:overlayResolver?overlayResolver(top,x,y):null}:null;return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом.",blocker};}
     const risky=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|применить|подтверд|заказать|сохран|завершить|send|publish|delete|remove|buy|pay|checkout|apply|submit|confirm|save)/i.test(txt);
     const submit=el.matches("input[type='submit'],button[type='submit']");
     if((risky||submit)&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&expectedHref)el.target="_self";
     el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180),href:expectedHref||null};
   };
-  const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+")");
+  const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+",("+browserOverlaySelectorInPage.toString()+"))");
   if(!result||!result.ok){const error=new Error(result&&result.error?result.error:"Не удалось нажать элемент.");if(result&&result.diagnostic){result.diagnostic.targetId=target.id;error.code="AMBIGUOUS";error.details=result.diagnostic;}else if(result&&result.blocker){error.code="CLICK_BLOCKED";error.details={targetId:target.id,targetUrl:target.url,wanted:label,blocker:result.blocker};}throw await attachFreshSnapshot(site,error);}
   if(inspected.candidate)result.candidate=inspected.candidate;
   return result;
@@ -1819,6 +1990,7 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "select_edge_profile") return await setEdgeProfile(args.directory);
   if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
   if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,userConfirmed);
+  if (name === "dismiss_browser_overlay") return await dismissBrowserOverlay(args.site,args.overlaySelector);
   if (name === "type_browser_ref") return await typeBrowserRef(args.site,args.snapshotId,args.ref,args.text);
   if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key,userConfirmed);
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
