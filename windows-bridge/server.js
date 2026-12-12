@@ -241,7 +241,52 @@ function setClipboardText(value) {
   if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось записать буфер обмена.").trim());
   return { success: true, characters: textValue.length, message: "Текст помещён в буфер обмена." };
 }
-async function captureScreen() {
+async function listWindows() {
+  if (process.platform !== "win32") throw new Error("Список окон доступен только в Windows.");
+  const script = "Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Id,ProcessName,MainWindowTitle | ConvertTo-Json -Compress";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 15000, windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось получить список окон.").trim());
+  let windows = [];
+  try { const parsed = JSON.parse(String(result.stdout || "[]").trim() || "[]"); windows = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []); } catch {}
+  return { windows: windows.slice(0, 100).map(item => ({ processId: Number(item.Id), process: item.ProcessName, title: String(item.MainWindowTitle || "").slice(0, 240) })), message: "Получен список видимых окон Windows." };
+}
+function focusWindow(processId) {
+  if (process.platform !== "win32") throw new Error("Управление окнами доступно только в Windows.");
+  const id = Math.floor(Number(processId));
+  if (!Number.isInteger(id) || id <= 0) throw new Error("Укажи корректный processId из list_windows.");
+  const script = "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class CosmosWin32 { [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); }'; $p=Get-Process -Id " + id + " -ErrorAction Stop; if($p.MainWindowHandle -eq 0){throw 'У процесса нет главного окна'}; [CosmosWin32]::ShowWindow($p.MainWindowHandle,9) | Out-Null; if(-not [CosmosWin32]::SetForegroundWindow($p.MainWindowHandle)){throw 'Windows не разрешила активировать окно'}; $p.MainWindowTitle";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 15000, windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось активировать окно.").trim());
+  return { success: true, processId: id, title: String(result.stdout || "").trim().slice(0, 240), message: "Окно выведено на передний план." };
+}
+function sendKeyboardInput(keys, confirmed = false) {
+  if (process.platform !== "win32") throw new Error("Ввод клавиш доступен только в Windows.");
+  const value = String(keys || "");
+  if (!value || value.length > 120 || !/^[A-Za-z0-9{}+^%~()\[\] _.-]+$/.test(value)) throw new Error("Недопустимая комбинация клавиш.");
+  const risky = /(?:%\{F4\}|\^w|\^q|\{DELETE\}|\{BACKSPACE\}|\^\+s)/i.test(value);
+  if (risky && confirmed !== true) throw new Error("Эта комбинация может закрыть окно или изменить/удалить данные и требует подтверждения.");
+  const encoded = Buffer.from("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait(" + JSON.stringify(value) + ")", "utf16le").toString("base64");
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-EncodedCommand", encoded], { encoding: "utf8", timeout: 10000, windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось отправить клавиши.").trim());
+  return { success: true, keys: value, message: "Комбинация клавиш отправлена активному окну." };
+}
+function clickScreenPoint(x, y, button = "left", description = "", confirmed = false) {
+  if (process.platform !== "win32") throw new Error("Управление мышью доступно только в Windows.");
+  const px = Math.floor(Number(x)), py = Math.floor(Number(y));
+  if (!Number.isInteger(px) || !Number.isInteger(py) || px < 0 || py < 0 || px > 10000 || py > 10000) throw new Error("Координаты мыши должны быть целыми неотрицательными числами.");
+  if (!["left", "right", "middle"].includes(button)) throw new Error("Разрешены кнопки left, right и middle.");
+  if (/(отправ|оплат|купить|удал|публиков|отклик|подтверд|send|pay|buy|delete|publish|submit)/i.test(String(description)) && confirmed !== true) throw new Error("Клик по потенциально необратимому элементу требует подтверждения.");
+  const script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class CosmosMouse { [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X,int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra); }'; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $x=" + px + "; $y=" + py + "; if($x -ge $b.Width -or $y -ge $b.Height){throw 'Координаты за пределами экрана'}; [CosmosMouse]::SetCursorPos($x,$y) | Out-Null; $down=@{left=2;right=8;middle=32}['" + button + "']; $up=@{left=4;right=16;middle=64}['" + button + "']; [CosmosMouse]::mouse_event($down,0,0,0,[UIntPtr]::Zero); [CosmosMouse]::mouse_event($up,0,0,0,[UIntPtr]::Zero)";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8", timeout: 10000, windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось выполнить клик мышью.").trim());
+  return { success: true, x: px, y: py, button, message: "Клик мышью выполнен по указанным координатам." };
+}
+
+function captureScreen() {
   if (process.platform !== "win32") throw new Error("Снимок экрана доступен только в Windows.");
   const directory = path.join(DATA_DIR, "screenshots"); fs.mkdirSync(directory, { recursive: true });
   const target = path.join(directory, "screen-" + crypto.randomUUID() + ".png");
@@ -396,12 +441,16 @@ const LOCAL_FUNCTIONS = [
   { name: "read_clipboard", description: "Прочитать текст из буфера обмена Windows. Используй только когда пользователь просит вставить или проанализировать содержимое буфера.", parameters: { type: "object", properties: {} } },
   { name: "write_clipboard", description: "Поместить текст в буфер обмена Windows.", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
   { name: "capture_screen", description: "Сохранить PNG-снимок основного экрана Windows в рабочей папке Cosmos. Вызывай только по запросу пользователя.", parameters: { type: "object", properties: {} } },
+  { name: "list_windows", description: "Показать открытые окна Windows с заголовками, именами процессов и processId.", parameters: { type: "object", properties: {} } },
+  { name: "focus_window", description: "Активировать окно Windows по processId из list_windows.", parameters: { type: "object", properties: { processId: { type: "integer" } }, required: ["processId"] } },
+  { name: "send_keyboard_input", description: "Отправить комбинацию клавиш активному окну. Опасные сочетания закрытия/удаления требуют подтверждения.", parameters: { type: "object", properties: { keys: { type: "string" }, confirmed: { type: "boolean" } }, required: ["keys", "confirmed"] } },
+  { name: "click_screen_point", description: "Выполнить клик мышью по координатам основного экрана. Передай описание цели; для отправки, оплаты, удаления и публикации требуется подтверждение.", parameters: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" }, button: { type: "string", enum: ["left", "right", "middle"] }, description: { type: "string" }, confirmed: { type: "boolean" } }, required: ["x", "y", "button", "description", "confirmed"] } },
   { name: "list_directory", description: "Показать содержимое указанной папки. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
   { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ из рабочих папок Cosmos. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
   { name: "write_project_file", description: "Создать или изменить текстовый файл внутри существующего Git-проекта в рабочих папках Cosmos. Перед перезаписью создаёт резервную копию. Разрешены только JS/JSON/HTML/CSS/Markdown/TXT/BAT/PS1/YAML.", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
-  { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
+  { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint", "powershell", "cmd"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
   { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Проверяет сигнатуру, видимость и перекрытие в точке клика; после изменения DOM нужен новый снапшот. Для рискованных действий нужно подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "snapshotId", "ref", "confirmed"] } },
   { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего снапшота и проверить значение чтением обратно.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
@@ -1439,6 +1488,10 @@ async function executeLocalFunction(name, args) {
   if (name === "read_clipboard") return getClipboardText();
   if (name === "write_clipboard") return setClipboardText(args.text);
   if (name === "capture_screen") return captureScreen();
+  if (name === "list_windows") return listWindows();
+  if (name === "focus_window") return focusWindow(args.processId);
+  if (name === "send_keyboard_input") return sendKeyboardInput(args.keys, args.confirmed === true);
+  if (name === "click_screen_point") return clickScreenPoint(args.x, args.y, args.button, args.description, args.confirmed === true);
   if (name === "list_directory") {
     const target = safePath(args.path);
     if (!isInsideSearchRoots(target)) throw new Error("Доступ разрешён только к рабочим папкам Cosmos.");
@@ -1498,7 +1551,9 @@ async function executeLocalFunction(name, args) {
       explorer: "explorer.exe",
       word: "winword.exe",
       excel: "excel.exe",
-      powerpoint: "powerpnt.exe"
+      powerpoint: "powerpnt.exe",
+      powershell: "powershell.exe",
+      cmd: "cmd.exe"
     };
     let executable = allowed[app];
     if (app === "edge") executable = findEdgeExecutable();
@@ -1514,7 +1569,7 @@ async function executeLocalFunction(name, args) {
       if (!executable) throw new Error("Google Chrome не найден. Для работы с сайтами используй Edge Cosmos.");
     }
     if (!executable) throw new Error("Это приложение не входит в список разрешённых.");
-    if (!Object.hasOwn(allowed, app)) throw new Error("Это приложение не входит в список разрешённых.");
+    if (!Object.hasOwn(allowed, app) && !["edge", "chrome"].includes(app)) throw new Error("Это приложение не входит в список разрешённых.");
     const extra = [];
     if (app === "explorer" && args.path) {
       const target = safePath(args.path);
@@ -2051,7 +2106,7 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
       }
-      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell"].includes(pending.name)) {
+      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "send_keyboard_input", "click_screen_point"].includes(pending.name)) {
         addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
         return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
       }
