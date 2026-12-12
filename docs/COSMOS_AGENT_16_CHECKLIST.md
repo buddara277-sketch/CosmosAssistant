@@ -30,6 +30,6 @@
 
 - Node.js regression suite: 29 тестов прошли на коммите `1989be7f`.
 - Windows PowerShell Parser: успешно проверены `READ_OFFICE_SCRIPT`, `CREATE_WORD_SCRIPT`, `CREATE_EXCEL_SCRIPT`, `CREATE_PPT_SCRIPT` на Windows CI.
-- Последний HEAD ветки: `c846b9be`; все три workflow-проверки на нём завершились успешно (inline JS, Node.js, Windows PowerShell Parser).
+- Последний проверенный кодовый HEAD: `c846b9be`; все три workflow-проверки на нём завершились успешно (inline JS, Node.js, Windows PowerShell Parser). После этого менялся только сам контрольный документ.
 - Эти проверки не заменяют запуск Word/Excel/Edge на пользовательском ПК.
 - Пункты не переводить в «Проверен на Windows» без повторения соответствующего сценария и подтверждения результата.
