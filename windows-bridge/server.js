@@ -885,6 +885,23 @@ async function getBrowserSnapshot(site) {
     message:"Создан свежий каталог интерактивных элементов. Ref действуют только для этого снапшота."
   };
 }
+async function attachFreshSnapshot(site,error) {
+  if (!["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED"].includes(error.code)) return error;
+  try {
+    const fresh = await getBrowserSnapshot(site || "current");
+    error.details = {
+      ...(error.details || {}),
+      snapshotId: fresh.snapshotId,
+      targetUrl: fresh.url,
+      refreshedSnapshot: { snapshotId: fresh.snapshotId, url: fresh.url, elements: fresh.elements }
+    };
+    error.message = String(error.message || error.code) + " Автоматически создан новый DOM-снапшот; используй его snapshotId и актуальные ref.";
+  } catch (refreshError) {
+    error.details = { ...(error.details || {}), snapshotRefreshError: String(refreshError.message || refreshError) };
+  }
+  return error;
+}
+
 function getSnapshotEntry(snapshotId,ref,target){
   const requestedId=String(snapshotId||""),requestedRef=String(ref||""),snap=browserSnapshots.get(requestedId);
   const base={snapshotId:requestedId||null,ref:requestedRef||null,targetId:target&&target.id||null,targetUrl:target&&target.url||null,storedSnapshotCount:browserSnapshots.size};
@@ -904,7 +921,10 @@ function getSnapshotEntry(snapshotId,ref,target){
   return item;
 }
 async function clickBrowserRef(site,snapshotId,ref,confirmed){
-  const target=await activeSiteTarget(site||"current"),entry=getSnapshotEntry(snapshotId,ref,target);
+  const target=await activeSiteTarget(site||"current");
+  let entry;
+  try { entry=getSnapshotEntry(snapshotId,ref,target); }
+  catch(error) { throw await attachFreshSnapshot(site,error); }
   const action=function(selector,signature,approved){
     const el=document.querySelector(selector);
     if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
@@ -923,19 +943,23 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
   };
   let result;
   try { result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+(confirmed===true?"true":"false")+")"); }
-  catch(error) { error.details={...(error.details||{}),snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector}; throw error; }
+  catch(error) { error.details={...(error.details||{}),snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector}; throw await attachFreshSnapshot(site,error); }
   if(!result||!result.ok){
     const message=result&&result.error||"Не удалось выполнить клик по ref.";
     const error=new Error(message);
     error.code=(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
     error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};
-    throw error;
+    throw await attachFreshSnapshot(site,error);
   }
   browserSnapshots.delete(snapshotId);
   return result;
 }
 async function typeBrowserRef(site,snapshotId,ref,value){
-  const target=await activeSiteTarget(site||"current"),entry=getSnapshotEntry(snapshotId,ref,target),content=String(value==null?"":value);
+  const target=await activeSiteTarget(site||"current");
+  let entry;
+  try { entry=getSnapshotEntry(snapshotId,ref,target); }
+  catch(error) { throw await attachFreshSnapshot(site,error); }
+  const content=String(value==null?"":value);
   if(content.length>12000)throw new Error("Текст превышает 12000 символов.");
   const action=function(selector,signature,text){
     const el=document.querySelector(selector);if(!el)return {ok:false,error:"STALE_REF: поле исчезло."};
@@ -953,13 +977,13 @@ async function typeBrowserRef(site,snapshotId,ref,value){
   };
   let result;
   try { result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+JSON.stringify(content)+")"); }
-  catch(error) { error.details={...(error.details||{}),snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector}; throw error; }
+  catch(error) { error.details={...(error.details||{}),snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector}; throw await attachFreshSnapshot(site,error); }
   if(!result||!result.ok){
     const message=result&&result.error||"Не удалось ввести текст по ref.";
     const error=new Error(message);
     error.code=(/STALE_REF/.exec(message)||[])[0]||"REF_ACTION_ERROR";
     error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};
-    throw error;
+    throw await attachFreshSnapshot(site,error);
   }
   browserSnapshots.delete(snapshotId);
   return result;
