@@ -315,6 +315,7 @@ const LOCAL_FUNCTIONS = [
   { name: "clipboard_read", description: "Прочитать текст из буфера обмена Windows.", parameters: { type: "object", properties: {} } },
   { name: "clipboard_write", description: "Записать текст в буфер обмена Windows.", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
   { name: "window_control", description: "Получить список окон и управлять ими: focus, minimize, maximize, restore, move_resize. Поиск по части заголовка окна.", parameters: { type: "object", properties: { action: { type: "string", enum: ["list", "focus", "minimize", "maximize", "restore", "move_resize"] }, title: { type: "string" }, x: { type: "integer" }, y: { type: "integer" }, width: { type: "integer" }, height: { type: "integer" } }, required: ["action"] } },
+  { name: "create_pdf", description: "Создать PDF-документ из заголовка и текста в разрешённой папке. Использует Microsoft Word COM и проверяет итоговый файл.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "open_browser_tab", description: "Открыть публичный HTTP/HTTPS URL в новой вкладке Edge Cosmos и вернуть идентификатор вкладки.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
   { name: "switch_browser_tab", description: "Переключиться на вкладку Edge по её идентификатору.", parameters: { type: "object", properties: { tabId: { type: "string" } }, required: ["tabId"] } },
   { name: "close_browser_tab", description: "Закрыть указанную вкладку Edge. Последнюю вкладку закрывать нельзя.", parameters: { type: "object", properties: { tabId: { type: "string" } }, required: ["tabId"] } },
@@ -1364,6 +1365,34 @@ try{
 }finally{$app.Quit()}
 if($wordCount -le 0){throw 'Проверка DOCX не прошла: документ пуст.'}
 [Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;words=$wordCount;verified=$true}))`;
+
+const CREATE_PDF_SCRIPT = [
+"[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)",
+"$ErrorActionPreference='Stop'",
+"$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json",
+"$app=New-Object -ComObject Word.Application",
+"try{",
+" $app.Visible=$false;$app.DisplayAlerts=0",
+" $doc=$app.Documents.Add()",
+" $sel=$app.Selection",
+" if($p.title){$sel.Style='Title';$sel.TypeText([string]$p.title);$sel.TypeParagraph()}",
+" $lines=[string]$p.content -split \\"\\\\r?\\\\n\\"",
+" foreach($line in $lines){$sel.Style='Normal';$sel.TypeText([string]$line);$sel.TypeParagraph()}",
+" $doc.ExportAsFixedFormat([string]$p.path,17)",
+" $doc.Close($false)",
+"}finally{$app.Quit()}",
+"if(!(Test-Path -LiteralPath $p.path)){throw 'PDF не создан.'}",
+"$size=(Get-Item -LiteralPath $p.path).Length",
+"if($size -le 0){throw 'Созданный PDF пуст.'}",
+"[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;bytes=$size;verified=$true}))"
+].join("\\n");
+async function createPdf(inputPath,title,content){
+ if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст PDF должен содержать от 1 до 100000 символов.");
+ const info=await prepareWorkingOutput(inputPath,[".pdf"]);
+ const result=await runPowerShellTask(CREATE_PDF_SCRIPT,{path:info.target,title:String(title||"").slice(0,300),content});
+ return {success:true,path:info.target,backupPath:info.backupPath,bytes:result.bytes,message:"PDF создан и проверен: "+info.target+(info.backupPath?"; копия: "+info.backupPath:"")};
+}
+
 const CREATE_PPT_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop';$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json;$app=New-Object -ComObject PowerPoint.Application\ntry{$app.Visible=-1;$pres=$app.Presentations.Add();$first=$pres.Slides.Add(1,1);$first.Shapes.Title.TextFrame.TextRange.Text=[string]$p.title;try{$first.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text='Подготовлено Cosmos Assistant'}catch{}\nforeach($item in $p.slides){$slide=$pres.Slides.Add($pres.Slides.Count+1,2);$slide.Shapes.Title.TextFrame.TextRange.Text=[string]$item.title;$body=$slide.Shapes.Placeholders.Item(2).TextFrame.TextRange;$body.Text=[string]$item.body;$body.Font.Size=22}\n$pres.SaveAs($p.path,24);$pres.Close()}finally{$app.Quit()}\n[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;slides=$p.slides.Count}))";
 async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
 async function createOrEditDocument(inputPath,title,content){if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");const info=await prepareWorkingOutput(inputPath,[".docx",".txt",".md"]);if(info.ext===".docx")await runPowerShellTask(CREATE_WORD_SCRIPT,{path:info.target,title:String(title||"").slice(0,300),content});else{const temp=info.target+"."+crypto.randomUUID()+".tmp";await fs.promises.writeFile(temp,(title?String(title)+"\n\n":"")+content,{encoding:"utf8",flag:"wx"});await fs.promises.rename(temp,info.target);}return {success:true,path:info.target,backupPath:info.backupPath,message:(info.backupPath?"Документ обновлён; копия: "+info.backupPath:"Документ создан: "+info.target)};}
@@ -1446,6 +1475,7 @@ async function executeLocalFunction(name, args) {
   if (name === "fetch_web_page") return await fetchWebPage(args.url);
   if (name === "read_pc_document") return await readPcDocument(args.path);
   if (name === "create_or_edit_document") return await createOrEditDocument(args.path, args.title, args.content);
+  if (name === "create_pdf") return await createPdf(args.path,args.title,args.content);
   if (name === "create_presentation") return await createPresentation(args.path, args.title, args.slides);
   if (name === "create_spreadsheet") return await createSpreadsheet(args.path, args.title, args.sheets);
   if (name === "upload_browser_file") return await uploadBrowserFile(args.site, args.path, args.selector);
