@@ -5,7 +5,49 @@ const ROOT="/CosmosAssistant-Bridge",INBOX=ROOT+"/inbox",PROCESSING=ROOT+"/proce
 const BRIDGE_URL="http://127.0.0.1:"+(process.env.COSMOS_BRIDGE_PORT||"47821"),TOKEN_FILE=path.join(os.homedir(),".cosmos-pc-bridge","access-token");
 const POLL_MS=Math.max(2000,Number(process.env.COSMOS_DROPBOX_POLL_MS||5000)),TIMEOUT_MS=Math.max(60000,Number(process.env.COSMOS_TASK_TIMEOUT_MS||900000));
 let busy=false,stopping=false;
-function parseTask(markdown){const fence=String.fromCharCode(96).repeat(3),re=new RegExp(fence+"json\\s*([\\s\\S]*?)"+fence,"i"),m=String(markdown).match(re);if(!m)throw new Error("В Paper-документе нет JSON-блока задачи.");let t;try{t=JSON.parse(m[1]);}catch{throw new Error("JSON-блок задачи содержит синтаксическую ошибку.");}if(!t||typeof t!=="object"||Array.isArray(t))throw new Error("Задача должна быть JSON-объектом.");if(typeof t.id!=="string"||!/^[a-zA-Z0-9_-]{8,80}$/.test(t.id))throw new Error("Некорректный task.id.");if(typeof t.message!=="string"||!t.message.trim()||t.message.length>15000)throw new Error("Поле message должно содержать от 1 до 15000 символов.");return t;}
+function extractJsonObjects(source){
+  const found=[];
+  for(let start=0;start<source.length;start++){
+    if(source[start]!=="{")continue;
+    let depth=0,inString=false,escaped=false;
+    for(let i=start;i<source.length;i++){
+      const ch=source[i];
+      if(inString){
+        if(escaped)escaped=false;
+        else if(ch==="\\\\")escaped=true;
+        else if(ch==='"')inString=false;
+        continue;
+      }
+      if(ch==='"'){inString=true;continue;}
+      if(ch==="{")depth++;
+      else if(ch==="}"&&--depth===0){found.push(source.slice(start,i+1));break;}
+    }
+  }
+  return found;
+}
+function parseTask(markdown){
+  const source=String(markdown??"");
+  const fence=String.fromCharCode(96).repeat(3);
+  const fenced=new RegExp(fence+"json\\s*([\\s\\S]*?)"+fence,"i").exec(source);
+  let task=null,hadJsonCandidate=false;
+  const candidates=fenced?[fenced[1].trim()]:[source.trim(),...extractJsonObjects(source)];
+  for(const candidate of candidates){
+    if(!candidate)continue;
+    let parsed;
+    try{parsed=JSON.parse(candidate);}
+    catch{if(candidate.startsWith("{"))hadJsonCandidate=true;continue;}
+    hadJsonCandidate=true;
+    if(parsed&&typeof parsed==="object"&&!Array.isArray(parsed)){task=parsed;break;}
+    if(fenced)throw new Error("Задача должна быть JSON-объектом.");
+  }
+  if(!task){
+    if(hadJsonCandidate)throw new Error("JSON-блок задачи содержит синтаксическую ошибку или не является объектом.");
+    throw new Error("В Paper-документе нет JSON-блока задачи.");
+  }
+  if(typeof task.id!=="string"||!/^[a-zA-Z0-9_-]{8,80}$/.test(task.id))throw new Error("Некорректный task.id.");
+  if(typeof task.message!=="string"||!task.message.trim()||task.message.length>15000)throw new Error("Поле message должно содержать от 1 до 15000 символов.");
+  return task;
+}
 function bridgeToken(){const v=fs.readFileSync(TOKEN_FILE,"utf8").trim();if(!v)throw new Error("Локальный токен Bridge пуст.");return v;}
 async function callBridge(task){const r=await fetch(BRIDGE_URL+"/api/assistant/chat",{method:"POST",headers:{authorization:"Bearer "+bridgeToken(),"content-type":"application/json"},body:JSON.stringify({messages:[{role:"user",content:task.message}]}),signal:AbortSignal.timeout(TIMEOUT_MS)}),d=await r.json().catch(()=>({}));if(!r.ok)throw new Error("Bridge HTTP "+r.status+": "+(d.error||"ошибка выполнения"));return d;}
 function resultMarkdown(task,r,status){const lines=["# Результат CosmosAssistant","","- Задача: "+task.id,"- Статус: "+status,"- Время: "+new Date().toISOString(),"","## Ответ","",String(r.text||"Bridge не вернул текстовый ответ.")];if(r.pendingConfirmation)lines.push("","## Требуется подтверждение","Подтверждение не выполнено. ID: "+r.pendingConfirmation.id,String(r.pendingConfirmation.summary||""));if(Array.isArray(r.actions)&&r.actions.length){lines.push("","## Действия");for(const a of r.actions)lines.push("- "+(a.ok?"Выполнено: ":"Ошибка: ")+String(a.summary||a.name||"действие"));}if(Array.isArray(r.files)&&r.files.length){lines.push("","## Файлы");for(const f of r.files)lines.push("- "+String(f.path||f.name||""));}lines.push("","## Технические данные","Модель: "+String(r.model||"не указана"),"Провайдер: "+String(r.provider||"не указан"),"Токены: "+JSON.stringify(r.usage||{}));return lines.join("\n")+"\n";}
