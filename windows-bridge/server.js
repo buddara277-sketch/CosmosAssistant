@@ -564,7 +564,7 @@ function validatePublicUrl(input, options = {}) {
   const isLocalBridge=options.allowLocalBridge===true&&parsed.protocol==="http:"&&(host==="localhost"||host==="127.0.0.1")&&parsed.port==="47821";
   if(!host||(!isLocalBridge&&(host==="localhost"||host.endsWith(".localhost")||host.endsWith(".local")||host.endsWith(".internal")||host.endsWith(".test")||!host.includes("."))))throw new Error("Локальные и внутренние адреса запрещены.");
   const v=net.isIP(host);
-  if(v===4){const p=host.split(".").map(Number),a=p[0],b=p[1];if(!isLocalBridge&&(a===0||a===10||a===127||a>=224||(a===169&&b===254)||(a===172&&b>=16&&b<=31)||(a===192&&b===168)||(a===100&&b>=64&&b<=127)||(a===192&&b===0)||(a===192&&b===2)||(a===198&&(b===18||b===19||b===51))||(a===203&&b===0))throw new Error("Доступ к локальным, служебным и зарезервированным IP запрещён.");}
+  if(v===4){const p=host.split(".").map(Number),a=p[0],b=p[1];if(!isLocalBridge&&(a===0||a===10||a===127||a>=224||(a===169&&b===254)||(a===172&&b>=16&&b<=31)||(a===192&&b===168)||(a===100&&b>=64&&b<=127)||(a===192&&b===0)||(a===192&&b===2)||(a===198&&(b===18||b===19||b===51))||(a===203&&b===0)))throw new Error("Доступ к локальным, служебным и зарезервированным IP запрещён.");}
   if(v===6&&(host==="::1"||host==="::"||/^(fc|fd|fe8|fe9|fea|feb|ff)/i.test(host)||host.startsWith("::ffff:")))throw new Error("Доступ к локальным и служебным IPv6 адресам запрещён.");
   return parsed;
 }
