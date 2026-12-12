@@ -2151,8 +2151,9 @@ async function saveGeneratedImagesFromText(content) {
   }
   addDiagnosticLog("image_generation_result_received",{provider:modelConfig.provider,model:modelConfig.model,imageCount:Math.min(ids.length,4),stage:"provider_result"});
   const directory = path.join(DATA_DIR, "generated");
-  await fs.promises.mkdir(directory, { recursive: true });
-  const authorization = await providerAuthorization("gigachat");
+  try{await fs.promises.mkdir(directory, { recursive: true });}catch(error){addDiagnosticLog("image_generation_failed",{stage:"local_prepare",provider:"gigachat",model:modelConfig.model,errorCode:error.code||"LOCAL_DIRECTORY_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
+  let authorization;
+  try{authorization=await providerAuthorization("gigachat");}catch(error){addDiagnosticLog("image_generation_failed",{stage:"download_authorization",provider:"gigachat",model:modelConfig.model,errorCode:error.code||error.name||"AUTHORIZATION_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
   const saved = [];
   for (const id of ids.slice(0, 4)) {
     const startedAt=Date.now();
@@ -2217,7 +2218,11 @@ function normalizeTokenUsage(source) {
 }
 
 async function requestProvider(messages, includeFunctions) {
-  const authorization = await providerAuthorization(modelConfig.provider);
+  let authorization;
+  try{authorization=await providerAuthorization(modelConfig.provider);}catch(error){
+    addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"authorization",errorCode:error.code||error.name||"AUTHORIZATION_ERROR",message:String(error.message||error).slice(0,500)});
+    throw error;
+  }
   const headers = { Authorization: authorization, "Content-Type": "application/json" };
   if (modelConfig.provider === "gigachat") headers["User-Agent"] = "CosmosAssistant/0.3";
   const payload = { model: modelConfig.model, messages, temperature: 0.3, stream: false };
