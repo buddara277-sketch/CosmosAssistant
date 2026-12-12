@@ -340,12 +340,12 @@ async function captureScreen() {
   if (process.platform !== "win32") throw new Error("Снимок экрана доступен только в Windows.");
   const directory = path.join(DATA_DIR, "screenshots"); fs.mkdirSync(directory, { recursive: true });
   const target = path.join(directory, "screen-" + crypto.randomUUID() + ".png");
-  const script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap($b.Width,$b.Height); $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save(" + psQuote(target) + ",[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $i.Dispose(); [Console]::WriteLine(" + psQuote(target) + ")";
+  const script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $scale=[Math]::Min(1.0,[Math]::Min(1600.0/$b.Width,900.0/$b.Height)); $w=[Math]::Max(1,[int]($b.Width*$scale)); $h=[Math]::Max(1,[int]($b.Height*$scale)); $source=New-Object System.Drawing.Bitmap($b.Width,$b.Height); $sg=[System.Drawing.Graphics]::FromImage($source); $sg.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i=New-Object System.Drawing.Bitmap($w,$h); $g=[System.Drawing.Graphics]::FromImage($i); $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $g.DrawImage($source,0,0,$w,$h); $i.Save(" + psQuote(target) + ",[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $sg.Dispose(); $source.Dispose(); $i.Dispose(); [Console]::WriteLine(" + psQuote(target) + ")";
   const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8", timeout: 30000, windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось сделать снимок экрана.").trim());
   const stat = fs.statSync(target);
-  if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error("Снимок экрана пуст или превышает 20 МБ.");
+  if (!stat.isFile() || stat.size > 10 * 1024 * 1024) throw new Error("Снимок экрана пуст или превышает 10 МБ после уменьшения.");
   const output = { success: true, path: target, bytes: stat.size, message: "Снимок основного экрана сохранён." };
   if (modelConfig.provider === "gigachat" && modelConfig.apiKey) {
     const bytes = await fs.promises.readFile(target), form = new FormData();
