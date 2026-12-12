@@ -237,7 +237,7 @@ $("imageFile").onchange=async()=>{
  if(attachedFiles.length+selected.length>10){$("imageStatus").textContent="Можно прикрепить не более 10 файлов.";return;}
  const allowedExtensions=Object.keys(extensionMime);
  for(const file of selected){
-  const ext=file.name.slice(file.name.lastIndexOf(".")).toLowerCase(),mime=file.type||extensionMime[ext];
+  const ext=file.name.slice(file.name.lastIndexOf(".")).toLowerCase(),mime=allowedAttachmentTypes.has(file.type)?file.type:(extensionMime[ext]||file.type);
   if(!allowedAttachmentTypes.has(mime)||(!file.type&&!allowedExtensions.includes(ext))){$("imageStatus").textContent="Формат не поддерживается: "+file.name;return;}
   if(file.size>15*1024*1024){$("imageStatus").textContent="Файл больше 15 МБ: "+file.name;return;}
  }
@@ -249,7 +249,7 @@ $("imageFile").onchange=async()=>{
 $("send").onclick=()=>send();$("prompt").addEventListener("input",resizePrompt);$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}});resizePrompt();
 async function send(){
  const prompt=$("prompt").value.trim()||(attachedFiles.length?"Проанализируй прикреплённые файлы.":"");if(!prompt||busy)return;
- busy=true;$("send").disabled=true;$("prompt").value="";resizePrompt();addMessage("user",prompt);const pending=addMessage("ai","Выполняю запрос…");
+ busy=true;$("send").disabled=true;$("prompt").value="";resizePrompt();const visiblePrompt=prompt+(attachedFiles.length?"\n\nВложения: "+attachedFiles.map(x=>x.name).join(", "):"");addMessage("user",visiblePrompt);const pending=addMessage("ai","Выполняю запрос…");
  try{
   const cfg=await api("/api/assistant/config");if(!cfg.configured)throw Error("Сначала подключи ключ модели в настройках.");
   const historyItems=[...$("chat").querySelectorAll(".msg:not(.resultMsg)")].filter(x=>x!==pending).slice(-40).map(x=>{
