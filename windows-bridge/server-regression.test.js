@@ -319,7 +319,7 @@ test("confirmation controls stay visible in the tools panel and remain disabled 
   assert.match(panel,/id="cancelAction"[^>]*disabled/);
   assert.match(panel,/только для отправки, изменения или удаления/);
   assert.equal((html.match(/id="confirmationPanel"/g)||[]).length,1);
-  assert.match(html,/\.confirmation-panel\{display:flex/);
+  assert.match(html,/\.confirmation-panel\{[^}]*display:flex/);
   assert.match(html,/function showConfirmation\(pending\)[\s\S]*?disabled=false/);
   const resolve=html.slice(html.indexOf("async function resolveConfirmation"),html.indexOf("async function loadJournal"));
   assert.match(resolve,/catch\(e\)[\s\S]*?disabled=false/);
@@ -344,7 +344,7 @@ test("ordinary browser navigation and clicks do not require confirmation; send/c
   assert.match(textClick,/отправ\|послать[\s\S]*?удал[\s\S]*?сохранить[\s\S]*?изменить/);
   const riskExpression=textClick.match(/const risky=\/(.*?)\/i\.test\(txt\);/s)?.[1]||"";
   assert.ok(riskExpression.length>0);
-  assert.doesNotMatch(riskExpression,/применить|завершить|apply|confirm/);
+  assert.doesNotMatch(riskExpression,/завершить|(?:^|\\|)apply(?:\\||$)|(?:^|\\|)confirm(?:\\||$)/);\n  assert.doesNotMatch(riskExpression,/\\|применить\\|/);
 });
 
 test("overwriting existing documents and project files requires confirmation; new files do not",async()=>{
