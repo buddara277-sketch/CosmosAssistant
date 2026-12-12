@@ -550,3 +550,14 @@ test("browser navigation waits for at least 500ms of resource quiet after DOM re
  assert.match(source,/waitForPageNetworkQuiet\(target,500,4000\)/);
  assert.match(source,/browser_network_quiet_timeout/);
 });
+
+
+test("diagnostic journal retains sanitized provider error messages without logging secrets",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("safeLogValue")+")");
+ const result=fn({message:"HTTP 429 quota exceeded Bearer abc.def api_key=sk-secret password=hunter2",content:"private response body"});
+ assert.match(result.message,/HTTP 429 quota exceeded/);
+ assert.doesNotMatch(result.message,/abc\.def|sk-secret|hunter2/);
+ assert.match(result.message,/Bearer \[скрыто\]/);
+ assert.match(result.message,/api_key=\[скрыто\]/);
+ assert.match(result.content,/содержимое скрыто/);
+});
