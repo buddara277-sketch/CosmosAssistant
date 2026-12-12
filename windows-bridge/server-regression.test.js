@@ -124,3 +124,21 @@ test("expired and missing browser refs trigger a fresh snapshot",()=>{
   assert.ok(source.includes("refreshedSnapshot"));
   assert.ok(source.includes("totalElements: fresh.elements.length"));
 });
+
+test("long research retains older site results in compact form",()=>{
+  const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
+    normalizeTranscript:items=>items,
+    MAX_TRANSCRIPT_CHARS:140000,
+    MAX_TRANSCRIPT_MESSAGES:80
+  });
+  const messages=[{role:"system",content:"system"}];
+  for(let i=0;i<40;i++){
+    messages.push({role:"assistant",tool_calls:[{id:"call-"+i}],content:null});
+    messages.push({role:"tool",tool_call_id:"call-"+i,content:"site "+i+" "+ "x".repeat(5000)});
+    messages.push({role:"user",content:"research checkpoint "+i});
+  }
+  const result=compact(messages);
+  const toolResults=result.filter(item=>item.role==="tool");
+  assert.ok(toolResults.length>20);
+  assert.ok(toolResults.some(item=>item.content.includes("старый результат инструмента сокращён")));
+});
