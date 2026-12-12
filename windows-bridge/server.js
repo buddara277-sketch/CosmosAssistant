@@ -1175,7 +1175,7 @@ async function clickBrowserElement(site,text,confirmed) {
   const label=String(text||"").trim();
   if(!label||label.length>200) throw new Error("Укажи подпись или часть текста элемента (до 200 символов).");
   const target=await activeSiteTarget(site);
-  const inspect=function(wanted,debugEnabled) {
+  const inspect=function(wanted,debugEnabled,targetId) {
     const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const allElements=[...document.querySelectorAll("*")];
@@ -1206,13 +1206,13 @@ async function clickBrowserElement(site,text,confirmed) {
         if(relation!=="independent"){candidates[i].ancestorOfOther=true;candidates[j].ancestorOfOther=true;}
         pairs.push({a:candidates[i].ref,b:candidates[j].ref,relation});
       }
-      return {ok:false,error:"Найдено несколько подходящих элементов.",diagnostic:{error:"AMBIGUOUS",snapshotId:null,targetId:null,targetUrl:location.href,wanted:norm(wanted),debugEnabled:!!debugEnabled,candidates,pairs}};
+      return {ok:false,error:"Найдено несколько подходящих элементов.",diagnostic:{error:"AMBIGUOUS",snapshotId:null,targetId:targetId||null,targetUrl:location.href,wanted:norm(wanted),debugEnabled:!!debugEnabled,candidates,pairs}};
     }
     const selected=ranked[0],el=selected.el;
     return {ok:true,href:el.tagName==="A"&&el.href?el.href:null,tag:el.tagName.toLowerCase(),text:(el.innerText||el.textContent||el.value||"").trim().slice(0,180),candidate:describe(selected,0,!!debugEnabled)};
   };
   const debugEnabled=process.env.COSMOS_BROWSER_DEBUG==="1";
-  const inspected=await edgeEvaluate(target,"("+inspect.toString()+")("+JSON.stringify(label)+","+JSON.stringify(debugEnabled)+")");
+  const inspected=await edgeEvaluate(target,"("+inspect.toString()+")("+JSON.stringify(label)+","+JSON.stringify(debugEnabled)+","+JSON.stringify(target.id)+")");
   if(!inspected||!inspected.ok){
     const error=new Error(inspected&&inspected.error||"Не удалось найти элемент.");
     if(inspected&&inspected.diagnostic){error.code=inspected.diagnostic.error;error.details=inspected.diagnostic;}
@@ -1338,7 +1338,7 @@ async function controlBrowserMedia(site,mode) {
       if(!targetMedia.paused&&!targetMedia.ended)return {ok:true,verified:true,paused:false,currentTime:Number(targetMedia.currentTime||0),duration:Number(targetMedia.duration||0),sourceHost:(()=>{try{return new URL(targetMedia.currentSrc||targetMedia.src).hostname}catch{return ""}})(),message:"Воспроизведение запущено и подтверждено состоянием media-элемента."};
     }
     const labels=el=>[el.innerText,el.textContent,el.getAttribute("aria-label"),el.getAttribute("title"),el.getAttribute("data-testid"),el.className].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
-    const buttons=[...document.querySelectorAll("button,[role='button'],a,[data-testid]")].filter(visible).filter(el=>/(^|\b)(play|воспроизвести|слушать|запустить|pause|пауза)(\b|$)/i.test(labels(el)));
+    const buttons=[...document.querySelectorAll("button,[role='button'],a,[data-testid]")].filter(visible).filter(el=>/(play|воспроизвести|слушать|запустить|pause|пауза)/i.test(labels(el)));
     if(buttons.length===1){
       buttons[0].click();
       await new Promise(resolve=>setTimeout(resolve,1500));
