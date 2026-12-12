@@ -916,6 +916,17 @@ async function edgeTargets() {
   throw error;
 }
 
+async function waitForPageNetworkQuiet(target,quietMs=500,timeoutMs=4000,evaluate=edgeEvaluate,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+ const started=Date.now(),deadline=started+timeoutMs;let lastState=null;
+ while(Date.now()<deadline){
+  try{
+   lastState=await evaluate(target,"(()=>{const entries=performance.getEntriesByType('resource').filter(e=>Number(e.responseEnd)>0);const last=entries.reduce((max,e)=>Math.max(max,e.responseEnd),0);return {readyState:document.readyState,quietForMs:Math.max(0,Math.round(performance.now()-last)),resources:entries.length};})()");
+   if(lastState&&(lastState.readyState==="interactive"||lastState.readyState==="complete")&&lastState.quietForMs>=quietMs)return {quiet:true,waitedMs:Date.now()-started,resources:lastState.resources};
+  }catch(error){return {quiet:false,waitedMs:Date.now()-started,reason:String(error&&error.message||error).slice(0,240)};}
+  await sleep(150);
+ }
+ return {quiet:false,waitedMs:Date.now()-started,reason:"network_activity_or_document_readiness_timeout",resources:lastState&&lastState.resources||0,quietForMs:lastState&&lastState.quietForMs||0};
+}
 async function waitForBrowserNavigation(targetId,previousUrl,expectedUrl,timeoutMs=15000) {
   const deadline=Date.now()+timeoutMs;
   let lastUrl=previousUrl||"",lastError=null;
@@ -928,8 +939,10 @@ async function waitForBrowserNavigation(targetId,previousUrl,expectedUrl,timeout
         await assertPublicBrowserUrl(target.url);
         const ready=await edgeEvaluate(target,"new Promise(resolve=>{if(document.readyState!=='loading')resolve(document.readyState);else document.addEventListener('DOMContentLoaded',()=>resolve(document.readyState),{once:true})})");
         if(ready==="interactive"||ready==="complete"){
+          const network=await waitForPageNetworkQuiet(target,500,4000);
+          if(!network.quiet)addDiagnosticLog("browser_network_quiet_timeout",{targetId:target.id,url:target.url,...network});
           activeBrowserTargetId=target.id;
-          return {id:target.id,url:target.url,title:target.title||"",readyState:ready};
+          return {id:target.id,url:target.url,title:target.title||"",readyState:ready,networkQuiet:network.quiet,networkQuietWaitMs:network.waitedMs,networkQuietReason:network.reason||null};
         }
       }catch(error){lastError=error;if((error.code&&error.code!=="INTERNAL_ERROR")||/Переход заблокирован/.test(String(error.message||"")))throw error;}
     }
