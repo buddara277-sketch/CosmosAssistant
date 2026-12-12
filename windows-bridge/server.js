@@ -140,11 +140,18 @@ function searchRoots() {
   });
 }
 
+function canonicalPath(input) {
+  let current=path.resolve(input),suffix=[];
+  while(true){
+    try{return path.resolve(fs.realpathSync.native(current),...suffix);}
+    catch{const parent=path.dirname(current);if(parent===current)return path.resolve(current,...suffix);suffix.unshift(path.basename(current));current=parent;}
+  }
+}
 function isInsideSearchRoots(target) {
-  const resolved = path.resolve(target);
-  return searchRoots().some(root => {
-    const relative = path.relative(path.resolve(root), resolved);
-    return relative === "" || (!relative.startsWith(".."+path.sep) && relative !== ".." && !path.isAbsolute(relative));
+  const resolved=canonicalPath(target);
+  return searchRoots().some(root=>{
+    const relative=path.relative(canonicalPath(root),resolved);
+    return relative===""||(!relative.startsWith(".."+path.sep)&&relative!==".."&&!path.isAbsolute(relative));
   });
 }
 
@@ -566,7 +573,7 @@ async function getBrowserSnapshot(site) {
       return style.display!=="none"&&style.visibility!=="hidden"&&Number(style.opacity||1)>0&&bounds.width>0&&bounds.height>0;
     }
     const selector="button,a,input,textarea,select,[role='button'],[role='link'],[role='tab'],[role='checkbox'],[role='radio'],[role='switch'],[role='menuitem'],[role='option'],[role='searchbox'],[contenteditable='true'],[tabindex]:not([tabindex='-1']),[onclick],[data-testid]";
-    const nodes=Array.from(new Set(document.querySelectorAll(selector))).filter(isVisible).slice(0,250);
+    const nodes=Array.from(new Set(document.querySelectorAll(selector))).filter(isVisible).slice(0,500);
     function selectorPath(element){
       if(element.id)return "#"+CSS.escape(element.id);
       const parts=[];
@@ -668,8 +675,8 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const el=document.querySelector(selector);
     if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
     const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
-    const r=el.getBoundingClientRect();
-    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|");
+    const bounds=el.getBoundingClientRect();
+    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(bounds.x),Math.round(bounds.y),Math.round(bounds.width),Math.round(bounds.height)].join("|");
     if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура элемента изменилась. Создай новый снапшот."};
     const s=getComputedStyle(el);
     if(s.display==="none"||s.visibility==="hidden"||r.width<=0||r.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
@@ -983,7 +990,7 @@ function runPowerShellInline(script, timeout=60000) {
   });
 }
 function commandNeedsConfirmation(command) {
-  return /\b(remove-item|del(?:ete)?|erase|rmdir|rd\s|format(?:-volume)?|diskpart|stop-computer|restart-computer|shutdown|reg\s+(?:add|delete)|set-executionpolicy|clear-disk|remove-itemproperty|takeown|cipher\s+\/w)\b/i.test(String(command||""));
+  return /\b(remove-item|del(?:ete)?|erase|rm|ri|rmdir|rd\s|format(?:-volume)?|diskpart|stop-computer|restart-computer|shutdown|reg\s+(?:add|delete)|set-executionpolicy|clear-disk|clear-content|remove-itemproperty|takeown|cipher\s+\/w)\b/i.test(String(command||""));
 }
 async function runLocalCommand(command, shell, cwd, confirmed) {
   if(process.platform!=="win32")throw new Error("Локальные команды доступны только в Windows.");
