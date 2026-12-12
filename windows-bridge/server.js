@@ -14,6 +14,8 @@ const githubMonitor = require("./github-monitor");
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
 const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
+const CUSTOM_ROOTS_FILE = path.join(DATA_DIR, "allowed-roots.json");
+let customRoots = [];
 const BROWSER_PROFILE_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "CosmosAssistant", "EdgeProfile");
 const BROWSER_SITES = {
   hh: "https://hh.ru/",
@@ -131,6 +133,7 @@ function searchRoots() {
     path.join(os.homedir(), "Documents"),
     path.join(os.homedir(), "Downloads"),
     path.join(DATA_DIR, "downloads"),
+    ...customRoots,
     "D:\\Ai проекты"
   ];
   return candidates.filter(root => {
@@ -139,10 +142,14 @@ function searchRoots() {
 }
 
 function isInsideSearchRoots(target) {
-  const resolved = path.resolve(target);
+  let resolved = path.resolve(target);
+  try { resolved = fs.realpathSync(resolved); }
+  catch { try { resolved = path.join(fs.realpathSync(path.dirname(resolved)), path.basename(resolved)); } catch {} }
   return searchRoots().some(root => {
-    const relative = path.relative(path.resolve(root), resolved);
-    return relative === "" || (!relative.startsWith(".."+path.sep) && relative !== ".." && !path.isAbsolute(relative));
+    let rootReal;
+    try { rootReal = fs.realpathSync(root); } catch { return false; }
+    const relative = path.relative(rootReal, resolved);
+    return relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative));
   });
 }
 
@@ -150,6 +157,103 @@ function safePath(input) {
   if (typeof input !== "string" || !path.isAbsolute(input)) throw new Error("Укажите абсолютный путь.");
   return path.resolve(input);
 }
+
+function isSafeWorkingRoot(input) {
+  let real;
+  try { real = fs.realpathSync(safePath(input)); } catch { return false; }
+  const normalized = path.resolve(real);
+  if (normalized === path.parse(normalized).root) return false;
+  const forbidden = [
+    process.env.WINDIR || "C:\\Windows",
+    process.env.ProgramFiles || "C:\\Program Files",
+    process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
+    process.env.ProgramData || "C:\\ProgramData",
+    process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"),
+    process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local")
+  ].filter(Boolean).map(value => path.resolve(value));
+  const inside = (root, candidate) => {
+    const rel = path.relative(root, candidate);
+    return rel === "" || (!rel.startsWith(".." + path.sep) && rel !== ".." && !path.isAbsolute(rel));
+  };
+  if (forbidden.some(root => inside(root, normalized))) return false;
+  const blockedNames = new Set(["windows", "system32", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information", ".ssh", ".aws", ".azure", ".gnupg"]);
+  if (normalized.split(path.sep).some(part => blockedNames.has(part.toLowerCase()))) return false;
+  return true;
+}
+function loadCustomRoots() {
+  try {
+    const stored = JSON.parse(fs.readFileSync(CUSTOM_ROOTS_FILE, "utf8"));
+    if (Array.isArray(stored)) customRoots = [...new Set(stored.filter(value => typeof value === "string" && isSafeWorkingRoot(value)).map(value => fs.realpathSync(value)))];
+  } catch { customRoots = []; }
+}
+function saveCustomRoots() {
+  const temp = CUSTOM_ROOTS_FILE + "." + crypto.randomUUID() + ".tmp";
+  fs.writeFileSync(temp, JSON.stringify(customRoots, null, 2), { encoding: "utf8", flag: "wx" });
+  fs.renameSync(temp, CUSTOM_ROOTS_FILE);
+}
+loadCustomRoots();
+function selectWorkingFolder() {
+  if (process.platform !== "win32") throw new Error("Выбор рабочей папки доступен только в Windows.");
+  const script = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Выбери папку, к которой Cosmos Assistant получит доступ'; $d.ShowNewFolderButton=$false; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){[Console]::WriteLine($d.SelectedPath)}";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8", timeout: 120000, windowsHide: false });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось открыть диалог выбора папки.").trim().slice(0, 1000));
+  const selected = String(result.stdout || "").trim();
+  if (!selected) return { cancelled: true, message: "Выбор папки отменён." };
+  if (!isSafeWorkingRoot(selected)) throw new Error("Эту папку нельзя добавить: системные каталоги и папки с секретами запрещены.");
+  const real = fs.realpathSync(selected);
+  if (!customRoots.includes(real) && !searchRoots().some(root => path.resolve(root).toLowerCase() === real.toLowerCase())) customRoots.push(real);
+  saveCustomRoots();
+  addDiagnosticLog("working_root_added", { path: real });
+  return { success: true, path: real, roots: searchRoots(), message: "Папка добавлена в разрешённые рабочие каталоги." };
+}
+function runPowerShell(script, cwd, confirmed = false) {
+  if (process.platform !== "win32") throw new Error("PowerShell доступен только в Windows.");
+  const source = String(script || "").trim();
+  if (!source || source.length > 12000) throw new Error("Сценарий должен содержать от 1 до 12000 символов.");
+  const working = safePath(cwd || searchRoots()[0] || os.homedir());
+  if (!isInsideSearchRoots(working) || !fs.statSync(working).isDirectory()) throw new Error("PowerShell разрешён только внутри рабочей или явно выбранной папки.");
+  const blocked = /(?:Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer|Net\.WebClient|WebClient|\bcurl\b|\bwget\b|\bssh\b|\bscp\b|\bftp\b|cmdkey|Get-Credential|Get-StoredCredential|vaultcmd|Login Data|Cookies|Local State|\.ssh|\.aws|\.azure)/i;
+  if (blocked.test(source)) throw new Error("Сценарий содержит сетевую операцию или обращение к хранилищу секретов, которое Bridge блокирует.");
+  const risky = /(?:Remove-Item|\bdel\b|\berase\b|\brmdir\b|\bFormat-Volume\b|\bClear-Disk\b|Stop-Computer|Restart-Computer|\bshutdown\b|reg\s+(?:add|delete)|Set-ExecutionPolicy|Set-MpPreference|Add-MpPreference|Disable-(?:Service|NetAdapter|ComputerRestore)|Stop-Service|Set-Service|Stop-Process|taskkill|Set-ItemProperty|Clear-Content|Set-Content|Move-Item|Rename-Item)/i.test(source);
+  if (risky && confirmed !== true) throw new Error("Сценарий может удалять, перезаписывать или менять настройки Windows и требует отдельного подтверждения.");
+  const wrapper = "$ErrorActionPreference='Stop'; Set-Location -LiteralPath " + JSON.stringify(working) + "; " + source;
+  const result = spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-Command", wrapper], { cwd: working, encoding: "utf8", timeout: 60000, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
+  if (result.error) throw result.error;
+  const stdout = String(result.stdout || "").slice(0, MAX_TOOL_TEXT), stderr = String(result.stderr || "").slice(0, 4000);
+  if (result.status !== 0) { const error = new Error(stderr || ("PowerShell завершился с кодом " + result.status)); error.code = "POWERSHELL_EXIT_" + String(result.status); error.details = { cwd: working, stdout, stderr, status: result.status }; throw error; }
+  return { success: true, cwd: working, stdout, stderr, exitCode: result.status, message: "PowerShell завершил сценарий без ошибки." };
+}
+function getClipboardText() {
+  if (process.platform !== "win32") throw new Error("Буфер обмена доступен только в Windows.");
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8", timeout: 10000, windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось прочитать буфер обмена.").trim());
+  return { text: String(result.stdout || "").slice(0, MAX_TOOL_TEXT), message: "Текст буфера обмена прочитан." };
+}
+function setClipboardText(value) {
+  if (process.platform !== "win32") throw new Error("Буфер обмена доступен только в Windows.");
+  const textValue = String(value == null ? "" : value);
+  if (textValue.length > MAX_TOOL_TEXT) throw new Error("Текст буфера обмена превышает 12000 символов.");
+  const encoded = Buffer.from("Set-Clipboard -Value " + JSON.stringify(textValue), "utf16le").toString("base64");
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-EncodedCommand", encoded], { encoding: "utf8", timeout: 10000, windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось записать буфер обмена.").trim());
+  return { success: true, characters: textValue.length, message: "Текст помещён в буфер обмена." };
+}
+function captureScreen() {
+  if (process.platform !== "win32") throw new Error("Снимок экрана доступен только в Windows.");
+  const directory = path.join(DATA_DIR, "screenshots"); fs.mkdirSync(directory, { recursive: true });
+  const target = path.join(directory, "screen-" + crypto.randomUUID() + ".png");
+  const script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap($b.Width,$b.Height); $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save(" + JSON.stringify(target) + ",[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $i.Dispose(); [Console]::WriteLine(" + JSON.stringify(target) + ")";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8", timeout: 30000, windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось сделать снимок экрана.").trim());
+  const stat = fs.statSync(target);
+  if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error("Снимок экрана пуст или превышает 20 МБ.");
+  return { success: true, path: target, bytes: stat.size, message: "Снимок основного экрана сохранён. Для визуального анализа используй отдельный Vision-запрос." };
+}
+
 
 function ignoredDirectory(fullPath) {
   const name = path.basename(fullPath).toLowerCase();
@@ -271,6 +375,11 @@ async function fetchModelList(provider) {
 const LOCAL_FUNCTIONS = [
   { name: "search_pc_files", description: "Найти файлы на локальных дисках Windows по части имени. Только поиск, без изменения файлов.", parameters: { type: "object", properties: { query: { type: "string", description: "Часть имени файла, например резюме или договор" } }, required: ["query"] } },
   { name: "search_pc_folders", description: "Найти папки на локальных дисках Windows по точному имени.", parameters: { type: "object", properties: { name: { type: "string", description: "Имя папки, например 1" } }, required: ["name"] } },
+  { name: "select_working_folder", description: "Открыть системный диалог, чтобы пользователь явно выбрал дополнительную рабочую папку. Системные каталоги и каталоги секретов не принимаются.", parameters: { type: "object", properties: {} } },
+  { name: "run_powershell", description: "Выполнить PowerShell-сценарий в указанной рабочей папке. Сетевые команды и чтение хранилищ секретов блокируются; удаление, перезапись и изменение системных настроек требуют подтверждения.", parameters: { type: "object", properties: { script: { type: "string" }, cwd: { type: "string" }, confirmed: { type: "boolean" } }, required: ["script", "cwd", "confirmed"] } },
+  { name: "read_clipboard", description: "Прочитать текст из буфера обмена Windows. Используй только когда пользователь просит вставить или проанализировать содержимое буфера.", parameters: { type: "object", properties: {} } },
+  { name: "write_clipboard", description: "Поместить текст в буфер обмена Windows.", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
+  { name: "capture_screen", description: "Сохранить PNG-снимок основного экрана Windows в рабочей папке Cosmos. Вызывай только по запросу пользователя.", parameters: { type: "object", properties: {} } },
   { name: "list_directory", description: "Показать содержимое указанной папки. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
   { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ из рабочих папок Cosmos. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
   { name: "write_project_file", description: "Создать или изменить текстовый файл внутри существующего Git-проекта в рабочих папках Cosmos. Перед перезаписью создаёт резервную копию. Разрешены только JS/JSON/HTML/CSS/Markdown/TXT/BAT/PS1/YAML.", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
@@ -1309,6 +1418,11 @@ async function executeLocalFunction(name, args) {
     if (!folder || folder.length > 100) throw new Error("Укажите имя папки длиной до 100 символов.");
     return await searchFolders(folder, true);
   }
+  if (name === "select_working_folder") return selectWorkingFolder();
+  if (name === "run_powershell") return runPowerShell(args.script, args.cwd, args.confirmed === true);
+  if (name === "read_clipboard") return getClipboardText();
+  if (name === "write_clipboard") return setClipboardText(args.text);
+  if (name === "capture_screen") return captureScreen();
   if (name === "list_directory") {
     const target = safePath(args.path);
     if (!isInsideSearchRoots(target)) throw new Error("Доступ разрешён только к рабочим папкам Cosmos.");
@@ -1912,7 +2026,7 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
       }
-      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab"].includes(pending.name)) {
+      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell"].includes(pending.name)) {
         addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
         return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
       }
