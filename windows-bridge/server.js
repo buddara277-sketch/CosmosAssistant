@@ -617,8 +617,19 @@ const LOCAL_FUNCTIONS = [
 function launchDetached(executable, args = []) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, { detached: true, stdio: "ignore", windowsHide: false });
-    child.once("error", reject);
-    child.once("spawn", () => { child.unref(); resolve(); });
+    let settled = false;
+    child.once("error", error => {
+      addDiagnosticLog("process_launch_error", { executable: path.basename(executable), code: error.code || null, message: error.message || String(error) });
+      if (!settled) { settled = true; reject(error); }
+    });
+    child.once("spawn", () => {
+      child.unref();
+      addDiagnosticLog("process_spawned", { executable: path.basename(executable), pid: child.pid || null });
+      if (!settled) { settled = true; resolve({ pid: child.pid || null }); }
+    });
+    child.once("exit", (code, signal) => {
+      addDiagnosticLog("process_exited", { executable: path.basename(executable), pid: child.pid || null, exitCode: code, signal: signal || null });
+    });
   });
 }
 
@@ -886,12 +897,46 @@ async function openBrowserSite(input) {
   ];
   if (launchConfig.profileDirectory) launchArgs.push("--profile-directory=" + launchConfig.profileDirectory);
   launchArgs.push(targetUrl);
-  await launchDetached(edge, launchArgs);
-  const loaded=await waitForNewBrowserTarget(targetUrl);
-  return {
-    success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState, reusedTab: false, profile: launchConfig.userDataDir,
-    message: "Edge Cosmos запущен; загрузка первой страницы подтверждена."
-  };
+  addDiagnosticLog("edge_launch_requested", {
+    executable: path.basename(edge), profileMode: browserProfileSelection.mode,
+    userDataDir: launchConfig.userDataDir, debuggingPort: 9222,
+    targetOrigin: new URL(targetUrl).origin
+  });
+  let processInfo;
+  try {
+    processInfo = await launchDetached(edge, launchArgs);
+  } catch (error) {
+    addDiagnosticLog("edge_launch_failed", {
+      executable: path.basename(edge), code: error.code || null,
+      message: error.message || String(error), debuggingPort: 9222
+    });
+    throw error;
+  }
+  try {
+    const loaded=await waitForNewBrowserTarget(targetUrl);
+    addDiagnosticLog("edge_launch_cdp_ready", {
+      pid: processInfo?.pid || null, targetId: loaded.id,
+      targetOrigin: new URL(loaded.url).origin, debuggingPort: 9222
+    });
+    return {
+      success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState, reusedTab: false, profile: launchConfig.userDataDir,
+      message: "Edge Cosmos запущен; CDP и загрузка первой страницы подтверждены."
+    };
+  } catch (error) {
+    const recovery = await getEdgeRecoveryContext(null);
+    addDiagnosticLog("edge_launch_cdp_failed", {
+      pid: processInfo?.pid || null, debuggingPort: 9222,
+      cdpReachable: recovery.cdpReachable === true,
+      recoveryError: recovery.error || null,
+      code: error.code || null, message: error.message || String(error)
+    });
+    error.details = {
+      ...(error.details || {}), launchPid: processInfo?.pid || null,
+      debuggingPort: 9222, recovery
+    };
+    error.message = "Edge был запущен, но Cosmos Assistant не подтвердил CDP на порту 9222. Не открывай обычный Edge вручную — нужен запуск через Cosmos Assistant. " + String(error.message || "");
+    throw error;
+  }
 }
 
 
@@ -928,9 +973,15 @@ async function edgeTargets() {
     }
   }
   activeBrowserTargetId = null;
-  const error = new Error("Edge CDP не отвечает после трёх попыток. Открой сайт через Cosmos Assistant для повторного подключения. Причина: " + String(lastError?.message || lastError || "неизвестная ошибка"));
+  const failureMessage = String(lastError?.message || lastError || "неизвестная ошибка");
+  addDiagnosticLog("edge_cdp_unreachable", {
+    endpoint: "127.0.0.1:9222", attempts: 3,
+    nativeCode: lastError?.cause?.code || lastError?.code || null,
+    message: failureMessage
+  });
+  const error = new Error("Edge CDP не отвечает после трёх попыток. Открой сайт именно через Cosmos Assistant: обычное окно Edge не подключается автоматически. Причина: " + failureMessage);
   error.code = "EDGE_CONNECTION_TIMEOUT";
-  error.details = { attempts: 3, endpoint: "127.0.0.1:9222" };
+  error.details = { attempts: 3, endpoint: "127.0.0.1:9222", nativeCode: lastError?.cause?.code || lastError?.code || null, lastError: failureMessage };
   throw error;
 }
 
