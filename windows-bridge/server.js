@@ -18,6 +18,7 @@ const CUSTOM_ROOTS_FILE = path.join(DATA_DIR, "allowed-roots.json");
 let customRoots = [];
 const BROWSER_PROFILE_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "CosmosAssistant", "EdgeProfile");
 const EDGE_USER_DATA_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "Microsoft", "Edge", "User Data");
+const EDGE_PROFILE_CONFIG_FILE = path.join(DATA_DIR, "edge-profile.json");
 let browserProfileSelection = { mode: "cosmos", directory: null };
 const BROWSER_SITES = {
   hh: "https://hh.ru/",
@@ -670,7 +671,7 @@ function listEdgeProfiles() {
   try { info = JSON.parse(fs.readFileSync(path.join(EDGE_USER_DATA_DIR, "Local State"), "utf8")); } catch {}
   const cache = info.profile?.info_cache || {};
   const profiles = Object.entries(cache).map(([directory, item]) => ({
-    directory, name: String(item.name || directory), userName: String(item.user_name || ""),
+    directory, name: String(item.name || directory),
     isDefault: directory === "Default"
   })).filter(item => /^[A-Za-z0-9 _-]{1,80}$/.test(item.directory));
   if (!profiles.some(item => item.directory === "Default")) {
@@ -680,14 +681,30 @@ function listEdgeProfiles() {
 }
 async function setEdgeProfile(directory) {
   const requested = String(directory || "").trim();
-  const available = listEdgeProfiles().profiles;
-  if (!available.some(item => item.directory === requested)) throw new Error("Профиль Edge не найден. Обнови список профилей.");
   const tabs = await edgeTargets().catch(() => []);
   if (tabs.length) throw new Error("Сначала закрой вкладки Edge Cosmos, затем выбери профиль. Текущая сессия не будет принудительно закрыта.");
-  browserProfileSelection = { mode: "user", directory: requested };
-  addDiagnosticLog("edge_profile_selected", { mode: "user", directory: requested });
-  return { success: true, selected: browserProfileSelection, message: "Выбран профиль Edge «" + requested + "». Для подключения закрой все обычные окна Edge, затем открой сайт через Cosmos Assistant." };
+  if (requested === "cosmos") {
+    browserProfileSelection = { mode: "cosmos", directory: null };
+  } else {
+    const available = listEdgeProfiles().profiles;
+    if (!available.some(item => item.directory === requested)) throw new Error("Профиль Edge не найден. Обнови список профилей.");
+    browserProfileSelection = { mode: "user", directory: requested };
+  }
+  fs.writeFileSync(EDGE_PROFILE_CONFIG_FILE, JSON.stringify(browserProfileSelection), "utf8");
+  addDiagnosticLog("edge_profile_selected", { mode: browserProfileSelection.mode, directory: browserProfileSelection.directory });
+  return {
+    success: true, selected: browserProfileSelection,
+    message: browserProfileSelection.mode === "cosmos"
+      ? "Выбран изолированный профиль Cosmos Assistant."
+      : "Выбран профиль Edge «" + requested + "». Перед запуском закрой все обычные окна Edge, чтобы браузер открылся с удалённой отладкой. Пароли и cookie не извлекаются."
+  };
 }
+try {
+  const saved = JSON.parse(fs.readFileSync(EDGE_PROFILE_CONFIG_FILE, "utf8"));
+  if (saved?.mode === "cosmos") browserProfileSelection = { mode: "cosmos", directory: null };
+  else if (saved?.mode === "user" && listEdgeProfiles().profiles.some(item => item.directory === saved.directory)) browserProfileSelection = { mode: "user", directory: saved.directory };
+} catch {}
+
 function currentEdgeLaunchConfig() {
   return browserProfileSelection.mode === "user"
     ? { userDataDir: EDGE_USER_DATA_DIR, profileDirectory: browserProfileSelection.directory }
