@@ -1157,7 +1157,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
       return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом.",blocker};
     }
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
-    const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
+    const risky=/(отправ|послать|опубликов|удал|убрать|купить|оплат|плат[её]ж|отклик|заказать|сохранить|изменить|редактир|применить изменения|submit|send|publish|delete|remove|buy|pay|checkout|save|edit|update)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
     if(risky&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
     el.click();return {ok:true,message:"Нажат элемент по ref: "+label.slice(0,160)};
   };
@@ -1525,7 +1525,7 @@ async function clickBrowserElement(site,text,confirmed) {
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
     const rect=el.getBoundingClientRect(),x=Math.max(0,Math.min(innerWidth-1,rect.left+rect.width/2)),y=Math.max(0,Math.min(innerHeight-1,rect.top+rect.height/2)),top=document.elementFromPoint(x,y);if(!top||!(top===el||el.contains(top))){const blocker=top?{tag:top.tagName.toLowerCase(),role:top.getAttribute("role")||"",text:String(top.innerText||top.textContent||"").trim().slice(0,160),ariaLabel:top.getAttribute("aria-label")||"",className:String(top.className||"").slice(0,160),overlay:overlayResolver?overlayResolver(top,x,y):null}:null;return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом.",blocker};}
-    const risky=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|применить|подтверд|заказать|сохран|завершить|send|publish|delete|remove|buy|pay|checkout|apply|submit|confirm|save)/i.test(txt);
+    const risky=/(отправ|послать|опубликов|публикац|удал|убрать|купить|оплат|плат[её]ж|отклик|заказать|сохранить|изменить|редактир|применить изменения|подтвердить отправ|send|publish|delete|remove|buy|pay|checkout|submit|save|edit|update)/i.test(txt);
     const submit=el.matches("input[type='submit'],button[type='submit']");
     if((risky||submit)&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&expectedHref)el.target="_self";
@@ -2586,8 +2586,13 @@ const server = http.createServer(async (req, res) => {
         addDiagnosticLog("confirmation_expired", { tool: pending.name, confirmationId: id });
         return send(res, 410, { error: "Время подтверждения истекло. Запроси действие заново." });
       }
-      pendingConfirmations.delete(id);
       if (body.decision !== "confirm" && body.decision !== "cancel") return send(res, 400, { error: "Некорректное решение подтверждения." });
+      const confirmableTools = ["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "run_cmd", "send_keyboard_input", "click_screen_point", "handle_browser_dialog", "set_window_state", "press_browser_key"];
+      if (body.decision === "confirm" && !confirmableTools.includes(pending.name)) {
+        addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
+        return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
+      }
+      pendingConfirmations.delete(id);
       if (body.decision === "cancel") {
         addDiagnosticLog("confirmation_cancelled", { tool: pending.name, confirmationId: id });
         if (pending.resumeState) {
@@ -2602,10 +2607,7 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
       }
-      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "run_cmd", "send_keyboard_input", "click_screen_point", "handle_browser_dialog", "set_window_state", "press_browser_key"].includes(pending.name)) {
-        addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
-        return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
-      }
+      
       const startedAt = Date.now();
       let toolResult;
       try {
