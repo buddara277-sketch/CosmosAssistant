@@ -704,6 +704,25 @@ async function resolvePublicAddresses(host) {
   throw error;
 }
 
+function getErrorCauseChain(error, maxDepth = 5) {
+  const chain = [];
+  const seen = new Set();
+  let current = error;
+  while (current && typeof current === "object" && chain.length < maxDepth && !seen.has(current)) {
+    seen.add(current);
+    chain.push({
+      name: String(current.name || "Error").slice(0, 80),
+      code: String(current.code || "").slice(0, 80) || null,
+      message: String(current.message || current).slice(0, 400)
+    });
+    current = current.cause;
+  }
+  return {
+    nativeCode: chain.map(item => item.code).find(Boolean) || null,
+    chain
+  };
+}
+
 function classifyNetworkFailure(error) {
  const code=String(error&&((error.code)||(error.cause&&error.cause.code)||(error.cause&&error.cause.cause&&error.cause.cause.code))||"").toUpperCase(),message=String(error&&error.message||error||"");
  if(code==="DNS_RESOLUTION_FAILED"||["ENOTFOUND","EAI_AGAIN","EAI_FAIL","ENODATA"].includes(code))return {code:"DNS_RESOLUTION_FAILED",stage:"dns",nativeCode:code,message};
@@ -974,14 +993,21 @@ async function edgeTargets() {
   }
   activeBrowserTargetId = null;
   const failureMessage = String(lastError?.message || lastError || "неизвестная ошибка");
+  const causeInfo = getErrorCauseChain(lastError);
+  const cdpFailure = causeInfo.nativeCode === "ECONNREFUSED"
+    ? "Порт 9222 отклонил соединение (ECONNREFUSED): Edge не слушает CDP на этом порту."
+    : causeInfo.nativeCode === "ETIMEDOUT" || causeInfo.nativeCode === "ESOCKETTIMEDOUT"
+      ? "Истекло время ожидания ответа CDP на порту 9222."
+      : "Не удалось связаться с CDP на порту 9222.";
   addDiagnosticLog("edge_cdp_unreachable", {
     endpoint: "127.0.0.1:9222", attempts: 3,
-    nativeCode: lastError?.cause?.code || lastError?.code || null,
+    nativeCode: causeInfo.nativeCode,
+    errorChain: causeInfo.chain,
     message: failureMessage
   });
-  const error = new Error("Edge CDP не отвечает после трёх попыток. Открой сайт именно через Cosmos Assistant: обычное окно Edge не подключается автоматически. Причина: " + failureMessage);
+  const error = new Error(cdpFailure + " Причина Node.js: " + failureMessage);
   error.code = "EDGE_CONNECTION_TIMEOUT";
-  error.details = { attempts: 3, endpoint: "127.0.0.1:9222", nativeCode: lastError?.cause?.code || lastError?.code || null, lastError: failureMessage };
+  error.details = { attempts: 3, endpoint: "127.0.0.1:9222", nativeCode: causeInfo.nativeCode, errorChain: causeInfo.chain, lastError: failureMessage };
   throw error;
 }
 
@@ -1027,7 +1053,11 @@ async function waitForNewBrowserTarget(expectedUrl,timeoutMs=15000) {
   const deadline=Date.now()+timeoutMs;
   let lastError=null;
   while(Date.now()<deadline){
-    const tabs=await edgeTargets().catch(error=>{lastError=error;return [];});
+    const tabs=await edgeTargets().catch(error=>{
+      lastError=error;
+      if(error?.code==="EDGE_CONNECTION_TIMEOUT") throw error;
+      return [];
+    });
     const target=tabs.find(item=>item.url===expectedUrl)||tabs.find(item=>{try{return new URL(item.url).origin===new URL(expectedUrl).origin;}catch{return false;}});
     if(target)return await waitForBrowserNavigation(target.id,"about:blank",expectedUrl,Math.max(1000,deadline-Date.now()));
     await new Promise(resolve=>setTimeout(resolve,400));
