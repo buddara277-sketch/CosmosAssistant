@@ -286,6 +286,27 @@ function focusWindow(processId) {
   if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось активировать окно.").trim());
   return { success: true, processId: id, title: String(result.stdout || "").trim().slice(0, 240), message: "Окно выведено на передний план." };
 }
+function setWindowState(processId, state, confirmed = false) {
+  if (process.platform !== "win32") throw new Error("Управление окнами доступно только в Windows.");
+  const id = Math.floor(Number(processId));
+  if (!Number.isInteger(id) || id <= 0) throw new Error("Укажи корректный processId из list_windows.");
+  if (!["minimize", "maximize", "restore", "close"].includes(state)) throw new Error("Состояние должно быть minimize, maximize, restore или close.");
+  if (state === "close" && confirmed !== true) throw new Error("Закрытие окна может потерять несохранённые данные и требует отдельного подтверждения.");
+  if (state === "close") {
+    const script = "$p=Get-Process -Id " + id + " -ErrorAction Stop; if(-not $p.CloseMainWindow()){throw 'Приложение не приняло команду закрытия окна'}; 'close-requested'";
+    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 15000, windowsHide: true });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось закрыть окно.").trim());
+    return { success: true, processId: id, state, message: "Приложению отправлена штатная команда закрытия окна." };
+  }
+  const command = state === "maximize" ? 3 : state === "minimize" ? 6 : 9;
+  const script = "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class CosmosWin32State { [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd,int nCmdShow); }'; $p=Get-Process -Id " + id + " -ErrorAction Stop; if($p.MainWindowHandle -eq 0){throw 'У процесса нет главного окна'}; [CosmosWin32State]::ShowWindow($p.MainWindowHandle," + command + ") | Out-Null; 'ok'";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 15000, windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось изменить состояние окна.").trim());
+  return { success: true, processId: id, state, message: "Состояние окна изменено: " + state + "." };
+}
+
 function sendKeyboardInput(keys, confirmed = false) {
   if (process.platform !== "win32") throw new Error("Ввод клавиш доступен только в Windows.");
   const value = String(keys || "");
@@ -473,6 +494,7 @@ const LOCAL_FUNCTIONS = [
   { name: "capture_screen", description: "Сохранить PNG-снимок основного экрана Windows в рабочей папке Cosmos. Вызывай только по запросу пользователя.", parameters: { type: "object", properties: {} } },
   { name: "list_windows", description: "Показать открытые окна Windows с заголовками, именами процессов и processId.", parameters: { type: "object", properties: {} } },
   { name: "focus_window", description: "Активировать окно Windows по processId из list_windows.", parameters: { type: "object", properties: { processId: { type: "integer" } }, required: ["processId"] } },
+  { name: "set_window_state", description: "Свернуть, развернуть, восстановить или штатно закрыть окно Windows по processId. Закрытие требует отдельного подтверждения.", parameters: { type: "object", properties: { processId: { type: "integer" }, state: { type: "string", enum: ["minimize", "maximize", "restore", "close"] }, confirmed: { type: "boolean" } }, required: ["processId", "state", "confirmed"] } },
   { name: "send_keyboard_input", description: "Отправить комбинацию клавиш активному окну. Опасные сочетания закрытия/удаления требуют подтверждения.", parameters: { type: "object", properties: { keys: { type: "string" }, confirmed: { type: "boolean" } }, required: ["keys", "confirmed"] } },
   { name: "click_screen_point", description: "Выполнить клик мышью по координатам основного экрана. Передай описание цели; для отправки, оплаты, удаления и публикации требуется подтверждение.", parameters: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" }, button: { type: "string", enum: ["left", "right", "middle"] }, description: { type: "string" }, confirmed: { type: "boolean" } }, required: ["x", "y", "button", "description", "confirmed"] } },
   { name: "list_directory", description: "Показать содержимое указанной папки. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
@@ -1680,6 +1702,7 @@ async function executeLocalFunction(name, args) {
   if (name === "capture_screen") return captureScreen();
   if (name === "list_windows") return listWindows();
   if (name === "focus_window") return focusWindow(args.processId);
+  if (name === "set_window_state") return setWindowState(args.processId, args.state, args.confirmed === true);
   if (name === "send_keyboard_input") return sendKeyboardInput(args.keys, args.confirmed === true);
   if (name === "click_screen_point") return clickScreenPoint(args.x, args.y, args.button, args.description, args.confirmed === true);
   if (name === "list_directory") {
@@ -1965,8 +1988,10 @@ async function runAssistantTurn(messages, options = {}) {
                 ? "Закрыть вкладку Edge: " + String(args.site || "current")
                 : callName === "run_powershell" || callName === "run_cmd"
                   ? "Выполнить команду в " + String(args.cwd || "рабочей папке")
-                  : callName === "handle_browser_dialog"
-                    ? "Принять JavaScript-диалог на сайте " + String(args.site || "current")
+                  : callName === "set_window_state"
+                    ? "Изменить состояние окна Windows на " + String(args.state || "")
+                    : callName === "handle_browser_dialog"
+                      ? "Принять JavaScript-диалог на сайте " + String(args.site || "current")
                     : callName === "send_keyboard_input"
                       ? "Отправить клавиатурную комбинацию: " + String(args.keys || "")
                     : callName === "click_screen_point"
@@ -1976,8 +2001,10 @@ async function runAssistantTurn(messages, options = {}) {
             ? { recipient: String(args.recipient || ""), message: String(args.text || "") }
             : callName === "run_powershell" || callName === "run_cmd"
               ? { cwd: String(args.cwd || ""), command: String(args.script || args.command || "").slice(0, 3000) }
-              : callName === "handle_browser_dialog"
-                ? { site: String(args.site || "current"), accept: args.accept === true, promptText: String(args.promptText || "") }
+              : callName === "set_window_state"
+                ? { processId: args.processId, state: String(args.state || "") }
+                : callName === "handle_browser_dialog"
+                  ? { site: String(args.site || "current"), accept: args.accept === true, promptText: String(args.promptText || "") }
                 : callName === "send_keyboard_input"
                   ? { keys: String(args.keys || "") }
                 : callName === "click_screen_point"
@@ -2311,7 +2338,7 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
       }
-      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "run_cmd", "send_keyboard_input", "click_screen_point", "handle_browser_dialog"].includes(pending.name)) {
+      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "run_cmd", "send_keyboard_input", "click_screen_point", "handle_browser_dialog", "set_window_state"].includes(pending.name)) {
         addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
         return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
       }
