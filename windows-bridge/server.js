@@ -43,9 +43,11 @@ const DIAGNOSTIC_LOG_LIMIT = 500;
 const diagnosticLogs = [];
 const DIAGNOSTIC_LOG_FILE = path.join(DATA_DIR, "diagnostics.jsonl");
 const pendingConfirmations = new Map();
-function pruneExpiredConfirmations(now=Date.now(),pendingMap=pendingConfirmations,log=addDiagnosticLog) {
+const expiredConfirmations = new Map();
+function pruneExpiredConfirmations(now=Date.now(),pendingMap=pendingConfirmations,log=addDiagnosticLog,expiredMap=expiredConfirmations) {
  let removed=0;
- for(const [id,pending] of pendingMap){const expiresAt=pending.expiresAt||(pending.createdAt+10*60*1000);if(now>expiresAt){pendingMap.delete(id);if(typeof log==="function")log("confirmation_expired",{tool:pending.name,confirmationId:id,reason:"ttl_cleanup"});removed++;}}
+ for(const [id,pending] of pendingMap){const expiresAt=pending.expiresAt||(pending.createdAt+10*60*1000);if(now>expiresAt){pendingMap.delete(id);expiredMap.set(id,now);if(typeof log==="function")log("confirmation_expired",{tool:pending.name,confirmationId:id,reason:"ttl_cleanup"});removed++;}}
+ for(const [id,expiredAt] of expiredMap){if(now-expiredAt>10*60*1000)expiredMap.delete(id);}
  return removed;
 }
 const confirmationCleanupTimer=setInterval(()=>pruneExpiredConfirmations(),60_000);
@@ -2680,11 +2682,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/assistant/confirm") {
       const body = await readJson(req, 30000);
       const id = String(body.id || "");
-      pruneExpiredConfirmations();
       const pending = pendingConfirmations.get(id);
-      if (!pending) return send(res, 404, { error: "Подтверждение не найдено или уже использовано." });
+      if (!pending) {
+        if(expiredConfirmations.has(id))return send(res, 410, { error: "Время подтверждения истекло. Запроси действие заново.", code: "CONFIRMATION_EXPIRED" });
+        return send(res, 404, { error: "Подтверждение не найдено или уже использовано." });
+      }
       if (Date.now() > (pending.expiresAt || (pending.createdAt + 10 * 60 * 1000))) {
-        pendingConfirmations.delete(id);
+        pendingConfirmations.delete(id);expiredConfirmations.set(id,Date.now());
         addDiagnosticLog("confirmation_expired", { tool: pending.name, confirmationId: id });
         return send(res, 410, { error: "Время подтверждения истекло. Запроси действие заново.", code: "CONFIRMATION_EXPIRED" });
       }
