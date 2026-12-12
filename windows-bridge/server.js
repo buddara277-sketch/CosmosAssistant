@@ -1112,7 +1112,9 @@ async function writeProjectFile(inputPath, inputContent) {
   const temp = path.join(path.dirname(target),"."+path.basename(target)+"."+crypto.randomUUID()+".tmp");
   try { await fs.promises.writeFile(temp,inputContent,{encoding:"utf8",flag:"wx"}); await fs.promises.rename(temp,target); }
   catch(e) { await fs.promises.rm(temp,{force:true}).catch(()=>{}); throw e; }
-  return {success:true,path:target,projectRoot:root,backupPath,bytes:Buffer.byteLength(inputContent,"utf8"),message:backupPath ? "Файл обновлён. Резервная копия: "+backupPath : "Новый файл создан внутри Git-проекта."};
+  const saved = await fs.promises.readFile(target, "utf8");
+  if (saved !== inputContent) throw new Error("Проверка сохранённого файла не прошла: содержимое отличается.");
+  return {success:true,path:target,projectRoot:root,backupPath,bytes:Buffer.byteLength(inputContent,"utf8"),verified:true,message:backupPath ? "Файл обновлён и проверен. Резервная копия: "+backupPath : "Новый файл создан и проверен внутри Git-проекта."};
 }
 function siteDomains(site) {
   const map={hh:["hh.ru"],avito:["avito.ru"],telegram:["telegram.org","t.me","web.telegram.org"],vk:["vk.com","vk.ru"],github:["github.com"]};
@@ -1500,7 +1502,40 @@ try{
 }finally{$verifyApp.Quit()}
 if($wordCount -le 0){throw 'Проверка DOCX не прошла: документ пуст.'}
 [Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;words=$wordCount;verified=$true}))`;
-const CREATE_PPT_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop';$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json;$app=New-Object -ComObject PowerPoint.Application\ntry{$app.Visible=-1;$pres=$app.Presentations.Add();$first=$pres.Slides.Add(1,1);$first.Shapes.Title.TextFrame.TextRange.Text=[string]$p.title;try{$first.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text='Подготовлено Cosmos Assistant'}catch{}\nforeach($item in $p.slides){$slide=$pres.Slides.Add($pres.Slides.Count+1,2);$slide.Shapes.Title.TextFrame.TextRange.Text=[string]$item.title;$body=$slide.Shapes.Placeholders.Item(2).TextFrame.TextRange;$body.Text=[string]$item.body;$body.Font.Size=22}\n$pres.SaveAs($p.path,24);$pres.Close()}finally{$app.Quit()}\n[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;slides=$p.slides.Count}))";
+const CREATE_PPT_SCRIPT = String.raw`[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$ErrorActionPreference='Stop'
+$p=Get-Content -LiteralPath $args[0] -Raw -Encoding UTF8 | ConvertFrom-Json
+$app=New-Object -ComObject PowerPoint.Application
+$pres=$null
+try{
+ $app.Visible=-1
+ $pres=$app.Presentations.Add()
+ $first=$pres.Slides.Add(1,1)
+ $first.Shapes.Title.TextFrame.TextRange.Text=[string]$p.title
+ try{$first.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text='Подготовлено Cosmos Assistant'}catch{}
+ foreach($item in $p.slides){
+  $slide=$pres.Slides.Add($pres.Slides.Count+1,2)
+  $slide.Shapes.Title.TextFrame.TextRange.Text=[string]$item.title
+  $body=$slide.Shapes.Placeholders.Item(2).TextFrame.TextRange
+  $body.Text=[string]$item.body
+  $body.Font.Size=22
+ }
+ $pres.SaveAs([string]$p.path,24)
+ $pres.Close()
+ $pres=$null
+}finally{
+ if($pres){$pres.Close()}
+ $app.Quit()
+}
+$verifyApp=New-Object -ComObject PowerPoint.Application
+try{
+ $verifyApp.Visible=$false
+ $verify=$verifyApp.Presentations.Open([string]$p.path,$true,$false,$false)
+ $slideCount=$verify.Slides.Count
+ $verify.Close()
+}finally{$verifyApp.Quit()}
+if($slideCount -ne ($p.slides.Count+1)){throw 'Проверка PPTX не прошла: количество слайдов не совпало.'}
+[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;slides=$slideCount;verified=$true}))`;
 async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
 async function createOrEditDocument(inputPath,title,content,format){if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");let target=safePath(inputPath);const requested=String(format||"").toLowerCase();if(requested==="docx"&&path.extname(target).toLowerCase()!==".docx")target=path.join(path.dirname(target),path.basename(target,path.extname(target))+".docx");if(requested==="txt"&&path.extname(target).toLowerCase()!==".txt")target=path.join(path.dirname(target),path.basename(target,path.extname(target))+".txt");if(requested==="md"&&path.extname(target).toLowerCase()!==".md")target=path.join(path.dirname(target),path.basename(target,path.extname(target))+".md");const info=await prepareWorkingOutput(target,[".docx",".txt",".md"]);let verification;if(info.ext===".docx")verification=await runPowerShellTask(CREATE_WORD_SCRIPT,{path:info.target,title:String(title||"").slice(0,300),content});else{const temp=info.target+"."+crypto.randomUUID()+".tmp";await fs.promises.writeFile(temp,(title?String(title)+"\n\n":"")+content,{encoding:"utf8",flag:"wx"});await fs.promises.rename(temp,info.target);const stat=await fs.promises.stat(info.target);if(!stat.isFile()||stat.size===0)throw new Error("Проверка созданного текстового документа не пройдена.");verification={verified:true,bytes:stat.size};}const stat=await fs.promises.stat(info.target);if(!stat.isFile()||stat.size===0)throw new Error("Файл документа не найден после сохранения.");return {success:true,path:info.target,backupPath:info.backupPath,verification,message:(info.backupPath?"Документ обновлён; копия: "+info.backupPath:"Документ создан и проверен: "+info.target)};}
 async function createSpreadsheet(inputPath,title,sheets){
@@ -1536,7 +1571,7 @@ async function createSpreadsheet(inputPath,title,sheets){
  return {success:true,path:info.target,backupPath:info.backupPath,message:"Книга XLSX создана и проверена: "+info.target+"; листов: "+normalized.length+"; ячеек: "+totalCells,verification:result};
 }
 
-async function createPresentation(inputPath,title,slides){if(!Array.isArray(slides)||!slides.length||slides.length>30)throw new Error("Презентация должна содержать от 1 до 30 слайдов.");const data=slides.map((x,i)=>({title:String(x.title||("Слайд "+(i+1))).slice(0,200),body:String(x.body||"").slice(0,3500)}));if(data.reduce((n,x)=>n+x.title.length+x.body.length,0)>50000)throw new Error("Слишком большой объём презентации.");const info=await prepareWorkingOutput(inputPath,[".pptx"]);await runPowerShellTask(CREATE_PPT_SCRIPT,{path:info.target,title:String(title||"Презентация").slice(0,250),slides:data});return {success:true,path:info.target,backupPath:info.backupPath,message:"Презентация создана: "+info.target+(info.backupPath?"; копия: "+info.backupPath:"")};}
+async function createPresentation(inputPath,title,slides){if(!Array.isArray(slides)||!slides.length||slides.length>30)throw new Error("Презентация должна содержать от 1 до 30 слайдов.");const data=slides.map((x,i)=>({title:String(x.title||("Слайд "+(i+1))).slice(0,200),body:String(x.body||"").slice(0,3500)}));if(data.reduce((n,x)=>n+x.title.length+x.body.length,0)>50000)throw new Error("Слишком большой объём презентации.");const info=await prepareWorkingOutput(inputPath,[".pptx"]);const verification=await runPowerShellTask(CREATE_PPT_SCRIPT,{path:info.target,title:String(title||"Презентация").slice(0,250),slides:data});const stat=await fs.promises.stat(info.target);if(!stat.isFile()||stat.size===0)throw new Error("PPTX не найден после сохранения.");return {success:true,path:info.target,bytes:stat.size,verification,backupPath:info.backupPath,message:"Презентация создана, повторно открыта и проверена: "+info.target+(info.backupPath?"; копия: "+info.backupPath:"")};}
 async function uploadBrowserFile(site,inputPath,selector){const target=await activeSiteTarget(site||"current"),file=safePath(inputPath);if(!isInsideSearchRoots(file))throw new Error("Файл должен быть в рабочей папке Cosmos.");const st=await fs.promises.lstat(file);if(st.isSymbolicLink()||!st.isFile()||st.size>25*1024*1024)throw new Error("Файл недоступен или больше 25 МБ.");const css=String(selector||"input[type=file]").trim();if(!css||css.length>300)throw new Error("Некорректный селектор загрузки.");const doc=await edgeCommand(target,"DOM.getDocument",{depth:-1,pierce:true}),found=await edgeCommand(target,"DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:css});if(!found.nodeIds||found.nodeIds.length!==1)throw new Error("Нужно однозначно определить одно поле загрузки.");await edgeCommand(target,"DOM.setFileInputFiles",{nodeId:found.nodeIds[0],files:[file]});return {success:true,path:file,message:"Файл прикреплён; форма не отправлена."};}
 async function sendTelegramMessage(recipient,message,confirmed){const who=String(recipient||"").trim(),body=String(message||"");if(!who||!body.trim()||body.length>12000)throw new Error("Укажи получателя и текст сообщения.");if(confirmed!==true)throw new Error("Нуждается в отдельном подтверждении отправки.");const target=await activeSiteTarget("telegram"),fn=function(who,body){const norm=x=>String(x||"").replace(/\s+/g," ").trim().toLowerCase(),header=[...document.querySelectorAll("header,[class*='chat-info'],[class*='ChatInfo']")].map(x=>x.innerText||"").join(" ")+document.title;if(!norm(header).includes(norm(who)))return {ok:false,error:"Заголовок открытого чата не совпадает с получателем."};const vis=x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return s.display!=="none"&&s.visibility!=="hidden"&&r.width>0&&r.height>0;},fields=[...document.querySelectorAll(".input-message-input,[contenteditable='true'],textarea")].filter(vis).filter(x=>!/(search|поиск)/i.test((x.getAttribute("placeholder")||"")+" "+(x.getAttribute("aria-label")||"")+" "+x.className));if(fields.length!==1)return {ok:false,error:"Поле сообщения не найдено однозначно."};const field=fields[0];field.focus();if(field.isContentEditable){field.textContent=body;field.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:body}));}else{const proto=field.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,set=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(set)set.call(field,body);else field.value=body;field.dispatchEvent(new Event("input",{bubbles:true}));}const buttons=[...document.querySelectorAll("button,[role='button']")].filter(vis).filter(x=>/^(send|отправить)$/i.test((x.getAttribute("aria-label")||x.title||x.innerText||"").trim()));if(buttons.length!==1)return {ok:false,error:"Кнопка отправки не найдена однозначно; сообщение не отправлено."};buttons[0].click();return {ok:true,message:"Сообщение отправлено контакту "+who};};const result=await edgeEvaluate(target,"("+fn.toString()+")("+JSON.stringify(who)+","+JSON.stringify(body)+")");if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось отправить сообщение.");return result;}
 
