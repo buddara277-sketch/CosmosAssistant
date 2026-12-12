@@ -773,7 +773,8 @@ async function openBrowserSite(input) {
   if (existing.length) {
     const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
     activeBrowserTargetId = target.id;
-    await edgeEvaluate(target, "location.href = " + JSON.stringify(targetUrl));
+    const navigation=await edgeCommand(target,"Page.navigate",{url:targetUrl});
+    if(navigation.errorText)throw new Error("Edge отклонил переход: "+navigation.errorText);
     const loaded=await waitForBrowserNavigation(target.id,target.url,targetUrl);
     return {
       success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState, reusedTab: true, profile: launchConfig.userDataDir,
@@ -828,6 +829,7 @@ async function waitForBrowserNavigation(targetId,previousUrl,expectedUrl,timeout
     const tabs=await edgeTargets().catch(error=>{lastError=error;return [];});
     const target=tabs.find(item=>item.id===targetId);
     if(target&&target.url&&(target.url!==lastUrl||target.url===expectedUrl)){
+      lastUrl=target.url;
       try{
         await assertPublicBrowserUrl(target.url);
         const ready=await edgeEvaluate(target,"new Promise(resolve=>{if(document.readyState!=='loading')resolve(document.readyState);else document.addEventListener('DOMContentLoaded',()=>resolve(document.readyState),{once:true})})");
@@ -1133,7 +1135,8 @@ async function openBrowserUrl(input) {
   const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}});
   if(!target)throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
   activeBrowserTargetId=target.id;
-  await edgeEvaluate(target,"location.href = "+JSON.stringify(parsed.href));
+  const navigation=await edgeCommand(target,"Page.navigate",{url:parsed.href});
+  if(navigation.errorText)throw new Error("Edge отклонил переход: "+navigation.errorText);
   const loaded=await waitForBrowserNavigation(target.id,target.url,parsed.href);
   return {success:true,url:loaded.url,title:loaded.title,readyState:loaded.readyState,message:"Ссылка открыта; Edge подтвердил готовность документа. Новая вкладка не создавалась."};
 }
