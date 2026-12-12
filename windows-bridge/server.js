@@ -1937,7 +1937,7 @@ function detectFileSignature(buffer){
  if(b.length>=4&&b.subarray(0,4).equals(Buffer.from([0x50,0x4b,0x03,0x04])))return "zip";
  if(b.length>=8&&b.subarray(0,8).equals(Buffer.from([0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1])))return "ole";
  if(b.length>=5&&b.subarray(0,5).toString("ascii")==="%PDF-")return "pdf";
- if(b.length>=5&&b.subarray(0,5).toString("ascii")==="{\\rtf")return "rtf";
+ if(b.length>=5&&b[0]===0x7b&&b[1]===0x5c&&b.subarray(2,5).toString("ascii")==="rtf")return "rtf";
  return "text_or_unknown";
 }
 function validateFileSignature(buffer,extension){
