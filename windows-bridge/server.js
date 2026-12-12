@@ -2257,6 +2257,13 @@ async function requestProvider(messages, includeFunctions) {
     addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:response.status,durationMs:Date.now()-startedAt,...details});
     throw new Error(details.message||("Провайдер вернул HTTP "+response.status));
   }
+  if(modelConfig.provider==="gigachat"){
+    const message=data.choices?.[0]?.message||{};
+    const functionName=String(message.function_call?.name||"");
+    const failure=parseImageGenerationFailure(message.content);
+    if(functionName==="text2image")addDiagnosticLog("image_generation_provider_call",{stage:"provider_function_call",provider:modelConfig.provider,model:modelConfig.model,callName:functionName,hasArguments:!!message.function_call?.arguments});
+    if(failure)addDiagnosticLog("image_generation_failed",{stage:"provider_result",provider:modelConfig.provider,model:modelConfig.model,...failure});
+  }
   return data;
 }
 
