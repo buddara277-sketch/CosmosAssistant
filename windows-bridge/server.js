@@ -683,8 +683,8 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(bounds.x),Math.round(bounds.y),Math.round(bounds.width),Math.round(bounds.height)].join("|");
     if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура элемента изменилась. Создай новый снапшот."};
     const s=getComputedStyle(el);
-    if(s.display==="none"||s.visibility==="hidden"||r.width<=0||r.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
-    const x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2)),top=document.elementFromPoint(x,y);
+    if(s.display==="none"||s.visibility==="hidden"||bounds.width<=0||bounds.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
+    const x=Math.max(0,Math.min(innerWidth-1,bounds.left+bounds.width/2)),y=Math.max(0,Math.min(innerHeight-1,bounds.top+bounds.height/2)),top=document.elementFromPoint(x,y);
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
