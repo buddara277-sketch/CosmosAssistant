@@ -327,7 +327,9 @@ test("confirmation controls stay visible in the tools panel and remain disabled 
 });
 
 test("confirmation endpoint validates before consuming pending action and allows browser element confirmation",()=>{
-  const route=source.slice(source.indexOf('url.pathname === "/api/assistant/confirm"'),source.indexOf('url.pathname === "/api/assistant/extend"'));
+  const routeStart=source.indexOf('url.pathname === "/api/assistant/confirm"');
+  const routeEnd=source.indexOf('return send(res, 404, { error: "Маршрут не найден." })',routeStart);
+  const route=source.slice(routeStart,routeEnd);
   const validate=route.indexOf("confirmableTools.includes(pending.name)");
   const consume=route.indexOf("pendingConfirmations.delete(id)");
   assert.ok(validate>=0&&consume>validate);
