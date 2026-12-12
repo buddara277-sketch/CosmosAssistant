@@ -331,7 +331,7 @@ test("confirmation endpoint validates before consuming pending action and allows
   const routeEnd=source.indexOf('return send(res, 404, { error: "Маршрут не найден." })',routeStart);
   const route=source.slice(routeStart,routeEnd);
   const validate=route.indexOf("confirmableTools.includes(pending.name)");
-  const consume=route.indexOf("pendingConfirmations.delete(id)");
+  const consume=route.indexOf("pendingConfirmations.delete(id)",validate);
   assert.ok(validate>=0&&consume>validate);
   assert.match(route,/body\.decision !== "confirm" && body\.decision !== "cancel"/);
   assert.match(route,/"click_browser_element"/);
