@@ -2471,7 +2471,7 @@ function appendToolResult(state, item, result) {
 
 function applyProviderCapabilityContext(transcript,provider){
  const list=Array.isArray(transcript)?transcript:[];
- const marker="\\n\\nТЕКУЩИЙ ПРОВАЙДЕР BRIDGE: ";
+ const marker=String.fromCharCode(10,10)+"ТЕКУЩИЙ ПРОВАЙДЕР BRIDGE: ";
  const selected=String(provider||"").toLowerCase();
  const instruction=selected==="gigachat"
   ?"Выбран GigaChat. Для генерации изображений с нуля доступна встроенная функция text2image; вызывай её через обычный запрос к модели. Это встроенная функция провайдера, не локальный инструмент. При отсутствии изображения в ответе не заявляй о генерации."
