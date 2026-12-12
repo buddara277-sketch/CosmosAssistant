@@ -369,8 +369,8 @@ function classifyScreenPointRisk(info) {
  const browser=/^(msedge|chrome|brave|firefox|opera|vivaldi)$/i.test(process);
  if(bank)return {required:true,reason:"Банковское или платёжное приложение"};
  if(role==="unknown"||!name)return {required:true,reason:"Роль или доступное имя элемента не определены"};
- if(riskyLabel)return {required:true,reason:"Доступное имя элемента указывает на отправку, оплату, удаление или публикацию"};
- if(browser||messenger)return {required:false,reason:"Известный браузер/мессенджер; риск определяется по реальному элементу, а не описанию модели"};
+ if(role==="button"&&riskyLabel)return {required:true,reason:"Доступное имя кнопки указывает на отправку, оплату, удаление или публикацию"};
+ if(browser||messenger)return {required:false,reason:"Известный браузер/мессенджер; риск определяется по типу и имени реального элемента, а не описанию модели"};
  if(/^(notepad|notepad\+\+|calculator|calc|explorer|applicationframehost)$/i.test(process))return {required:false,reason:"Известное локальное приложение"};
  if(["textbox","pane","document","list","listitem","link","menu"].includes(role))return {required:false,reason:"Чтение, навигация или ввод без отправки"};
  if(role==="button")return {required:false,reason:"Нейтральная кнопка в известном контексте"};
