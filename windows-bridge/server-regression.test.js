@@ -344,7 +344,8 @@ test("ordinary browser navigation and clicks do not require confirmation; send/c
   assert.match(textClick,/отправ\|послать[\s\S]*?удал[\s\S]*?сохранить[\s\S]*?изменить/);
   const riskExpression=textClick.match(/const risky=\/(.*?)\/i\.test\(txt\);/s)?.[1]||"";
   assert.ok(riskExpression.length>0);
-  assert.doesNotMatch(riskExpression,/завершить|(?:^|\\|)apply(?:\\||$)|(?:^|\\|)confirm(?:\\||$)/);\n  assert.doesNotMatch(riskExpression,/\\|применить\\|/);
+  assert.doesNotMatch(riskExpression,/завершить|(?:^|\\|)apply(?:\\||$)|(?:^|\\|)confirm(?:\\||$)/);
+  assert.doesNotMatch(riskExpression,/\|применить\|/);
 });
 
 test("overwriting existing documents and project files requires confirmation; new files do not",async()=>{
