@@ -944,12 +944,12 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const el=document.querySelector(selector);
     if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
     const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
-    const r=el.getBoundingClientRect();
-    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|");
+    const rect=el.getBoundingClientRect();
+    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(rect.x),Math.round(rect.y),Math.round(rect.width),Math.round(rect.height)].join("|");
     if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура элемента изменилась. Создай новый снапшот."};
     const s=getComputedStyle(el);
-    if(s.display==="none"||s.visibility==="hidden"||r.width<=0||r.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
-    const x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2)),top=document.elementFromPoint(x,y);
+    if(s.display==="none"||s.visibility==="hidden"||rect.width<=0||rect.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
+    const x=Math.max(0,Math.min(innerWidth-1,rect.left+rect.width/2)),y=Math.max(0,Math.min(innerHeight-1,rect.top+rect.height/2)),top=document.elementFromPoint(x,y);
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
@@ -980,8 +980,8 @@ async function typeBrowserRef(site,snapshotId,ref,value){
     const el=document.querySelector(selector);if(!el)return {ok:false,error:"STALE_REF: поле исчезло."};
     if(String(el.type||"").toLowerCase()==="password")return {ok:false,error:"Ввод в парольные поля через Cosmos запрещён."};
     const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
-    const r=el.getBoundingClientRect();
-    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|");
+    const rect=el.getBoundingClientRect();
+    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(rect.x),Math.round(rect.y),Math.round(rect.width),Math.round(rect.height)].join("|");
     if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура поля изменилась. Создай новый снапшот."};
     if(el.disabled||el.readOnly||el.getAttribute("aria-disabled")==="true")return {ok:false,error:"Поле недоступно для ввода."};
     el.focus();
@@ -1178,7 +1178,7 @@ async function clickBrowserElement(site,text,confirmed) {
   const target=await activeSiteTarget(site);
   const inspect=function(wanted,debugEnabled,targetId) {
     const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
-    const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
+    const visible=el=>{const s=getComputedStyle(el),rect=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&rect.width>0&&rect.height>0;};
     const allElements=[...document.querySelectorAll("*")];
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
     const ranked=nodes.map(el=>{
@@ -1187,12 +1187,12 @@ async function clickBrowserElement(site,text,confirmed) {
       return {el,score:exact?100:partial?60:0,names};
     }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
     const describe=(item,index,full)=>{
-      const el=item.el,r=el.getBoundingClientRect(),s=getComputedStyle(el),parent=el.parentElement;
+      const el=item.el,rect=el.getBoundingClientRect(),s=getComputedStyle(el),parent=el.parentElement;
       let checkVisibility=null;
       try{checkVisibility=typeof el.checkVisibility==="function"?el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}):null;}catch{}
-      const x=Math.round(r.x),y=Math.round(r.y),width=Math.round(r.width),height=Math.round(r.height);
+      const x=Math.round(rect.x),y=Math.round(rect.y),width=Math.round(rect.width),height=Math.round(rect.height);
       const signature=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value||""),x,y,width,height].join("|");
-      const data={ref:"dom:"+allElements.indexOf(el)+":"+signature,domIndex:allElements.indexOf(el),tag:el.tagName.toLowerCase(),role:el.getAttribute("role")||"",names:item.names,score:item.score,rect:{x,y,width,height},inViewport:r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight,checkVisibility,parent:parent?parent.tagName.toLowerCase()+(parent.id?"#"+parent.id:""):null,ancestorOfOther:false};
+      const data={ref:"dom:"+allElements.indexOf(el)+":"+signature,domIndex:allElements.indexOf(el),tag:el.tagName.toLowerCase(),role:el.getAttribute("role")||"",names:item.names,score:item.score,rect:{x,y,width,height},inViewport:rect.right>0&&rect.bottom>0&&rect.left<innerWidth&&rect.top<innerHeight,checkVisibility,parent:parent?parent.tagName.toLowerCase()+(parent.id?"#"+parent.id:""):null,ancestorOfOther:false};
       if(full)data.htmlSnippet=String(el.outerHTML||"").slice(0,200);
       return data;
     };
@@ -1222,7 +1222,7 @@ async function clickBrowserElement(site,text,confirmed) {
   const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
   const action=function(wanted,approved,expectedHref) {
     const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
-    const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
+    const visible=el=>{const s=getComputedStyle(el),rect=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&rect.width>0&&rect.height>0;};
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
     const ranked=nodes.map(el=>{
       const names=[el.innerText,el.textContent,el.getAttribute("aria-label"),el.getAttribute("title"),el.getAttribute("alt"),el.value].filter(Boolean).map(norm);
