@@ -1132,19 +1132,22 @@ function rankStaleBrowserRef(oldEntry,candidates){
   const norm=value=>String(value||"").replace(/\s+/g," ").trim().toLocaleLowerCase();
   const oldText=norm(oldEntry.text),oldAria=norm(oldEntry.ariaLabel),oldTitle=norm(oldEntry.title);
   const oldName=norm(oldEntry.name),oldPlaceholder=norm(oldEntry.placeholder),oldRole=norm(oldEntry.role),oldTag=norm(oldEntry.tag);
-  if(!oldText&&!oldAria)return null;
+  const inputLike=["input","textarea"].includes(oldTag)||oldRole==="textbox";
+  if(!oldText&&!oldAria&&!(inputLike&&(oldPlaceholder||oldName)))return null;
   const exactText=candidates.filter(item=>oldText&&norm(item.text)===oldText);
   const exactAria=candidates.filter(item=>oldAria&&norm(item.ariaLabel)===oldAria);
-  if(exactText.length>1||exactAria.length>1)return null;
+  const exactPlaceholder=candidates.filter(item=>inputLike&&oldPlaceholder&&norm(item.placeholder)===oldPlaceholder);
+  const exactInputName=candidates.filter(item=>inputLike&&oldName&&norm(item.name)===oldName);
+  if(exactText.length>1||exactAria.length>1||exactPlaceholder.length>1||exactInputName.length>1)return null;
   const scored=candidates.map(element=>{
-    const text=norm(element.text),aria=norm(element.ariaLabel);
-    const exactName=(!!oldText&&text===oldText)||(!!oldAria&&aria===oldAria);
+    const text=norm(element.text),aria=norm(element.ariaLabel),placeholder=norm(element.placeholder),name=norm(element.name);
+    const exactName=(!!oldText&&text===oldText)||(!!oldAria&&aria===oldAria)||(inputLike&&!!oldPlaceholder&&placeholder===oldPlaceholder)||(inputLike&&!!oldName&&name===oldName);
     let score=0;
     if(oldTag&&norm(element.tag)===oldTag)score+=3;
     if(oldRole&&norm(element.role)===oldRole)score+=3;
-    if(oldName&&norm(element.name)===oldName)score+=2;
+    if(oldName&&name===oldName)score+=inputLike?100:2;
     if(oldTitle&&norm(element.title)===oldTitle)score+=2;
-    if(oldPlaceholder&&norm(element.placeholder)===oldPlaceholder)score+=2;
+    if(oldPlaceholder&&placeholder===oldPlaceholder)score+=inputLike?100:2;
     if(oldText&&text===oldText)score+=100;
     if(oldAria&&aria===oldAria)score+=100;
     return {element,score,exactName};
@@ -1347,17 +1350,40 @@ async function typeBrowserRef(site,snapshotId,ref,value){
     const readBack=String(el.isContentEditable?el.textContent:el.value==null?"":el.value);
     return {ok:readBack===text,readBack,verified:readBack===text,message:readBack===text?"Текст введён и проверен чтением обратно.":"Значение после ввода не совпало."};
   };
+  const runAction=(actionTarget,item)=>edgeEvaluate(actionTarget,"("+action.toString()+")("+JSON.stringify(item.selector)+","+JSON.stringify(item.signature)+","+JSON.stringify(content)+")");
   let result;
-  try { result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+JSON.stringify(content)+")"); }
+  try { result=await runAction(target,entry); }
   catch(error) { error.details={...(error.details||{}),snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector}; throw await attachFreshSnapshot(site,error); }
+  let attemptedRemap=false,remappedSnapshotId=null,remappedFrom=null,remapMeta=null;
+  if(result&&!result.ok&&String(result.error||"").startsWith("STALE_REF")&&!attemptedRemap){
+    attemptedRemap=true;
+    const oldSnapshot=browserSnapshots.get(String(snapshotId||""));
+    try{
+      const fresh=await getBrowserSnapshot(site||"current");
+      const freshSnapshot=browserSnapshots.get(fresh.snapshotId);
+      const freshTarget=await activeSiteTarget(site||"current");
+      if(oldSnapshot&&freshSnapshot&&freshSnapshot.targetId===oldSnapshot.targetId&&freshTarget.id===oldSnapshot.targetId&&sameBrowserPageIdentity(oldSnapshot.url,freshSnapshot.url)&&sameBrowserPageIdentity(oldSnapshot.url,freshTarget.url)){
+        const match=rankStaleBrowserRef(entry,freshSnapshot.elements);
+        if(match){
+          const retryTarget=await activeSiteTarget(site||"current");
+          if(retryTarget.id===oldSnapshot.targetId&&sameBrowserPageIdentity(oldSnapshot.url,retryTarget.url)){
+            remappedFrom=String(ref||"");entry=match.element;remappedSnapshotId=fresh.snapshotId;remapMeta=match.matchedBy;
+            target=retryTarget;result=await runAction(target,entry);
+          }
+        }
+      }
+    }catch(remapError){remapMeta={rejected:true,reason:String(remapError&&remapError.message||remapError).slice(0,240)};}
+  }
   if(!result||!result.ok){
     const message=result&&result.error||"Не удалось ввести текст по ref.";
     const error=new Error(message);
-    error.code=(/STALE_REF/.exec(message)||[])[0]||"REF_ACTION_ERROR";
-    error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};
+    error.code=(result&&result.code)||(/STALE_REF/.exec(message)||[])[0]||"REF_ACTION_ERROR";
+    error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector,remapAttempted:attemptedRemap,remapAccepted:!!remappedSnapshotId,remap:remapMeta};
     throw await attachFreshSnapshot(site,error);
   }
   browserSnapshots.delete(snapshotId);
+  if(remappedSnapshotId)browserSnapshots.delete(remappedSnapshotId);
+  if(remappedSnapshotId)result.refUpdated={from:remappedFrom,to:entry.ref,matchedBy:remapMeta};
   return result;
 }
 async function pressBrowserKey(site,key,confirmed=false){
