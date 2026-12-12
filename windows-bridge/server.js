@@ -2191,7 +2191,7 @@ async function saveGeneratedImagesFromText(content) {
       await fs.promises.writeFile(target,bytes,{flag:"wx"});
       const stat=await fs.promises.stat(target);
       if(!stat.isFile()||stat.size!==bytes.length)throw new Error("Размер записанного файла не совпал с ответом API.");
-      saved.push({name,mime,path:target,bytes:stat.size,verified:true});
+      saved.push({name,mime,path:target,bytes:stat.size,verified:true,storedInternally:true,generated:true});
       addDiagnosticLog("image_generated",{file:name,bytes:stat.size,mime,verified:true,provider:"gigachat",model:modelConfig.model,durationMs:Date.now()-startedAt});
     } catch(error) {
       addDiagnosticLog("image_generation_failed",{stage:"local_save",provider:"gigachat",model:modelConfig.model,imageId:id,target,bytes:bytes.length,errorCode:error.code||"LOCAL_SAVE_ERROR",message:String(error.message||error).slice(0,500)});
@@ -2252,9 +2252,6 @@ async function requestProvider(messages, includeFunctions) {
     addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:response.status,durationMs:Date.now()-startedAt,...details});
     throw new Error(details.message||("Провайдер вернул HTTP "+response.status));
   }
-  const message=data.choices?.[0]?.message||{};
-  const failure=modelConfig.provider==="gigachat"?parseImageGenerationFailure(message.content):null;
-  if(failure)addDiagnosticLog("image_generation_failed",{stage:"provider_result",provider:modelConfig.provider,model:modelConfig.model,round:"chat_completion",...failure});
   return data;
 }
 
@@ -2335,8 +2332,8 @@ async function buildServerSummary(state,images=[]) {
  const fileActions=actions.filter(a=>["create_or_edit_document","create_presentation","create_spreadsheet","write_project_file","show_text_in_notepad"].includes(a.name));
  const checks=[];
  for(const f of (Array.isArray(state&&state.files)?state.files:[])){try{const st=await fs.promises.stat(f.path);if(!st.isFile()||st.size<=0)throw new Error("empty_or_not_file");let signature="not_applicable";const ext=path.extname(f.path).toLowerCase();if([".docx",".xlsx",".pptx"].includes(ext)){const fd=await fs.promises.open(f.path,"r");const head=Buffer.alloc(4);try{await fd.read(head,0,4,0);}finally{await fd.close();}if(!head.equals(Buffer.from([80,75,3,4])))throw new Error("invalid_openxml_signature");signature="PK\\x03\\x04";}checks.push({name:f.name||path.basename(f.path),path:f.path,operation:f.operation||"unknown",bytes:st.size,verified:true,signature});}catch(e){checks.push({name:f.name||path.basename(f.path),path:f.path,operation:f.operation||"unknown",verified:false,reason:e.code||e.message});}}
- const sent=actions.filter(a=>a.name==="send_telegram_message");const imageItems=[...(Array.isArray(state&&state.images)?state.images:[]),...(Array.isArray(images)?images.map(x=>({...x,generated:true,verified:false})):[])];
- return {toolCalls:{total:Number(state&&state.toolCallsUsed||0),successes:actions.filter(a=>a.ok===true).length,errors:actions.filter(a=>a.ok===false).length},files:{calls:fileActions.length,successfulCalls:fileActions.filter(a=>a.ok===true).length,verified:checks.filter(x=>x.verified).length,unverified:checks.filter(x=>!x.verified).length,items:checks},created:{calls:checks.filter(x=>x.operation==="created").length,verified:checks.filter(x=>x.operation==="created"&&x.verified).length,unverified:checks.filter(x=>x.operation==="created"&&!x.verified).length},changed:{calls:checks.filter(x=>x.operation==="changed").length,verified:checks.filter(x=>x.operation==="changed"&&x.verified).length,unverified:checks.filter(x=>x.operation==="changed"&&!x.verified).length},deleted:{status:"не подтверждено"},sent:{calls:sent.length,successfulCalls:sent.filter(a=>a.ok===true).length,status:sent.length?"ответ инструмента получен":"нет подтверждённых отправок"},images:{generated:imageItems.filter(x=>x.generated===true).length,saved:imageItems.filter(x=>x.verified===true).length,verified:imageItems.filter(x=>x.verified===true).length,items:imageItems},budget:{used:Number(state&&state.toolCallsUsed||0),limit:Number(state&&state.toolBudget||0),extensions:Number(state&&state.budgetExtensions||0)},evidencePolicy:"Вызов, ответ инструмента и независимая проверка учитываются отдельно; отсутствие доказательства помечается как не подтверждено."};
+ const sent=actions.filter(a=>a.name==="send_telegram_message");const imageItems=[...(Array.isArray(state&&state.images)?state.images:[]),...(Array.isArray(images)?images.map(x=>({...x,generated:true,savedToTarget:false})):[])];
+ return {toolCalls:{total:Number(state&&state.toolCallsUsed||0),successes:actions.filter(a=>a.ok===true).length,errors:actions.filter(a=>a.ok===false).length},files:{calls:fileActions.length,successfulCalls:fileActions.filter(a=>a.ok===true).length,verified:checks.filter(x=>x.verified).length,unverified:checks.filter(x=>!x.verified).length,items:checks},created:{calls:checks.filter(x=>x.operation==="created").length,verified:checks.filter(x=>x.operation==="created"&&x.verified).length,unverified:checks.filter(x=>x.operation==="created"&&!x.verified).length},changed:{calls:checks.filter(x=>x.operation==="changed").length,verified:checks.filter(x=>x.operation==="changed"&&x.verified).length,unverified:checks.filter(x=>x.operation==="changed"&&!x.verified).length},deleted:{status:"не подтверждено"},sent:{calls:sent.length,successfulCalls:sent.filter(a=>a.ok===true).length,status:sent.length?"ответ инструмента получен":"нет подтверждённых отправок"},images:{generated:imageItems.filter(x=>x.generated===true).length,saved:imageItems.filter(x=>x.savedToTarget===true&&x.verified===true).length,verified:imageItems.filter(x=>x.verified===true).length,items:imageItems},budget:{used:Number(state&&state.toolCallsUsed||0),limit:Number(state&&state.toolBudget||0),extensions:Number(state&&state.budgetExtensions||0)},evidencePolicy:"Вызов, ответ инструмента и независимая проверка учитываются отдельно; отсутствие доказательства помечается как не подтверждено."};
 }
 
 function appendToolResult(state, item, result) {
@@ -2404,7 +2401,7 @@ async function runAssistantTurn(messages, options = {}) {
         state.actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
         addDiagnosticLog("tool_success", { tool: callName, durationMs: Date.now() - toolStartedAt, toolCallNumber: state.toolCallsUsed, summary: toolData?.message || callName, result: toolData });
         if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad", "capture_screen"].includes(callName) && toolData?.path) state.files.push({ path: toolData.path, name: path.basename(toolData.path), operation: toolData.backupPath ? "changed" : "created", backupPath: toolData.backupPath || null });
-        if(callName==="save_generated_image"&&toolData?.path){state.images=state.images||[];state.images.push({path:toolData.path,name:path.basename(toolData.path),generated:true,verified:toolData.verified===true,bytes:toolData.bytes||0,mime:toolData.mime||null});}
+        if(callName==="save_generated_image"&&toolData?.path){state.images=state.images||[];state.images.push({path:toolData.path,name:path.basename(toolData.path),generated:true,savedToTarget:true,verified:toolData.verified===true,bytes:toolData.bytes||0,mime:toolData.mime||null});}
       } catch (error) {
         const messageText = error.message || "Инструмент завершился с ошибкой.";
         if (error.code === "CONFIRMATION_REQUIRED" || /требует (?:отдельного )?подтверждения|нуждается в (?:отдельном )?подтверждении/i.test(messageText)) {
