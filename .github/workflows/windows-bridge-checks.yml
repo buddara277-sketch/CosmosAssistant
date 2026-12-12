@@ -16,6 +16,8 @@ jobs:
         with:
           node-version: 20
       - run: node --check windows-bridge/server.js
+      - run: node --check windows-bridge/check-inline-scripts.js
+      - run: node windows-bridge/check-inline-scripts.js
       - run: node --check windows-bridge/dropbox-client.js
       - run: node --check windows-bridge/dropbox-runner.js
       - run: node --check windows-bridge/dropbox-runner.test.js
