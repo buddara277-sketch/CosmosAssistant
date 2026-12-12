@@ -529,7 +529,8 @@ const LOCAL_FUNCTIONS = [
   { name: "focus_window", description: "Активировать окно Windows по processId из list_windows.", parameters: { type: "object", properties: { processId: { type: "integer" } }, required: ["processId"] } },
   { name: "set_window_state", description: "Свернуть, развернуть, восстановить или штатно закрыть окно Windows по processId. Закрытие требует отдельного подтверждения.", parameters: { type: "object", properties: { processId: { type: "integer" }, state: { type: "string", enum: ["minimize", "maximize", "restore", "close"] } }, required: ["processId", "state"] } },
   { name: "send_keyboard_input", description: "Отправить комбинацию клавиш активному окну. Опасные сочетания закрытия/удаления требуют подтверждения.", parameters: { type: "object", properties: { keys: { type: "string" } }, required: ["keys"] } },
-  { name: "click_screen_point", description: "Выполнить клик мышью по координатам основного экрана. Bridge проверяет окно и UIA/MSAA-элемент под курсором; неизвестная цель требует подтверждения.", parameters: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" }, button: { type: "string", enum: ["left", "right", "middle"] }, description: { type: "string" } }, required: ["x", "y", "button", "description"] } },\n  { name: "save_generated_image", description: "Скопировать изображение из внутренней папки Bridge в разрешённую рабочую папку; перезапись требует подтверждения.", parameters: { type: "object", properties: { sourceName: { type: "string" }, targetPath: { type: "string" } }, required: ["sourceName", "targetPath"] } },
+  { name: "click_screen_point", description: "Выполнить клик мышью по координатам основного экрана. Bridge проверяет окно и UIA/MSAA-элемент под курсором; неизвестная цель требует подтверждения.", parameters: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" }, button: { type: "string", enum: ["left", "right", "middle"] }, description: { type: "string" } }, required: ["x", "y", "button", "description"] } },
+  { name: "save_generated_image", description: "Скопировать изображение из внутренней папки Bridge в разрешённую рабочую папку; перезапись требует подтверждения.", parameters: { type: "object", properties: { sourceName: { type: "string" }, targetPath: { type: "string" } }, required: ["sourceName", "targetPath"] } },
   { name: "list_directory", description: "Показать содержимое указанной папки. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
   { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ из рабочих папок Cosmos. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
   { name: "write_project_file", description: "Создать или изменить текстовый файл внутри существующего Git-проекта в рабочих папках Cosmos. Перед перезаписью создаёт резервную копию. Разрешены только JS/JSON/HTML/CSS/Markdown/TXT/BAT/PS1/YAML.", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
@@ -1935,7 +1936,8 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "focus_window") return focusWindow(args.processId);
   if (name === "set_window_state") return setWindowState(args.processId, args.state, userConfirmed);
   if (name === "send_keyboard_input") return sendKeyboardInput(args.keys, userConfirmed);
-  if (name === "click_screen_point") return clickScreenPoint(args.x, args.y, args.button, args.description, userConfirmed);\n  if (name === "save_generated_image") return await saveGeneratedImage(args.sourceName,args.targetPath,userConfirmed);
+  if (name === "click_screen_point") return clickScreenPoint(args.x, args.y, args.button, args.description, userConfirmed);
+  if (name === "save_generated_image") return await saveGeneratedImage(args.sourceName,args.targetPath,userConfirmed);
   if (name === "list_directory") {
     const target = safePath(args.path);
     if (!isInsideSearchRoots(target)) throw new Error("Доступ разрешён только к рабочим папкам Cosmos.");
@@ -2060,7 +2062,31 @@ async function executeLocalFunction(name, args, context = {}) {
   throw new Error("Инструмент не разрешён: " + name);
 }
 
-async function saveGeneratedImagesFromText(content) {async function saveGeneratedImage(sourceName,targetPath,confirmed=false) {\n const name=String(sourceName||"");if(!/^[0-9a-f-]{36}\\.(?:jpg|png)$/i.test(name))throw new Error("Некорректное имя исходного изображения.");\n const source=path.join(DATA_DIR,"generated",name);const root=await fs.promises.realpath(path.join(DATA_DIR,"generated"));const real=await fs.promises.realpath(source);if(path.dirname(real)!==root)throw new Error("Исходное изображение находится вне папки generated.");\n const srcStat=await fs.promises.stat(real);if(!srcStat.isFile()||srcStat.size<=0)throw new Error("Исходное изображение отсутствует или пустое.");\n const target=safePath(targetPath);if(!isInsideSearchRoots(path.dirname(target)))throw new Error("Целевая папка должна находиться в разрешённой рабочей папке Cosmos.");await fs.promises.mkdir(path.dirname(target),{recursive:true});if(!isInsideSearchRoots(await fs.promises.realpath(path.dirname(target))))throw new Error("Целевая папка вне разрешённых корней.");await requireOverwriteConfirmation(target,confirmed,"изображения");\n await fs.promises.copyFile(real,target);const stat=await fs.promises.stat(target);const fd=await fs.promises.open(target,"r");const head=Buffer.alloc(8);try{await fd.read(head,0,8,0);}finally{await fd.close();}const png=head.equals(Buffer.from([137,80,78,71,13,10,26,10]));const jpg=head[0]===255&&head[1]===216&&head[2]===255;if(!stat.isFile()||stat.size<=0||(!png&&!jpg))throw new Error("Копия изображения не прошла проверку сигнатуры и размера.");const mime=png?"image/png":"image/jpeg";addDiagnosticLog("generated_image_copied",{source:name,target,bytes:stat.size,mime,verified:true});return {success:true,path:target,name:path.basename(target),bytes:stat.size,mime,verified:true,message:"Изображение скопировано в рабочую папку и проверено по сигнатуре и размеру."};\n}\n\nasync function saveGeneratedImagesFromText(content) {
+async function saveGeneratedImage(sourceName,targetPath,confirmed=false) {
+  const name=String(sourceName||"");
+  if(!/^[0-9a-f-]{36}\.(?:jpg|png)$/i.test(name))throw new Error("Некорректное имя исходного изображения.");
+  const source=path.join(DATA_DIR,"generated",name);
+  const root=await fs.promises.realpath(path.join(DATA_DIR,"generated"));
+  const real=await fs.promises.realpath(source);
+  if(path.dirname(real)!==root)throw new Error("Исходное изображение находится вне папки generated.");
+  const srcStat=await fs.promises.stat(real);
+  if(!srcStat.isFile()||srcStat.size<=0)throw new Error("Исходное изображение отсутствует или пустое.");
+  const target=safePath(targetPath);
+  if(!isInsideSearchRoots(path.dirname(target)))throw new Error("Целевая папка должна находиться в разрешённой рабочей папке Cosmos.");
+  await fs.promises.mkdir(path.dirname(target),{recursive:true});
+  if(!isInsideSearchRoots(await fs.promises.realpath(path.dirname(target))))throw new Error("Целевая папка вне разрешённых корней.");
+  await requireOverwriteConfirmation(target,confirmed,"изображения");
+  await fs.promises.copyFile(real,target);
+  const stat=await fs.promises.stat(target);
+  const fd=await fs.promises.open(target,"r");const head=Buffer.alloc(8);try{await fd.read(head,0,8,0);}finally{await fd.close();}
+  const png=head.equals(Buffer.from([137,80,78,71,13,10,26,10]));const jpg=head[0]===255&&head[1]===216&&head[2]===255;
+  if(!stat.isFile()||stat.size<=0||(!png&&!jpg))throw new Error("Копия изображения не прошла проверку сигнатуры и размера.");
+  const mime=png?"image/png":"image/jpeg";
+  addDiagnosticLog("generated_image_copied",{source:name,target,bytes:stat.size,mime,verified:true});
+  return {success:true,path:target,name:path.basename(target),bytes:stat.size,mime,verified:true,message:"Изображение скопировано в рабочую папку и проверено по сигнатуре и размеру."};
+}
+
+async function saveGeneratedImagesFromText(content) {
   if (modelConfig.provider !== "gigachat") return [];
   const ids = [...String(content || "").matchAll(/<img\b[^>]*\bsrc=["']([0-9a-f-]{36})["'][^>]*>/gi)].map(match => match[1]);
   if (!ids.length) return [];
