@@ -510,7 +510,7 @@ const LOCAL_FUNCTIONS = [
   { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на любом открытом публичном сайте.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
   { name: "scroll_browser_page", description: "Прокрутить любую открытую страницу вверх или вниз для загрузки дополнительного динамического содержимого.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
   { name: "wait_browser_page", description: "Подождать загрузку динамического содержимого страницы и затем повторно прочитать её.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
-  { name: "click_browser_element", description: "Нажать один видимый элемент по точной, нормализованной или частичной подписи, aria-label либо title на активном или выбранном сайте. Для отправки, публикации, отклика, удаления или оплаты confirmed=true только после явного подтверждения пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
+  { name: "click_browser_element", description: "Нажать один видимый элемент по точной, нормализованной или частичной подписи, aria-label либо title на активном или выбранном сайте. Для отправки, публикации, отклика, удаления или оплаты требуется отдельное подтверждение пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
   { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле с каскадным поиском по label, placeholder, aria-label, name, id и title; после ввода прочитать значение обратно и проверить совпадение. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
   { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio по подписи. Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
   { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video на любом открытом сайте: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
@@ -1049,10 +1049,14 @@ async function typeBrowserRef(site,snapshotId,ref,value){
   browserSnapshots.delete(snapshotId);
   return result;
 }
-async function pressBrowserKey(site,key){
+async function pressBrowserKey(site,key,confirmed=false){
   const target=await activeSiteTarget(site||"current"),value=String(key||"").trim();
   const keys={"Enter":{key:"Enter",code:"Enter",keyCode:13},"Tab":{key:"Tab",code:"Tab",keyCode:9},"Escape":{key:"Escape",code:"Escape",keyCode:27},"ArrowUp":{key:"ArrowUp",code:"ArrowUp",keyCode:38},"ArrowDown":{key:"ArrowDown",code:"ArrowDown",keyCode:40},"ArrowLeft":{key:"ArrowLeft",code:"ArrowLeft",keyCode:37},"ArrowRight":{key:"ArrowRight",code:"ArrowRight",keyCode:39},"Space":{key:" ",code:"Space",keyCode:32},"Ctrl+A":{key:"a",code:"KeyA",keyCode:65,modifiers:2}};
   const spec=keys[value];if(!spec)throw new Error("Клавиша не разрешена. Используй Enter, Tab, Escape, стрелки, Space или Ctrl+A.");
+  if(value==="Enter"||value==="Space"){
+    const state=await edgeEvaluate(target,"(()=>{const el=document.activeElement,form=el&&(el.form||el.closest('form'));if(!form)return {risky:!!(el&&((el.matches('button[type=submit],input[type=submit]'))))};const role=(form.getAttribute('role')||'').toLowerCase(),action=(form.getAttribute('action')||location.href).toLowerCase(),search=role==='search'||el.type==='search'||/search|query|find/.test(action);const submit=[...form.querySelectorAll('button[type=submit],input[type=submit]')].map(x=>(x.innerText||x.value||x.getAttribute('aria-label')||'').trim()).join(' ');const riskyLabel=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(submit);return {risky:!search&&(riskyLabel||form.method.toLowerCase()==='post'||!!form.querySelector('button[type=submit],input[type=submit]')),formAction:form.action,submit};})()");
+    if(state?.risky&&confirmed!==true)throw new Error("Enter/Space может отправить форму или выполнить необратимое действие и требует отдельного подтверждения.");
+  }
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyUp"},spec));
   browserSnapshots.clear();
@@ -1797,7 +1801,7 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
   if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,userConfirmed);
   if (name === "type_browser_ref") return await typeBrowserRef(args.site,args.snapshotId,args.ref,args.text);
-  if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key);
+  if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key,userConfirmed);
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
   if (name === "scroll_browser_page") return await scrollBrowserPage(args.site || "current", args.direction, args.pixels);
   if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
@@ -1989,8 +1993,10 @@ async function runAssistantTurn(messages, options = {}) {
                 ? "Закрыть вкладку Edge: " + String(args.site || "current")
                 : callName === "run_powershell" || callName === "run_cmd"
                   ? "Выполнить команду в " + String(args.cwd || "рабочей папке")
-                  : callName === "set_window_state"
-                    ? "Изменить состояние окна Windows на " + String(args.state || "")
+                  : callName === "press_browser_key"
+                    ? "Отправить клавишу браузеру: " + String(args.key || "")
+                    : callName === "set_window_state"
+                      ? "Изменить состояние окна Windows на " + String(args.state || "")
                     : callName === "handle_browser_dialog"
                       ? "Принять JavaScript-диалог на сайте " + String(args.site || "current")
                     : callName === "send_keyboard_input"
@@ -2002,8 +2008,10 @@ async function runAssistantTurn(messages, options = {}) {
             ? { recipient: String(args.recipient || ""), message: String(args.text || "") }
             : callName === "run_powershell" || callName === "run_cmd"
               ? { cwd: String(args.cwd || ""), command: String(args.script || args.command || "").slice(0, 3000) }
-              : callName === "set_window_state"
-                ? { processId: args.processId, state: String(args.state || "") }
+              : callName === "press_browser_key"
+                ? { site: String(args.site || "current"), key: String(args.key || "") }
+                : callName === "set_window_state"
+                  ? { processId: args.processId, state: String(args.state || "") }
                 : callName === "handle_browser_dialog"
                   ? { site: String(args.site || "current"), accept: args.accept === true, promptText: String(args.promptText || "") }
                 : callName === "send_keyboard_input"
@@ -2339,7 +2347,7 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
       }
-      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "run_cmd", "send_keyboard_input", "click_screen_point", "handle_browser_dialog", "set_window_state"].includes(pending.name)) {
+      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "run_cmd", "send_keyboard_input", "click_screen_point", "handle_browser_dialog", "set_window_state", "press_browser_key"].includes(pending.name)) {
         addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
         return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
       }
