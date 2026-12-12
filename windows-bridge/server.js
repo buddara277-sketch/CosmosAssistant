@@ -565,6 +565,30 @@ function isPublicIp(address) {
   return false;
 }
 
+async function resolvePublicAddresses(host) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const addresses = await resolvePublicAddresses(host);
+      if (addresses.length) return addresses;
+      throw new Error("DNS вернул пустой список адресов.");
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+    }
+  }
+  const fallback = await Promise.allSettled([
+    dns.resolve4(host).then(values => values.map(address => ({ address, family: 4 }))),
+    dns.resolve6(host).then(values => values.map(address => ({ address, family: 6 })))
+  ]);
+  const resolved = fallback.flatMap(result => result.status === "fulfilled" ? result.value : []);
+  if (resolved.length) return resolved;
+  const error = new Error("Не удалось разрешить публичный домен через системный DNS после повторных попыток: " + String(lastError?.message || lastError || "DNS error"));
+  error.code = "DNS_RESOLUTION_FAILED";
+  error.details = { host, attempts: 3, fallbackResolvers: ["resolve4", "resolve6"] };
+  throw error;
+}
+
 async function requestPublicPage(input, redirects = 0) {
   const parsed = validatePublicUrl(input);
   if (redirects > 5) throw new Error("Слишком много перенаправлений (больше пяти).");
@@ -660,7 +684,7 @@ function normalizeAllowedUrl(input){return validatePublicUrl(input).href;}
 async function assertPublicBrowserUrl(input) {
   const parsed = validatePublicUrl(input);
   const host = parsed.hostname.replace(/^\[|\]$/g, "");
-  const addresses = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true, verbatim: true });
+  const addresses = net.isIP(host) ? [{ address: host, family: net.isIP(host) }] : await resolvePublicAddresses(host);
   if (!addresses.length || addresses.some(item => !isPublicIp(item.address))) {
     throw new Error("Переход заблокирован: домен ведёт на локальный, служебный или зарезервированный IP.");
   }
