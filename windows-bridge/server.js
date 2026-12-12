@@ -17,6 +17,8 @@ const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
 const CUSTOM_ROOTS_FILE = path.join(DATA_DIR, "allowed-roots.json");
 let customRoots = [];
 const BROWSER_PROFILE_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "CosmosAssistant", "EdgeProfile");
+const EDGE_USER_DATA_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "Microsoft", "Edge", "User Data");
+let browserProfileSelection = { mode: "cosmos", directory: null };
 const BROWSER_SITES = {
   hh: "https://hh.ru/",
   avito: "https://www.avito.ru/",
@@ -662,10 +664,41 @@ async function assertPublicBrowserUrl(input) {
   return parsed.href;
 }
 
+function listEdgeProfiles() {
+  if (process.platform !== "win32") return { profiles: [], selected: browserProfileSelection, message: "Профили Edge доступны только в Windows." };
+  let info = {};
+  try { info = JSON.parse(fs.readFileSync(path.join(EDGE_USER_DATA_DIR, "Local State"), "utf8")); } catch {}
+  const cache = info.profile?.info_cache || {};
+  const profiles = Object.entries(cache).map(([directory, item]) => ({
+    directory, name: String(item.name || directory), userName: String(item.user_name || ""),
+    isDefault: directory === "Default"
+  })).filter(item => /^[A-Za-z0-9 _-]{1,80}$/.test(item.directory));
+  if (!profiles.some(item => item.directory === "Default")) {
+    try { if (fs.statSync(path.join(EDGE_USER_DATA_DIR, "Default")).isDirectory()) profiles.unshift({ directory: "Default", name: "Профиль по умолчанию", userName: "", isDefault: true }); } catch {}
+  }
+  return { profiles, selected: browserProfileSelection, message: "Получены имена профилей Edge без чтения паролей, cookie или токенов." };
+}
+async function setEdgeProfile(directory) {
+  const requested = String(directory || "").trim();
+  const available = listEdgeProfiles().profiles;
+  if (!available.some(item => item.directory === requested)) throw new Error("Профиль Edge не найден. Обнови список профилей.");
+  const tabs = await edgeTargets().catch(() => []);
+  if (tabs.length) throw new Error("Сначала закрой вкладки Edge Cosmos, затем выбери профиль. Текущая сессия не будет принудительно закрыта.");
+  browserProfileSelection = { mode: "user", directory: requested };
+  addDiagnosticLog("edge_profile_selected", { mode: "user", directory: requested });
+  return { success: true, selected: browserProfileSelection, message: "Выбран профиль Edge «" + requested + "». Для подключения закрой все обычные окна Edge, затем открой сайт через Cosmos Assistant." };
+}
+function currentEdgeLaunchConfig() {
+  return browserProfileSelection.mode === "user"
+    ? { userDataDir: EDGE_USER_DATA_DIR, profileDirectory: browserProfileSelection.directory }
+    : { userDataDir: BROWSER_PROFILE_DIR, profileDirectory: null };
+}
+
 async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
   const targetUrl = await assertPublicBrowserUrl(input);
-  await fs.promises.mkdir(BROWSER_PROFILE_DIR, { recursive: true });
+  const launchConfig = currentEdgeLaunchConfig();
+  await fs.promises.mkdir(launchConfig.userDataDir, { recursive: true });
 
   // Reuse the active page in the dedicated Cosmos CDP session; never create a new tab when one exists.
   let existing = [];
@@ -675,21 +708,23 @@ async function openBrowserSite(input) {
     activeBrowserTargetId = target.id;
     await edgeEvaluate(target, "location.href = " + JSON.stringify(targetUrl));
     return {
-      success: true, url: targetUrl, reusedTab: true, profile: BROWSER_PROFILE_DIR,
+      success: true, url: targetUrl, reusedTab: true, profile: launchConfig.userDataDir,
       message: "Переход выполнен в уже открытой вкладке Edge Cosmos. Новая вкладка не создавалась."
     };
   }
 
   const edge = findEdgeExecutable();
-  await launchDetached(edge, [
-    "--user-data-dir=" + BROWSER_PROFILE_DIR,
+  const launchArgs = [
+    "--user-data-dir=" + launchConfig.userDataDir,
     "--remote-debugging-port=9222",
     "--no-first-run",
-    "--no-default-browser-check",
-    targetUrl
-  ]);
+    "--no-default-browser-check"
+  ];
+  if (launchConfig.profileDirectory) launchArgs.push("--profile-directory=" + launchConfig.profileDirectory);
+  launchArgs.push(targetUrl);
+  await launchDetached(edge, launchArgs);
   return {
-    success: true, url: targetUrl, reusedTab: false, profile: BROWSER_PROFILE_DIR,
+    success: true, url: targetUrl, reusedTab: false, profile: launchConfig.userDataDir,
     message: "Edge Cosmos запущен с одной вкладкой. Последующие переходы будут использовать её."
   };
 }
@@ -2206,10 +2241,16 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req, 4000);
       return send(res, 200, githubMonitor.setEnabled(body.enabled === true));
     }
+    if (req.method === "GET" && url.pathname === "/api/browser/profiles") return send(res, 200, listEdgeProfiles());
+    if (req.method === "POST" && url.pathname === "/api/browser/profile") {
+      const body = await readJson(req, 4000);
+      return send(res, 200, await setEdgeProfile(body.directory));
+    }
     if (req.method === "GET" && url.pathname === "/api/browser/status") {
       let profileExists = false;
       try { profileExists = (await fs.promises.readdir(BROWSER_PROFILE_DIR)).length > 0; } catch {}
-      return send(res, 200, { profileExists, profilePath: BROWSER_PROFILE_DIR, quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https" });
+      const launchConfig = currentEdgeLaunchConfig();
+      return send(res, 200, { profileExists, profilePath: launchConfig.userDataDir, profileMode: browserProfileSelection.mode, selectedProfile: browserProfileSelection.directory, quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https" });
     }
     if (req.method === "POST" && url.pathname === "/api/browser/open") {
       const body = await readJson(req, 4000);
