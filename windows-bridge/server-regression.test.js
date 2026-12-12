@@ -649,7 +649,7 @@ test("openBrowserSite performs at most one isolated CDP recovery attempt without
   assert.match(open,/Recovery-/);
   assert.match(open,/ровно одна повторная попытка/i);
   assert.doesNotMatch(open,/taskkill|process\.kill|Stop-Process/i);
-  assert.match(open,/обычное ручное открытие сайта не восстанавливает CDP/);
+  assert.match(open,/обычное ручное открытие сайта не восстанавливает CDP/i);
 });
 test("waitForNewBrowserTarget does not disguise a dead CDP connection as navigation timeout",()=>{
   const wait=extractFunction("waitForNewBrowserTarget",true);
