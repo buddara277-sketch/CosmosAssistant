@@ -27,7 +27,9 @@ const MAX_READ_BYTES = 1024 * 1024;
 const MAX_WRITE_BYTES = 256 * 1024;
 const EDITABLE_EXTENSIONS = new Set([".js", ".cjs", ".mjs", ".json", ".html", ".htm", ".css", ".md", ".txt", ".bat", ".ps1", ".yml", ".yaml"]);
 const MAX_RESULTS = 200;
-const MAX_TOOL_ROUNDS = 20;
+const MAX_TOOL_ROUNDS = 100;
+const DEFAULT_TOOL_BUDGET = 75;
+const MAX_TOOL_BUDGET = 100;
 const MAX_TOOL_TEXT = 12000;
 const DIAGNOSTIC_LOG_LIMIT = 500;
 const diagnosticLogs = [];
@@ -1387,7 +1389,7 @@ async function requestProvider(messages, includeFunctions) {
     } else {
       payload.tools = LOCAL_FUNCTIONS.map(fn => ({ type: "function", function: fn }));
       payload.tool_choice = "auto";
-      payload.parallel_tool_calls = false;
+      payload.parallel_tool_calls = true;
     }
   }
   const response = await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
@@ -1416,120 +1418,244 @@ function fallbackFromTrace(actions) {
     "\n\nНе считайте неподтверждённые результаты выполненными. Проверьте состояние страницы или приложения перед продолжением.";
 }
 
-async function runAssistantTurn(messages) {
-  const transcript = normalizeTranscript(messages);
-  const actions = [];
-  const files = [];
-  const repeatedFailures = new Map();
-  let stopReason = "";
-  let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+function normalizeToolBudget(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return DEFAULT_TOOL_BUDGET;
+  return Math.max(50, Math.min(MAX_TOOL_BUDGET, Math.floor(numeric)));
+}
+
+function appendToolResult(state, item, result) {
+  const content = JSON.stringify(result);
+  if (item.modern) {
+    state.transcript.push({ role: "tool", tool_call_id: item.id, content });
+  } else {
+    state.transcript.push({ role: "function", name: item.name, content });
+  }
+}
+
+async function runAssistantTurn(messages, options = {}) {
+  const state = options.state || {
+    transcript: normalizeTranscript(messages),
+    actions: [],
+    files: [],
+    repeatedFailures: new Map(),
+    stopReason: "",
+    totalUsage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+    toolCallsUsed: 0,
+    toolBudget: normalizeToolBudget(options.toolBudget),
+    modelRounds: 0
+  };
+  if (!(state.repeatedFailures instanceof Map)) state.repeatedFailures = new Map(state.repeatedFailures || []);
+  if (options.completedCall) appendToolResult(state, options.completedCall.item, options.completedCall.result);
+
+  async function processToolQueue(queue) {
+    for (let index = 0; index < queue.length; index++) {
+      const item = queue[index];
+      const call = item.call || {};
+      const callName = String(call.name || item.name || "");
+      let args = call.arguments || item.args || {};
+      if (typeof args === "string") {
+        try { args = JSON.parse(args); } catch { args = {}; }
+      }
+      if (!callName) {
+        appendToolResult(state, item, { ok: false, error: "Вызов инструмента не содержит имени.", code: "INVALID_TOOL_CALL" });
+        continue;
+      }
+      if (state.toolCallsUsed >= state.toolBudget) {
+        state.stopReason = "Достигнут бюджет " + state.toolBudget + " отдельных вызовов инструментов.";
+        appendToolResult(state, item, { ok: false, error: state.stopReason, code: "TOOL_BUDGET_EXHAUSTED" });
+        continue;
+      }
+
+      state.toolCallsUsed++;
+      const toolStartedAt = Date.now();
+      addDiagnosticLog("tool_start", { tool: callName, arguments: args, toolCallNumber: state.toolCallsUsed, toolBudget: state.toolBudget });
+      try {
+        const toolData = await executeLocalFunction(callName, args);
+        const result = { ok: true, data: toolData, error: null, hint: null };
+        appendToolResult(state, item, result);
+        state.actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
+        addDiagnosticLog("tool_success", { tool: callName, durationMs: Date.now() - toolStartedAt, toolCallNumber: state.toolCallsUsed, summary: toolData?.message || callName, result: toolData });
+        if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad"].includes(callName) && toolData?.path) {
+          state.files.push({ path: toolData.path, name: path.basename(toolData.path) });
+        }
+      } catch (error) {
+        const messageText = error.message || "Инструмент завершился с ошибкой.";
+        if (/требует отдельного подтверждения|нуждается в отдельном подтверждении/i.test(messageText)) {
+          const confirmationId = crypto.randomUUID();
+          const resumeState = {
+            ...state,
+            transcript: state.transcript.slice(),
+            actions: state.actions.slice(),
+            files: state.files.slice(),
+            repeatedFailures: new Map(state.repeatedFailures)
+          };
+          const pending = {
+            id: confirmationId, name: callName, args, createdAt: Date.now(),
+            resumeState, item,
+            remainingCalls: queue.slice(index + 1)
+          };
+          pendingConfirmations.set(confirmationId, pending);
+          const summary = callName === "send_telegram_message"
+            ? "Отправить сообщение в Telegram контакту «" + String(args.recipient || "не указан").slice(0, 160) + "»"
+            : callName === "click_browser_element"
+              ? "Нажать элемент «" + String(args.text || "неизвестный элемент").slice(0, 160) + "» на сайте " + String(args.site || "current")
+              : "Нажать элемент браузера (ref " + String(args.ref || "неизвестен") + ") на сайте " + String(args.site || "current");
+          const details = callName === "send_telegram_message"
+            ? { recipient: String(args.recipient || ""), message: String(args.text || "") }
+            : { site: String(args.site || "current"), element: String(args.text || args.ref || "") };
+          addDiagnosticLog("confirmation_pending", { tool: callName, summary, confirmationId, toolCallNumber: state.toolCallsUsed });
+          return {
+            pendingConfirmation: {
+              id: confirmationId, summary, details
+            }
+          };
+        }
+
+        const errorCode = error.code || (/SNAPSHOT_EXPIRED|SNAPSHOT_STALE|REF_NOT_FOUND|STALE_REF|AMBIGUOUS|INTERNAL_ERROR/.exec(messageText) || [])[0] || "TOOL_ERROR";
+        const result = { ok: false, data: error.details || null, error: messageText, code: errorCode, hint: "Используй структурированные диагностические данные; не делай выводов о DOM без данных инструмента." };
+        appendToolResult(state, item, result);
+        state.actions.push({ name: callName, ok: false, summary: messageText, code: errorCode, details: error.details || null });
+        addDiagnosticLog("tool_error", { tool: callName, durationMs: Date.now() - toolStartedAt, error: messageText, code: errorCode, details: error.details || null, toolCallNumber: state.toolCallsUsed });
+        const failureKey = callName + ":" + errorCode;
+        const failureCount = (state.repeatedFailures.get(failureKey) || 0) + 1;
+        state.repeatedFailures.set(failureKey, failureCount);
+        const threshold = errorCode === "INTERNAL_ERROR" ? 2 : 3;
+        if (failureCount >= threshold) {
+          state.stopReason = "Остановка повторов: инструмент " + callName + " вернул " + errorCode + " " + failureCount + " раза за один ход. Этот путь заблокирован до следующего запроса.";
+          break;
+        }
+      }
+    }
+    return null;
+  }
+
+  if (Array.isArray(options.pendingCalls) && options.pendingCalls.length) {
+    const pendingResult = await processToolQueue(options.pendingCalls);
+    if (pendingResult) return {
+      text: "Продолжение задачи ожидает подтверждения следующего действия.",
+      model: modelConfig.model, provider: modelConfig.provider,
+      usage: state.totalUsage, actions: state.actions, files: state.files,
+      pendingConfirmation: pendingResult.pendingConfirmation,
+      toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget
+    };
+  }
+
+  while (state.toolCallsUsed < state.toolBudget && state.modelRounds < MAX_TOOL_ROUNDS && !state.stopReason) {
+    state.modelRounds++;
+    let data;
     const modelStartedAt = Date.now();
-    const data = await requestProvider(normalizeTranscript(transcript), true);
+    try {
+      data = await requestProvider(normalizeTranscript(state.transcript), true);
+    } catch (error) {
+      state.stopReason = "Ошибка запроса к модели: " + String(error.message || error).slice(0, 500);
+      addDiagnosticLog("model_request_error", { round: state.modelRounds, error: state.stopReason });
+      break;
+    }
+
     const modelUsage = data.usage || {};
-    addDiagnosticLog("model_usage", { model: data.model || modelConfig.model, provider: modelConfig.provider, durationMs: Date.now() - modelStartedAt, promptTokens: Number(modelUsage.prompt_tokens || 0), completionTokens: Number(modelUsage.completion_tokens || 0), totalTokens: Number(modelUsage.total_tokens || 0) });
+    addDiagnosticLog("model_usage", {
+      model: data.model || modelConfig.model, provider: modelConfig.provider,
+      durationMs: Date.now() - modelStartedAt,
+      promptTokens: Number(modelUsage.prompt_tokens || 0),
+      completionTokens: Number(modelUsage.completion_tokens || 0),
+      totalTokens: Number(modelUsage.total_tokens || 0),
+      toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget
+    });
     const choice = data.choices?.[0];
     const message = choice?.message || {};
     const usage = data.usage || {};
-    totalUsage.prompt_tokens += Number(usage.prompt_tokens || 0);
-    totalUsage.completion_tokens += Number(usage.completion_tokens || 0);
-    totalUsage.total_tokens += Number(usage.total_tokens || 0);
-    const modernCall = message.tool_calls?.[0] || null;
-    const call = modernCall ? modernCall.function : message.function_call;
-    const callName = call?.name;
-    if (!callName || (!modernCall && choice?.finish_reason !== "function_call") || (modernCall && choice?.finish_reason !== "tool_calls")) {
+    state.totalUsage.prompt_tokens += Number(usage.prompt_tokens || 0);
+    state.totalUsage.completion_tokens += Number(usage.completion_tokens || 0);
+    state.totalUsage.total_tokens += Number(usage.total_tokens || 0);
+
+    const modernCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+    const legacyCall = message.function_call || null;
+    if (!modernCalls.length && !legacyCall) {
       const images = await saveGeneratedImagesFromText(message.content || "");
       const cleanText = String(message.content || "").replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
-      return { text: cleanText, images, files, functionsStateId: message.functions_state_id || null, model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
+      return {
+        text: cleanText, images, files: state.files,
+        functionsStateId: message.functions_state_id || null,
+        model: data.model || modelConfig.model, usage: state.totalUsage,
+        provider: modelConfig.provider, actions: state.actions,
+        toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget
+      };
     }
-    let args = call.arguments || {};
-    if (typeof args === "string") {
-      try { args = JSON.parse(args); } catch { args = {}; }
-    }
-    let result;
-    const toolStartedAt = Date.now();
-    addDiagnosticLog("tool_start", { tool: callName, arguments: args });
-    try {
-      const toolData = await executeLocalFunction(callName, args);
-      result = { ok: true, data: toolData, error: null, hint: null };
-      actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
-      addDiagnosticLog("tool_success", { tool: callName, durationMs: Date.now() - toolStartedAt, summary: toolData?.message || callName, result: toolData });
-      if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad"].includes(callName) && toolData?.path) files.push({ path: toolData.path, name: path.basename(toolData.path) });
-    } catch (error) {
-      const messageText = error.message || "Инструмент завершился с ошибкой.";
-      if (/требует отдельного подтверждения|нуждается в отдельном подтверждении/i.test(messageText)) {
-        const confirmationId = crypto.randomUUID();
-        const pending = { id: confirmationId, name: callName, args, createdAt: Date.now() };
-        pendingConfirmations.set(confirmationId, pending);
-        const summary = callName === "send_telegram_message"
-          ? "Отправить сообщение в Telegram контакту «" + String(args.recipient || "не указан").slice(0, 160) + "»"
-          : callName === "click_browser_element"
-            ? "Нажать элемент «" + String(args.text || "неизвестный элемент").slice(0, 160) + "» на сайте " + String(args.site || "current")
-            : "Нажать элемент браузера (ref " + String(args.ref || "неизвестен") + ") на сайте " + String(args.site || "current");
-        const details = callName === "send_telegram_message"
-          ? { recipient: String(args.recipient || ""), message: String(args.text || "") }
-          : { site: String(args.site || "current"), element: String(args.text || args.ref || "") };
-        addDiagnosticLog("confirmation_pending", { tool: callName, summary, confirmationId });
-        return { text: "Это действие ожидает отдельного подтверждения. Проверь описание и параметры в панели подтверждения.", model: modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions, files, pendingConfirmation: { id: confirmationId, summary, details } };
-      }
-      const errorCode = error.code || (/SNAPSHOT_EXPIRED|SNAPSHOT_STALE|REF_NOT_FOUND|STALE_REF|AMBIGUOUS|INTERNAL_ERROR/.exec(messageText)||[])[0] || "TOOL_ERROR";
-      result = { ok: false, data: error.details || null, error: messageText, code: errorCode, hint: "Учти структурированные диагностические данные, если они приложены; не делай выводов о DOM без данных инструмента." };
-      actions.push({ name: callName, ok: false, summary: messageText, code: errorCode, details: error.details || null });
-      addDiagnosticLog("tool_error", { tool: callName, durationMs: Date.now() - toolStartedAt, error: messageText, code: errorCode, details: error.details || null });
-      const failureKey = callName + ":" + errorCode;
-      const failureCount = (repeatedFailures.get(failureKey) || 0) + 1;
-      repeatedFailures.set(failureKey, failureCount);
-      const threshold = errorCode === "INTERNAL_ERROR" ? 2 : 3;
-      if (failureCount >= threshold) stopReason = "Остановка повторов: инструмент " + callName + " вернул " + errorCode + " " + failureCount + " раза за один ход. Этот путь заблокирован до следующего запроса.";
-    }
-    if (modernCall) {
-      transcript.push({ ...message });
-      transcript.push({ role: "tool", tool_call_id: modernCall.id, content: JSON.stringify(result) });
+
+    let queue;
+    if (modernCalls.length) {
+      state.transcript.push({ ...message });
+      queue = modernCalls.map(toolCall => ({
+        modern: true, id: toolCall.id, call: toolCall
+      }));
     } else {
-      transcript.push({ role: "assistant", content: message.content || "", function_call: call,
-        ...(message.functions_state_id ? { functions_state_id: message.functions_state_id } : {}) });
-      transcript.push({ role: "function", name: callName, content: JSON.stringify(result) });
+      state.transcript.push({
+        role: "assistant", content: message.content || "",
+        function_call: legacyCall,
+        ...(message.functions_state_id ? { functions_state_id: message.functions_state_id } : {})
+      });
+      queue = [{ modern: false, name: legacyCall.name, call: legacyCall }];
     }
-    if (stopReason) break;
+
+    const pendingResult = await processToolQueue(queue);
+    if (pendingResult) {
+      return {
+        text: "Это действие ожидает отдельного подтверждения. После решения я продолжу исходную задачу.",
+        model: modelConfig.model, usage: state.totalUsage,
+        provider: modelConfig.provider, actions: state.actions, files: state.files,
+        pendingConfirmation: pendingResult.pendingConfirmation,
+        toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget
+      };
+    }
   }
 
-  const finalTranscript = normalizeTranscript(transcript);
-  if (stopReason) finalTranscript.push({ role: "user", content: "[Защита от цикла] " + stopReason + " Не вызывай повторно этот инструмент в текущем ходе. Подведи итог по подтверждённым действиям и ошибкам." });
+  const finalTranscript = normalizeTranscript(state.transcript);
+  if (state.stopReason) {
+    finalTranscript.push({
+      role: "user",
+      content: "[Ограничение выполнения] " + state.stopReason + " Не повторяй заблокированный путь. Подведи итог по подтверждённым действиям и ошибкам."
+    });
+  }
   finalTranscript.push({
     role: "user",
-    content: "[Завершение задачи] Лимит инструментальных шагов исчерпан. Сформируй итог только из уже полученных результатов. Перечисли подтверждённо выполненные действия, отдельно укажи ошибки и незавершённые шаги. Не вызывай инструменты и не утверждай, что непроверенное действие выполнено."
+    content: "[Завершение задачи] Бюджет инструментов исчерпан или выполнение остановлено защитой. Сформируй итог только из полученных результатов. Перечисли подтверждённо выполненные действия, отдельно укажи ошибки и незавершённые шаги. Не вызывай инструменты и не утверждай, что непроверенное действие выполнено."
   });
+
   try {
     const finalStartedAt = Date.now();
     const finalData = await requestProvider(finalTranscript, false);
     const finalUsage = finalData.usage || {};
-    addDiagnosticLog("model_final_usage", { model: finalData.model || modelConfig.model, provider: modelConfig.provider, durationMs: Date.now() - finalStartedAt, promptTokens: Number(finalUsage.prompt_tokens || 0), completionTokens: Number(finalUsage.completion_tokens || 0), totalTokens: Number(finalUsage.total_tokens || 0) });
+    addDiagnosticLog("model_final_usage", {
+      model: finalData.model || modelConfig.model, provider: modelConfig.provider,
+      durationMs: Date.now() - finalStartedAt,
+      promptTokens: Number(finalUsage.prompt_tokens || 0),
+      completionTokens: Number(finalUsage.completion_tokens || 0),
+      totalTokens: Number(finalUsage.total_tokens || 0)
+    });
     const finalMessage = finalData.choices?.[0]?.message || {};
-    totalUsage.prompt_tokens += Number(finalUsage.prompt_tokens || 0);
-    totalUsage.completion_tokens += Number(finalUsage.completion_tokens || 0);
-    totalUsage.total_tokens += Number(finalUsage.total_tokens || 0);
+    state.totalUsage.prompt_tokens += Number(finalUsage.prompt_tokens || 0);
+    state.totalUsage.completion_tokens += Number(finalUsage.completion_tokens || 0);
+    state.totalUsage.total_tokens += Number(finalUsage.total_tokens || 0);
     const finalImages = await saveGeneratedImagesFromText(finalMessage.content || "");
-    const finalText = String(finalMessage.content || fallbackFromTrace(actions)).replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
+    const finalText = String(finalMessage.content || fallbackFromTrace(state.actions)).replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
     return {
-      text: finalText + (stopReason ? "\n\n" + stopReason : ""),
-      images: finalImages,
-      files,
+      text: finalText + (state.stopReason ? "\n\n" + state.stopReason : ""),
+      images: finalImages, files: state.files,
       functionsStateId: finalMessage.functions_state_id || null,
-      model: finalData.model || modelConfig.model,
-      usage: totalUsage,
-      provider: modelConfig.provider,
-      actions,
-      limitReached: true
+      model: finalData.model || modelConfig.model, usage: state.totalUsage,
+      provider: modelConfig.provider, actions: state.actions,
+      limitReached: state.toolCallsUsed >= state.toolBudget,
+      toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget
     };
-  } catch {
+  } catch (error) {
+    addDiagnosticLog("model_final_error", { error: String(error.message || error).slice(0, 500) });
     return {
-      text: fallbackFromTrace(actions),
-      files,
-      model: modelConfig.model,
-      usage: totalUsage,
-      provider: modelConfig.provider,
-      actions,
-      limitReached: true,
+      text: fallbackFromTrace(state.actions) + (state.stopReason ? "\n\n" + state.stopReason : ""),
+      files: state.files, model: modelConfig.model, usage: state.totalUsage,
+      provider: modelConfig.provider, actions: state.actions,
+      limitReached: state.toolCallsUsed >= state.toolBudget,
+      toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget,
       finalModelCallFailed: true
     };
   }
@@ -1666,14 +1792,30 @@ const server = http.createServer(async (req, res) => {
         return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
       }
       const startedAt = Date.now();
+      let toolResult;
       try {
         const result = await executeLocalFunction(pending.name, { ...pending.args, confirmed: true });
+        toolResult = { ok: true, data: result, error: null, hint: null };
         addDiagnosticLog("confirmed_action_success", { tool: pending.name, confirmationId: id, durationMs: Date.now() - startedAt, result });
-        return send(res, 200, { ok: true, message: result?.message || "Подтверждённое действие выполнено.", result });
       } catch (error) {
+        toolResult = { ok: false, error: error.message || "Ошибка подтверждённого действия.", code: error.code || "CONFIRMED_ACTION_ERROR", data: error.details || null };
         addDiagnosticLog("confirmed_action_error", { tool: pending.name, confirmationId: id, durationMs: Date.now() - startedAt, error: error.message || "Ошибка подтверждённого действия.", code: error.code || "CONFIRMED_ACTION_ERROR" });
-        return send(res, 400, { error: error.message || "Не удалось выполнить подтверждённое действие." });
       }
+      if (pending.resumeState) {
+        const continuation = await runAssistantTurn([], {
+          state: pending.resumeState,
+          completedCall: { item: pending.item, result: toolResult },
+          pendingCalls: pending.remainingCalls || []
+        });
+        return send(res, 200, {
+          ok: true,
+          message: toolResult.ok ? (toolResult.data?.message || "Подтверждённое действие выполнено.") : "Действие не выполнено: " + toolResult.error,
+          result: toolResult.data || null,
+          continuation
+        });
+      }
+      if (!toolResult.ok) return send(res, 400, { error: toolResult.error });
+      return send(res, 200, { ok: true, message: toolResult.data?.message || "Подтверждённое действие выполнено.", result: toolResult.data });
     }
     if (req.method === "POST" && url.pathname === "/api/assistant/open-generated-image") {
       const body = await readJson(req, 4000);
