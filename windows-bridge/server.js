@@ -14,7 +14,7 @@ const githubMonitor = require("./github-monitor");
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
 const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
-const BROWSER_PROFILE_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "CosmosAssistant", "EdgeProfile");
+const BROWSER_PROFILE_DIR = process.env.COSMOS_EDGE_USER_DATA_DIR || path.join(process.env.LOCALAPPDATA || DATA_DIR, "Microsoft", "Edge", "User Data");
 const BROWSER_SITES = {
   hh: "https://hh.ru/",
   avito: "https://www.avito.ru/",
@@ -27,7 +27,10 @@ const MAX_READ_BYTES = 1024 * 1024;
 const MAX_WRITE_BYTES = 256 * 1024;
 const EDITABLE_EXTENSIONS = new Set([".js", ".cjs", ".mjs", ".json", ".html", ".htm", ".css", ".md", ".txt", ".bat", ".ps1", ".yml", ".yaml"]);
 const MAX_RESULTS = 200;
-const MAX_TOOL_ROUNDS = 20;
+const DEFAULT_TOOL_CALL_BUDGET = 60;
+const MAX_TOOL_CALL_BUDGET = 100;
+const taskBudgets = new Map();
+const APPROVED_ROOTS_FILE = path.join(DATA_DIR, "approved-roots.json");
 const MAX_TOOL_TEXT = 12000;
 const DIAGNOSTIC_LOG_LIMIT = 500;
 const diagnosticLogs = [];
@@ -129,7 +132,10 @@ function searchRoots() {
     path.join(os.homedir(), "Downloads"),
     "D:\\Ai проекты"
   ];
-  return candidates.filter(root => {
+  let approved = [];
+  try { approved = JSON.parse(fs.readFileSync(APPROVED_ROOTS_FILE, "utf8")); } catch {}
+  const extra = Array.isArray(approved) ? approved.filter(x => typeof x === "string" && path.isAbsolute(x)) : [];
+  return [...new Set([...candidates, ...extra])].filter(root => {
     try { return fs.statSync(root).isDirectory(); } catch { return false; }
   });
 }
@@ -1401,8 +1407,7 @@ async function requestProvider(messages, includeFunctions) {
 function normalizeTranscript(input) {
   const systemMessages = input.filter(message => message && message.role === "system");
   const rest = input.filter(message => message && message.role !== "system");
-  if (!systemMessages.length) return rest;
-  const systemContent = systemMessages.map(message => String(message.content || "").trim()).filter(Boolean).join("\n\n");
+  const systemContent = systemMessages.map(message => String(message.content || "").trim()).filter(Boolean).join("\n\n") || "Ты Cosmos Assistant — автономный агент. Выполняй поручения инструментами, проверяй результаты и подтверждай только отправку сообщений, форм, платежи, удаление и опасные системные команды.";
   return [{ role: "system", content: systemContent }, ...rest];
 }
 
@@ -1416,16 +1421,22 @@ function fallbackFromTrace(actions) {
     "\n\nНе считайте неподтверждённые результаты выполненными. Проверьте состояние страницы или приложения перед продолжением.";
 }
 
-async function runAssistantTurn(messages) {
+async function runAssistantTurn(messages, options = {}) {
   const transcript = normalizeTranscript(messages);
+  const taskId = String(options.taskId || crypto.randomUUID());
+  let budget = taskBudgets.get(taskId);
+  if (!budget) { budget = { used: 0, limit: DEFAULT_TOOL_CALL_BUDGET, failedPaths: new Map(), blockedPaths: new Set(), createdAt: Date.now(), updatedAt: Date.now() }; taskBudgets.set(taskId,budget); }
+  budget.updatedAt = Date.now();
+  while (taskBudgets.size > 200) { const oldest = [...taskBudgets.entries()].sort((a,b)=>a[1].updatedAt-b[1].updatedAt)[0]; if(!oldest)break; taskBudgets.delete(oldest[0]); }
   const actions = [];
   const files = [];
-  const repeatedFailures = new Map();
   let stopReason = "";
   let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+  while (budget.used < budget.limit) {
     const modelStartedAt = Date.now();
-    const data = await requestProvider(normalizeTranscript(transcript), true);
+    let data;
+    try { data = await requestProvider(normalizeTranscript(transcript), true); }
+    catch (error) { stopReason = "Не удалось получить ответ модели: " + String(error.message||error).slice(0,600); addDiagnosticLog("model_request_error",{taskId,error:stopReason,toolCallsUsed:budget.used}); break; }
     const modelUsage = data.usage || {};
     addDiagnosticLog("model_usage", { model: data.model || modelConfig.model, provider: modelConfig.provider, durationMs: Date.now() - modelStartedAt, promptTokens: Number(modelUsage.prompt_tokens || 0), completionTokens: Number(modelUsage.completion_tokens || 0), totalTokens: Number(modelUsage.total_tokens || 0) });
     const choice = data.choices?.[0];
@@ -1440,7 +1451,8 @@ async function runAssistantTurn(messages) {
     if (!callName || (!modernCall && choice?.finish_reason !== "function_call") || (modernCall && choice?.finish_reason !== "tool_calls")) {
       const images = await saveGeneratedImagesFromText(message.content || "");
       const cleanText = String(message.content || "").replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
-      return { text: cleanText, images, files, functionsStateId: message.functions_state_id || null, model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions };
+      taskBudgets.delete(taskId);
+      return { text: cleanText, images, files, functionsStateId: message.functions_state_id || null, model: data.model || modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions, taskId, toolCallsUsed:budget.used, toolCallLimit:budget.limit, limitReached:false };
     }
     let args = call.arguments || {};
     if (typeof args === "string") {
@@ -1448,7 +1460,17 @@ async function runAssistantTurn(messages) {
     }
     let result;
     const toolStartedAt = Date.now();
-    addDiagnosticLog("tool_start", { tool: callName, arguments: args });
+    const pathParts = [args.site,args.url,args.path,args.field,args.selector,args.text,args.ref,args.action,args.app].filter(Boolean).map(x=>String(x).slice(0,160));
+    const failurePathKey = callName + "|" + pathParts.join("|");
+    addDiagnosticLog("tool_start", { taskId, tool: callName, toolCallNumber:budget.used+1, toolCallLimit:budget.limit, arguments: args });
+    if (budget.blockedPaths.has(failurePathKey)) {
+      result = { ok:false, error:"Этот путь заблокирован после трёх одинаковых ошибок. Выбери другой селектор, ref, вкладку или альтернативный инструмент.", code:"PATH_BLOCKED", data:{pathKey:failurePathKey} };
+      actions.push({name:callName,ok:false,summary:result.error,code:"PATH_BLOCKED"});
+      transcript.push({role:"assistant",content:message.content||"",...(modernCall?{tool_calls:[modernCall]}:{function_call:call})});
+      transcript.push(modernCall?{role:"tool",tool_call_id:modernCall.id,content:JSON.stringify(result)}:{role:"function",name:callName,content:JSON.stringify(result)});
+      continue;
+    }
+    budget.used += 1;
     try {
       const toolData = await executeLocalFunction(callName, args);
       result = { ok: true, data: toolData, error: null, hint: null };
@@ -1476,11 +1498,9 @@ async function runAssistantTurn(messages) {
       result = { ok: false, data: error.details || null, error: messageText, code: errorCode, hint: "Учти структурированные диагностические данные, если они приложены; не делай выводов о DOM без данных инструмента." };
       actions.push({ name: callName, ok: false, summary: messageText, code: errorCode, details: error.details || null });
       addDiagnosticLog("tool_error", { tool: callName, durationMs: Date.now() - toolStartedAt, error: messageText, code: errorCode, details: error.details || null });
-      const failureKey = callName + ":" + errorCode;
-      const failureCount = (repeatedFailures.get(failureKey) || 0) + 1;
-      repeatedFailures.set(failureKey, failureCount);
-      const threshold = errorCode === "INTERNAL_ERROR" ? 2 : 3;
-      if (failureCount >= threshold) stopReason = "Остановка повторов: инструмент " + callName + " вернул " + errorCode + " " + failureCount + " раза за один ход. Этот путь заблокирован до следующего запроса.";
+      const failureCount = (budget.failedPaths.get(failurePathKey) || 0) + 1;
+      budget.failedPaths.set(failurePathKey, failureCount);
+      if (failureCount >= 3) { budget.blockedPaths.add(failurePathKey); result.data = { ...(result.data||{}), pathBlocked:true, repeatedFailures:failureCount }; result.hint = "Путь заблокирован; выбери альтернативный инструмент или другой способ."; addDiagnosticLog("tool_path_blocked",{taskId,tool:callName,pathKey:failurePathKey,failures:failureCount}); }
     }
     if (modernCall) {
       transcript.push({ ...message });
@@ -1497,7 +1517,7 @@ async function runAssistantTurn(messages) {
   if (stopReason) finalTranscript.push({ role: "user", content: "[Защита от цикла] " + stopReason + " Не вызывай повторно этот инструмент в текущем ходе. Подведи итог по подтверждённым действиям и ошибкам." });
   finalTranscript.push({
     role: "user",
-    content: "[Завершение задачи] Лимит инструментальных шагов исчерпан. Сформируй итог только из уже полученных результатов. Перечисли подтверждённо выполненные действия, отдельно укажи ошибки и незавершённые шаги. Не вызывай инструменты и не утверждай, что непроверенное действие выполнено."
+    content: "[Завершение задачи] Выполнение приостановлено: " + (stopReason || "достигнут бюджет вызовов инструментов") + ". Сформируй итог только из уже полученных результатов. Перечисли подтверждённо выполненные действия, отдельно укажи ошибки и незавершённые шаги. Не вызывай инструменты и не утверждай, что непроверенное действие выполнено."
   });
   try {
     const finalStartedAt = Date.now();
@@ -1519,7 +1539,8 @@ async function runAssistantTurn(messages) {
       usage: totalUsage,
       provider: modelConfig.provider,
       actions,
-      limitReached: true
+      limitReached: budget.used >= budget.limit,
+      taskId, toolCallsUsed:budget.used, toolCallLimit:budget.limit, taskStopped:Boolean(stopReason), stopReason
     };
   } catch {
     return {
@@ -1529,7 +1550,8 @@ async function runAssistantTurn(messages) {
       usage: totalUsage,
       provider: modelConfig.provider,
       actions,
-      limitReached: true,
+      limitReached: budget.used >= budget.limit,
+      taskId, toolCallsUsed:budget.used, toolCallLimit:budget.limit, taskStopped:Boolean(stopReason), stopReason,
       finalModelCallFailed: true
     };
   }
