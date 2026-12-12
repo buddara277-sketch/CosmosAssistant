@@ -889,75 +889,117 @@ function currentEdgeLaunchConfig() {
 async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
   const targetUrl = await assertPublicBrowserUrl(input);
-  const launchConfig = currentEdgeLaunchConfig();
-  await fs.promises.mkdir(launchConfig.userDataDir, { recursive: true });
+  const primaryConfig = currentEdgeLaunchConfig();
+  await fs.promises.mkdir(primaryConfig.userDataDir, { recursive: true });
 
-  // Reuse the active page in the dedicated Cosmos CDP session; never create a new tab when one exists.
+  // Сначала используем уже подключённую сессию. При ошибке CDP не считаем обычное открытие Edge восстановлением.
   let existing = [];
   try { existing = await edgeTargets(); } catch {}
   if (existing.length) {
-    const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
-    activeBrowserTargetId = target.id;
-    const navigation=await edgeCommand(target,"Page.navigate",{url:targetUrl});
-    if(navigation.errorText)throw new Error("Edge отклонил переход: "+navigation.errorText);
-    const loaded=await waitForBrowserNavigation(target.id,target.url,targetUrl);
-    return {
-      success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState, reusedTab: true, profile: launchConfig.userDataDir,
-      message: "Переход выполнен; Edge подтвердил готовность документа. Новая вкладка не создавалась."
-    };
+    const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => {
+      try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; }
+    }) || existing[0];
+    try {
+      activeBrowserTargetId = target.id;
+      const navigation = await edgeCommand(target, "Page.navigate", { url: targetUrl });
+      if (navigation.errorText) throw new Error("Edge отклонил переход: " + navigation.errorText);
+      const loaded = await waitForBrowserNavigation(target.id, target.url, targetUrl);
+      return {
+        success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
+        reusedTab: true, profile: primaryConfig.userDataDir,
+        message: "Переход выполнен; Edge подтвердил готовность документа. Новая вкладка не создавалась."
+      };
+    } catch (error) {
+      if (!["EDGE_CONNECTION_TIMEOUT", "EDGE_NAVIGATION_TIMEOUT", "EDGE_WEBSOCKET_ERROR", "EDGE_COMMAND_TIMEOUT"].includes(error?.code)) throw error;
+      addDiagnosticLog("edge_existing_session_failed", {
+        targetId: target.id, code: error.code || null, message: error.message || String(error),
+        recovery: await getEdgeRecoveryContext(target.id)
+      });
+      // Не завершаем неизвестный процесс Edge. Следующая попытка будет в отдельном профиле.
+    }
   }
 
   const edge = findEdgeExecutable();
-  const launchArgs = [
-    "--user-data-dir=" + launchConfig.userDataDir,
-    "--remote-debugging-port=9222",
-    "--no-first-run",
-    "--no-default-browser-check"
-  ];
-  if (launchConfig.profileDirectory) launchArgs.push("--profile-directory=" + launchConfig.profileDirectory);
-  launchArgs.push(targetUrl);
-  addDiagnosticLog("edge_launch_requested", {
-    executable: path.basename(edge), profileMode: browserProfileSelection.mode,
-    userDataDir: launchConfig.userDataDir, debuggingPort: 9222,
-    targetOrigin: new URL(targetUrl).origin
-  });
-  let processInfo;
-  try {
-    processInfo = await launchDetached(edge, launchArgs);
-  } catch (error) {
-    addDiagnosticLog("edge_launch_failed", {
-      executable: path.basename(edge), code: error.code || null,
-      message: error.message || String(error), debuggingPort: 9222
+  const launchAttempt = async (config, attemptNumber, recoveryProfile = false) => {
+    await fs.promises.mkdir(config.userDataDir, { recursive: true });
+    const launchArgs = [
+      "--user-data-dir=" + config.userDataDir,
+      "--remote-debugging-port=9222",
+      "--no-first-run",
+      "--no-default-browser-check"
+    ];
+    if (config.profileDirectory) launchArgs.push("--profile-directory=" + config.profileDirectory);
+    launchArgs.push(targetUrl);
+    addDiagnosticLog("edge_launch_requested", {
+      executable: path.basename(edge), profileMode: recoveryProfile ? "isolated-recovery" : browserProfileSelection.mode,
+      userDataDir: config.userDataDir, debuggingPort: 9222, attempt: attemptNumber,
+      targetOrigin: new URL(targetUrl).origin
     });
-    throw error;
-  }
-  try {
-    const loaded=await waitForNewBrowserTarget(targetUrl);
+    const processInfo = await launchDetached(edge, launchArgs);
+    const loaded = await waitForNewBrowserTarget(targetUrl);
     addDiagnosticLog("edge_launch_cdp_ready", {
       pid: processInfo?.pid || null, targetId: loaded.id,
-      targetOrigin: new URL(loaded.url).origin, debuggingPort: 9222
+      targetOrigin: new URL(loaded.url).origin, debuggingPort: 9222, attempt: attemptNumber,
+      userDataDir: config.userDataDir
     });
     return {
-      success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState, reusedTab: false, profile: launchConfig.userDataDir,
-      message: "Edge Cosmos запущен; CDP и загрузка первой страницы подтверждены."
+      success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
+      reusedTab: false, profile: config.userDataDir, recoveryAttempt: attemptNumber > 1,
+      requiresSignInPossible: recoveryProfile,
+      message: recoveryProfile
+        ? "Edge запущен в резервном изолированном профиле; CDP и загрузка страницы подтверждены. Для сайтов с авторизацией может потребоваться вход."
+        : "Edge Cosmos запущен; CDP и загрузка первой страницы подтверждены."
     };
+  };
+
+  let firstError = null;
+  try {
+    return await launchAttempt(primaryConfig, 1, false);
   } catch (error) {
+    firstError = error;
+    const recoverable = ["EDGE_CONNECTION_TIMEOUT", "EDGE_NAVIGATION_TIMEOUT", "EDGE_WEBSOCKET_ERROR", "EDGE_COMMAND_TIMEOUT"].includes(error?.code);
     const recovery = await getEdgeRecoveryContext(null);
     addDiagnosticLog("edge_launch_cdp_failed", {
-      pid: processInfo?.pid || null, debuggingPort: 9222,
-      cdpReachable: recovery.cdpReachable === true,
-      recoveryError: recovery.error || null,
-      code: error.code || null, message: error.message || String(error)
+      attempt: 1, pid: error.details?.launchPid || null, debuggingPort: 9222,
+      cdpReachable: recovery.cdpReachable === true, recoveryError: recovery.error || null,
+      code: error.code || null, message: error.message || String(error), recovery
     });
+    if (!recoverable) throw error;
+  }
+
+  // Ровно одна повторная попытка: новый отдельный профиль исключает передачу URL уже работающему Edge.
+  // Не завершаем процессы пользователя и не трогаем его основной профиль.
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  const recoveryDir = path.join(
+    BROWSER_PROFILE_DIR,
+    "Recovery-" + Date.now() + "-" + crypto.randomBytes(4).toString("hex")
+  );
+  try {
+    return await launchAttempt({ userDataDir: recoveryDir, profileDirectory: null }, 2, true);
+  } catch (retryError) {
+    const recovery = await getEdgeRecoveryContext(null);
+    const causeInfo = retryError.details?.nativeCode || firstError?.details?.nativeCode || null;
+    addDiagnosticLog("edge_launch_recovery_failed", {
+      attempts: 2, debuggingPort: 9222, nativeCode: causeInfo,
+      firstCode: firstError?.code || null, retryCode: retryError.code || null,
+      firstError: firstError?.message || String(firstError),
+      retryError: retryError?.message || String(retryError), recovery
+    });
+    const error = new Error(
+      causeInfo === "ECONNREFUSED"
+        ? "После двух попыток порт 9222 не слушается (ECONNREFUSED). Edge не запустил CDP: возможно, экземпляр с выбранным профилем уже работает и передал ему ссылку без флага отладки. Резервный изолированный запуск также не подтвердил CDP. Закрой только зависший процесс Cosmos Edge, затем повтори запуск; обычные окна Edge не завершай принудительно."
+        : "После двух попыток Cosmos Assistant не подтвердил CDP на 127.0.0.1:9222. Проверь, что Edge доступен, а профиль Bridge не занят другим экземпляром. Обычное ручное открытие сайта не восстанавливает CDP."
+    );
+    error.code = causeInfo === "ECONNREFUSED" ? "EDGE_CONNECTION_TIMEOUT" : (retryError.code || "EDGE_NAVIGATION_TIMEOUT");
     error.details = {
-      ...(error.details || {}), launchPid: processInfo?.pid || null,
-      debuggingPort: 9222, recovery
+      attempts: 2, endpoint: "127.0.0.1:9222", nativeCode: causeInfo,
+      firstError: { code: firstError?.code || null, message: String(firstError?.message || firstError).slice(0, 500) },
+      retryError: { code: retryError?.code || null, message: String(retryError?.message || retryError).slice(0, 500) },
+      recovery
     };
-    error.message = "Edge был запущен, но Cosmos Assistant не подтвердил CDP на порту 9222. Не открывай обычный Edge вручную — нужен запуск через Cosmos Assistant. " + String(error.message || "");
     throw error;
   }
 }
-
 
 async function getEdgeRecoveryContext(targetId,fetchImpl=fetch) {
   try {
@@ -995,7 +1037,7 @@ async function edgeTargets() {
   const failureMessage = String(lastError?.message || lastError || "неизвестная ошибка");
   const causeInfo = getErrorCauseChain(lastError);
   const cdpFailure = causeInfo.nativeCode === "ECONNREFUSED"
-    ? "Порт 9222 отклонил соединение (ECONNREFUSED): Edge не слушает CDP на этом порту."
+    ? "Порт 9222 не слушается (ECONNREFUSED): Edge мог быть запущен без --remote-debugging-port=9222 либо уже работающий экземпляр с тем же профилем мог перехватить ссылку и потерять флаг отладки."
     : causeInfo.nativeCode === "ETIMEDOUT" || causeInfo.nativeCode === "ESOCKETTIMEDOUT"
       ? "Истекло время ожидания ответа CDP на порту 9222."
       : "Не удалось связаться с CDP на порту 9222.";
