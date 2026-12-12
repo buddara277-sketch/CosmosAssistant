@@ -1613,6 +1613,7 @@ async function runAssistantTurn(messages, options = {}) {
     }
     let result;
     const toolStartedAt = Date.now();
+    let visionFollowup = null;
     const pathParts = [args.site,args.url,args.path,args.field,args.selector,args.text,args.ref,args.action,args.app].filter(Boolean).map(x=>String(x).slice(0,160));
     const failurePathKey = callName + "|" + pathParts.join("|");
     addDiagnosticLog("tool_start", { taskId, tool: callName, toolCallNumber:budget.used+1, toolCallLimit:budget.limit, arguments: args });
@@ -1628,6 +1629,20 @@ async function runAssistantTurn(messages, options = {}) {
     try {
       const toolData = await executeLocalFunction(callName, args);
       result = { ok: true, data: toolData, error: null, hint: null };
+      if(callName==="capture_screen"&&toolData?.path){
+        try{
+          const imageBytes=await fs.promises.readFile(toolData.path);
+          if(modelConfig.provider==="gigachat"){
+            const form=new FormData();form.append("file",new Blob([imageBytes],{type:"image/png"}),path.basename(toolData.path));form.append("purpose","general");
+            const auth=await providerAuthorization("gigachat"),uploadedResponse=await fetch(providerUrl("gigachat","/files"),{method:"POST",headers:{Authorization:auth},body:form,signal:AbortSignal.timeout(90000)}),uploaded=await uploadedResponse.json().catch(()=>({}));
+            if(!uploadedResponse.ok||!uploaded.id)throw new Error(uploaded.message||uploaded.error?.message||"GigaChat не принял скриншот.");
+            visionFollowup={role:"user",content:"Проанализируй только что сделанный скриншот рабочего стола. Опиши видимые окна и элементы, необходимые для выполнения исходной задачи.",attachments:[uploaded.id]};
+          }else{
+            visionFollowup={role:"user",content:[{type:"text",text:"Проанализируй этот скриншот рабочего стола и продолжай исходную задачу."},{type:"image_url",image_url:{url:"data:image/png;base64,"+imageBytes.toString("base64")}}]};
+          }
+          addDiagnosticLog("screenshot_attached_to_vision",{taskId,path:toolData.path,provider:modelConfig.provider,bytes:imageBytes.length});
+        }catch(visionError){addDiagnosticLog("screenshot_vision_error",{taskId,error:String(visionError.message||visionError).slice(0,500)});}
+      }
       actions.push({ name: callName, ok: true, summary: toolData?.message || callName });
       addDiagnosticLog("tool_success", { tool: callName, durationMs: Date.now() - toolStartedAt, summary: toolData?.message || callName, result: toolData });
       if (["create_or_edit_document", "create_presentation", "create_spreadsheet", "write_project_file", "show_text_in_notepad"].includes(callName) && toolData?.path) files.push({ path: toolData.path, name: path.basename(toolData.path) });
@@ -1635,12 +1650,12 @@ async function runAssistantTurn(messages, options = {}) {
       const messageText = error.message || "Инструмент завершился с ошибкой.";
       if (/требует отдельного подтверждения|нуждается в отдельном подтверждении|может удалять данные или менять системные настройки/i.test(messageText)) {
         const confirmationId = crypto.randomUUID();
-        const pending = { id: confirmationId, name: callName, args, createdAt: Date.now() };
+        const pending = { id: confirmationId, name: callName, args, createdAt: Date.now(), taskId, transcript:transcript.map(item=>({...item})), modernCall:modernCall?{...modernCall}:null, assistantMessage:{...message}, call:{...call} };
         pendingConfirmations.set(confirmationId, pending);
         const summary = callName === "send_telegram_message" ? "Отправить сообщение в Telegram контакту «" + String(args.recipient || "не указан").slice(0,160) + "»" : callName === "submit_browser_form" ? "Отправить заполненную форму на сайте " + String(args.site||"current") : callName === "run_local_command" ? "Выполнить команду в " + String(args.cwd||"") : callName === "delete_pc_file" ? "Переместить файл в корзину: " + String(args.path||"") : callName === "click_browser_element" ? "Нажать элемент «" + String(args.text||"неизвестный элемент").slice(0,160) + "» на сайте " + String(args.site||"current") : "Нажать элемент браузера (ref " + String(args.ref||"неизвестен") + ") на сайте " + String(args.site||"current");
         const details = callName === "send_telegram_message" ? {recipient:String(args.recipient||""),message:String(args.text||"")} : callName === "run_local_command" ? {command:String(args.command||"").slice(0,1000),cwd:String(args.cwd||"")} : callName === "delete_pc_file" ? {path:String(args.path||"")} : callName === "submit_browser_form" ? {site:String(args.site||"current"),selector:String(args.selector||"active form")} : {site:String(args.site||"current"),element:String(args.text||args.ref||"")};
         addDiagnosticLog("confirmation_pending", { tool: callName, summary, confirmationId });
-        return { text: "Это действие ожидает отдельного подтверждения. Проверь описание и параметры в панели подтверждения.", model: modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions, files, pendingConfirmation: { id: confirmationId, summary, details } };
+        return { text: "Это действие ожидает отдельного подтверждения. После подтверждения агент продолжит текущую задачу.", model: modelConfig.model, usage: totalUsage, provider: modelConfig.provider, actions, files, taskId, toolCallsUsed:budget.used, toolCallLimit:budget.limit, pendingConfirmation: { id: confirmationId, summary, details } };
       }
       const errorCode = error.code || (/SNAPSHOT_EXPIRED|SNAPSHOT_STALE|REF_NOT_FOUND|STALE_REF|AMBIGUOUS|INTERNAL_ERROR/.exec(messageText)||[])[0] || "TOOL_ERROR";
       result = { ok: false, data: error.details || null, error: messageText, code: errorCode, hint: "Учти структурированные диагностические данные, если они приложены; не делай выводов о DOM без данных инструмента." };
@@ -1658,6 +1673,7 @@ async function runAssistantTurn(messages, options = {}) {
         ...(message.functions_state_id ? { functions_state_id: message.functions_state_id } : {}) });
       transcript.push({ role: "function", name: callName, content: JSON.stringify(result) });
     }
+    if (visionFollowup) transcript.push(visionFollowup);
     if (stopReason) break;
   }
 
@@ -1836,7 +1852,19 @@ const server = http.createServer(async (req, res) => {
       try {
         const result = await executeLocalFunction(pending.name, { ...pending.args, confirmed: true });
         addDiagnosticLog("confirmed_action_success", { tool: pending.name, confirmationId: id, durationMs: Date.now() - startedAt, result });
-        return send(res, 200, { ok: true, message: result?.message || "Подтверждённое действие выполнено.", result });
+        let continuation = null;
+        if (Array.isArray(pending.transcript) && pending.taskId) {
+          const resumed = pending.transcript.map(item=>({...item}));
+          if (pending.modernCall) {
+            resumed.push({ ...pending.assistantMessage });
+            resumed.push({ role:"tool", tool_call_id:pending.modernCall.id, content:JSON.stringify({ok:true,data:result,error:null,hint:null}) });
+          } else {
+            resumed.push({ role:"assistant", content:pending.assistantMessage?.content||"", function_call:pending.call });
+            resumed.push({ role:"function", name:pending.name, content:JSON.stringify({ok:true,data:result,error:null,hint:null}) });
+          }
+          continuation = await runAssistantTurn(resumed,{taskId:pending.taskId});
+        }
+        return send(res, 200, { ok: true, message: result?.message || "Подтверждённое действие выполнено.", result, continuation });
       } catch (error) {
         addDiagnosticLog("confirmed_action_error", { tool: pending.name, confirmationId: id, durationMs: Date.now() - startedAt, error: error.message || "Ошибка подтверждённого действия.", code: error.code || "CONFIRMED_ACTION_ERROR" });
         return send(res, 400, { error: error.message || "Не удалось выполнить подтверждённое действие." });
