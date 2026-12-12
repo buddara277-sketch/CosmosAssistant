@@ -507,7 +507,7 @@ test("file format is validated from magic bytes, not extension alone",()=>{
  assert.equal(detect(Buffer.from([0x50,0x4b,0x03,0x04])),"zip");
  assert.equal(detect(Buffer.from([0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1])),"ole");
  assert.equal(detect(Buffer.from("%PDF-1.7")),"pdf");
- assert.equal(detect(Buffer.from("{\\\\rtf1")),"rtf");
+ assert.equal(detect(Buffer.from("{\\rtf1")),"rtf");
  assert.throws(()=>validate(Buffer.from("plain text"),".docx"),e=>e.code==="FILE_SIGNATURE_MISMATCH");
  assert.equal(validate(Buffer.from("%PDF-1.7"),".pdf"),"pdf");
 });
