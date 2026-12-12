@@ -2017,6 +2017,24 @@ function normalizeToolBudget(value) {
   return Math.max(50, Math.min(MAX_TOOL_BUDGET, Math.floor(numeric)));
 }
 
+function recordConfirmedAction(state,name,result) {
+  const ok=result&&result.ok===true;
+  const code=result&&result.code|| (ok?"OK":"CONFIRMED_ACTION_ERROR");
+  const message=ok?(result.data&&result.data.message||"Подтверждённое действие выполнено."):(result.error||"Подтверждённое действие не выполнено.");
+  state.actions.push({name,ok,summary:message,code:ok?undefined:code,details:result&&result.data||null});
+  if(ok||code==="USER_CANCELLED"){
+    state.lastFailureKey=null;
+    state.consecutiveFailureCount=0;
+    return;
+  }
+  const failureKey=name+":"+code;
+  state.repeatedFailures=state.repeatedFailures instanceof Map?state.repeatedFailures:new Map(state.repeatedFailures||[]);
+  state.repeatedFailures.set(failureKey,(state.repeatedFailures.get(failureKey)||0)+1);
+  state.consecutiveFailureCount=state.lastFailureKey===failureKey?(state.consecutiveFailureCount||0)+1:1;
+  state.lastFailureKey=failureKey;
+  if(state.consecutiveFailureCount>=3)state.stopReason="Остановка повторов: подтверждённый инструмент "+name+" вернул одну и ту же ошибку "+code+" три раза подряд. Этот путь заблокирован до следующего запроса.";
+}
+
 function appendToolResult(state, item, result) {
   const content = JSON.stringify(result);
   if (item.modern) {
@@ -2451,9 +2469,11 @@ const server = http.createServer(async (req, res) => {
       if (body.decision === "cancel") {
         addDiagnosticLog("confirmation_cancelled", { tool: pending.name, confirmationId: id });
         if (pending.resumeState) {
+          const cancelledResult={ok:false,error:"Пользователь отменил действие.",code:"USER_CANCELLED"};
+          recordConfirmedAction(pending.resumeState,pending.name,cancelledResult);
           const continuation = await runAssistantTurn([], {
             state: pending.resumeState,
-            completedCall: { item: pending.item, result: { ok: false, error: "Пользователь отменил действие.", code: "USER_CANCELLED" } },
+            completedCall: { item: pending.item, result: cancelledResult },
             pendingCalls: pending.remainingCalls || []
           });
           return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено. Исходная задача продолжена без него.", continuation });
@@ -2475,6 +2495,7 @@ const server = http.createServer(async (req, res) => {
         addDiagnosticLog("confirmed_action_error", { tool: pending.name, confirmationId: id, durationMs: Date.now() - startedAt, error: error.message || "Ошибка подтверждённого действия.", code: error.code || "CONFIRMED_ACTION_ERROR" });
       }
       if (pending.resumeState) {
+        recordConfirmedAction(pending.resumeState,pending.name,toolResult);
         const continuation = await runAssistantTurn([], {
           state: pending.resumeState,
           completedCall: { item: pending.item, result: toolResult },
