@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node --use-system-ca server.js",
-    "test": "node --test dropbox-runner.test.js",
+    "test": "node --test",
     "dropbox:runner": "node dropbox-runner.js"
   },
   "engines": {
