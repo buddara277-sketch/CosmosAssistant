@@ -191,3 +191,114 @@ test("Edge timeout recovery reports an unavailable CDP endpoint safely",async()=
   assert.deepEqual(JSON.parse(JSON.stringify(result.tabs)),[]);
   assert.match(result.error,/connection refused/);
 });
+
+
+test("stale browser refs remap only within the same origin and pathname",()=>{
+  const same=vm.runInNewContext("("+extractFunction("sameBrowserPageIdentity")+")",{URL});
+  assert.equal(same("https://vk.com/feed?from=old#top","https://vk.com/feed?from=new#bottom"),true);
+  assert.equal(same("https://vk.com/feed","https://vk.com/video"),false);
+  assert.equal(same("https://vk.com/feed","https://m.vk.com/feed"),false);
+  assert.equal(same("not a url","https://vk.com/feed"),false);
+  const click=source.slice(source.indexOf("async function clickBrowserRef"),source.indexOf("async function dismissBrowserOverlay"));
+  assert.match(click,/freshSnapshot\.targetId===oldSnapshot\.targetId/);
+  assert.match(click,/freshTarget\.id===oldSnapshot\.targetId/);
+  assert.match(click,/sameBrowserPageIdentity\(oldSnapshot\.url,freshSnapshot\.url\)/);
+  assert.match(click,/startsWith\("STALE_REF"\)/);
+  assert.doesNotMatch(click,/startsWith\("REF_NOT_FOUND"\)/);
+});
+
+test("stale browser ref ranking requires one exact accessible-name match",()=>{
+  const rank=vm.runInNewContext("("+extractFunction("rankStaleBrowserRef")+")");
+  const old={tag:"button",role:"button",text:"Настройки",ariaLabel:"Настройки",name:"",title:"",placeholder:""};
+  const unique=[
+    {ref:"e1",tag:"button",role:"button",text:"Настройки",ariaLabel:"Настройки"},
+    {ref:"e2",tag:"button",role:"button",text:"Другие настройки",ariaLabel:""}
+  ];
+  const result=rank(old,unique);
+  assert.equal(result.element.ref,"e1");
+  assert.equal(result.matchedBy.text,true);
+  assert.equal(result.matchedBy.ariaLabel,true);
+  assert.equal(rank(old,[...unique,{ref:"e3",tag:"button",role:"button",text:"Настройки",ariaLabel:"Настройки"}]),null);
+  assert.equal(rank(old,[{ref:"e9",tag:"button",role:"button",text:"Параметры",ariaLabel:""}]),null);
+});
+
+test("stale browser ref ranking rejects split exact matches and weak score ties",()=>{
+  const rank=vm.runInNewContext("("+extractFunction("rankStaleBrowserRef")+")");
+  const old={tag:"button",role:"button",text:"Настройки",ariaLabel:"Settings",name:"",title:"",placeholder:""};
+  const split=[
+    {ref:"e1",tag:"button",role:"button",text:"Настройки",ariaLabel:""},
+    {ref:"e2",tag:"button",role:"button",text:"Other",ariaLabel:"Settings"}
+  ];
+  assert.equal(rank(old,split),null);
+  const weakTie=[
+    {ref:"e1",tag:"button",role:"button",text:"Настройки",ariaLabel:""},
+    {ref:"e2",tag:"button",role:"button",text:"Настройки",ariaLabel:""}
+  ];
+  assert.equal(rank(old,weakTie),null);
+});
+
+test("REF_NOT_FOUND is never fuzzy-remapped",()=>{
+  const click=source.slice(source.indexOf("async function clickBrowserRef"),source.indexOf("async function dismissBrowserOverlay"));
+  assert.match(click,/catch\(error\)\{throw await attachFreshSnapshot\(site,error\);\}/);
+  assert.match(source,/error\.code="REF_NOT_FOUND"/);
+  assert.match(source,/rankStaleBrowserRef\(entry,freshSnapshot\.elements\)/);
+});
+
+test("overlay close selection accepts exactly one explicit close control",()=>{
+  const choose=vm.runInNewContext("("+extractFunction("selectUniqueOverlayCloseCandidate")+")");
+  const one={id:"close"};
+  assert.equal(choose([one]),one);
+  assert.equal(choose([]),null);
+  assert.equal(choose([one,{id:"another-close"}]),null);
+  const dismiss=source.slice(source.indexOf("async function dismissBrowserOverlay"),source.indexOf("async function typeBrowserRef"));
+  assert.match(dismiss,/закрыть окно\|close\|dismiss/);
+  assert.doesNotMatch(dismiss,/cancel\|отмена/);
+});
+
+test("overlay disappearance verification requires an explicit gone or hidden result",async()=>{
+  const code=extractFunction("overlayGone",true);
+  const verify=vm.runInNewContext("("+code+")",{Promise});
+  const gone=await verify({id:"tab"},"#overlay",async()=>({gone:true}),async()=>{});
+  assert.equal(gone.gone,true);
+  let calls=0;
+  const still=await verify({id:"tab"},"#overlay",async()=>{calls++;return {gone:false,visible:true}},async()=>{});
+  assert.equal(still.gone,false);
+  assert.equal(calls,4);
+  const malformed=await verify({id:"tab"},"#overlay",async()=>({}),async()=>{});
+  assert.equal(malformed.gone,false);
+  assert.equal(malformed.checkFailed,true);
+});
+
+test("overlay dismissal uses Escape only as fallback and verifies before invalidating snapshots",()=>{
+  const dismiss=source.slice(source.indexOf("async function dismissBrowserOverlay"),source.indexOf("async function typeBrowserRef"));
+  assert.match(dismiss,/if\(inspected&&inspected\.ok\)/);
+  assert.match(dismiss,/Input\.dispatchKeyEvent/);
+  assert.match(dismiss,/const verdict=await overlayGone\(target,selector\)/);
+  assert.match(dismiss,/OVERLAY_STILL_PRESENT/);
+  const verifiedAt=dismiss.indexOf("if(!verdict.gone)");
+  const clearAt=dismiss.indexOf("for(const \\[id,snapshot\\] of browserSnapshots)");
+  assert.ok(verifiedAt>=0&&clearAt>verifiedAt);
+  assert.match(source,/error\.code="OVERLAY_STILL_PRESENT"/);
+});
+
+test("overlay root diagnostics prefer semantic or covering positioned ancestors",()=>{
+  const helper=extractFunction("browserOverlaySelectorInPage");
+  assert.match(helper,/semanticSelector/);
+  assert.match(helper,/positioned/);
+  assert.match(helper,/coversPoint/);
+  assert.match(helper,/style\.position==="fixed"\\|\\|style\.position==="absolute"/);
+  assert.match(source,/overlay:overlayResolver\\?overlayResolver\\(top,x,y\\):null/);
+});
+
+test("both browser click tools return a safe overlay selector for recovery",()=>{
+  assert.match(source,/async function clickBrowserRef[\\s\\S]*browserOverlaySelectorInPage\.toString\\(\\)/);
+  assert.match(source,/async function clickBrowserElement[\\s\\S]*browserOverlaySelectorInPage\.toString\\(\\)/);
+  assert.match(source,/name: "dismiss_browser_overlay"/);
+  assert.match(source,/name === "dismiss_browser_overlay"/);
+});
+
+test("overlay-still-present errors attach a fresh snapshot",()=>{
+  assert.match(source,/OVERLAY_STILL_PRESENT"\]\.includes\(error\.code\)/);
+  assert.match(source,/method:"closeButton"/);
+  assert.match(source,/method:"Escape"/);
+});
