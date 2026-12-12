@@ -1664,7 +1664,8 @@ async function createSpreadsheet(inputPath,title,sheets){
    if(!/^[A-Z]{1,3}[1-9][0-9]{0,5}$/.test(cell)||!formula.startsWith("=")||formula.length>500)throw new Error("Некорректная формула или адрес ячейки: "+cell);
    return {cell,formula};
   }):[];
-  const chart=sheet.chart&&typeof sheet.chart==="object"?{type:["column","line","pie"].includes(sheet.chart.type)?sheet.chart.type:"column",title:String(sheet.chart.title||"").slice(0,200),range:String(sheet.chart.range||"").slice(0,100)}:null;
+  if(sheet.chart)throw new Error("Диаграммы пока не входят в автономный OpenXML-режим. Создай таблицу без диаграммы.");
+  const chart=null;
   if(chart&&!/^[A-Z]{1,3}[1-9][0-9]*:[A-Z]{1,3}[1-9][0-9]*$/i.test(chart.range))throw new Error("Для диаграммы укажи диапазон вида A1:B10.");
   return {name,headers,rows,formulas,autoFilter:sheet.autoFilter!==false,freezeHeader:sheet.freezeHeader!==false,chart};
  });
