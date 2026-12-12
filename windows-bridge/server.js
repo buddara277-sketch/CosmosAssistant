@@ -490,9 +490,9 @@ const LOCAL_FUNCTIONS = [
   { name: "select_working_folder", description: "Открыть системный диалог, чтобы пользователь явно выбрал дополнительную рабочую папку. Системные каталоги и каталоги секретов не принимаются.", parameters: { type: "object", properties: {} } },
   { name: "run_powershell", description: "Выполнить PowerShell-сценарий в указанной рабочей папке. Сетевые команды и чтение хранилищ секретов блокируются; удаление, перезапись и изменение системных настроек требуют подтверждения.", parameters: { type: "object", properties: { script: { type: "string" }, cwd: { type: "string" } }, required: ["script", "cwd"] } },
   { name: "run_cmd", description: "Выполнить команду cmd.exe в выбранной рабочей папке. Сетевые команды и чтение хранилищ секретов блокируются; удаление и изменение системных настроек требуют подтверждения.", parameters: { type: "object", properties: { command: { type: "string" }, cwd: { type: "string" } }, required: ["command", "cwd"] } },
-  { name: "read_clipboard", description: "Прочитать текст из буфера обмена Windows. Используй только когда пользователь просит вставить или проанализировать содержимое буфера.", parameters: { type: "object", properties: {} } },
+  { name: "read_clipboard", description: "Прочитать текст из буфера обмена Windows, когда содержимое прямо необходимо для текущей задачи. Не использовать для поиска паролей, токенов, cookie или других секретов.", parameters: { type: "object", properties: {} } },
   { name: "write_clipboard", description: "Поместить текст в буфер обмена Windows.", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
-  { name: "capture_screen", description: "Сохранить PNG-снимок основного экрана Windows в рабочей папке Cosmos. Вызывай только по запросу пользователя.", parameters: { type: "object", properties: {} } },
+  { name: "capture_screen", description: "Сохранить PNG-снимок основного экрана Windows в рабочей папке Cosmos, когда DOM недоступен или для задачи нужно проверить нативное приложение/игру/рабочий стол. Снимок сохраняется локально и журналируется.", parameters: { type: "object", properties: {} } },
   { name: "list_windows", description: "Показать открытые окна Windows с заголовками, именами процессов и processId.", parameters: { type: "object", properties: {} } },
   { name: "focus_window", description: "Активировать окно Windows по processId из list_windows.", parameters: { type: "object", properties: { processId: { type: "integer" } }, required: ["processId"] } },
   { name: "set_window_state", description: "Свернуть, развернуть, восстановить или штатно закрыть окно Windows по processId. Закрытие требует отдельного подтверждения.", parameters: { type: "object", properties: { processId: { type: "integer" }, state: { type: "string", enum: ["minimize", "maximize", "restore", "close"] } }, required: ["processId", "state"] } },
@@ -1267,7 +1267,7 @@ function siteDomains(site) {
 }
 async function activeSiteTarget(site) {
   const domains=siteDomains(site),tabs=await edgeTargets();
-  if(site==="current"){const t=tabs.find(x=>x.id===activeBrowserTargetId)||tabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});if(!t)throw new Error("Не найдена активная вкладка Edge Cosmos.");validatePublicUrl(t.url);activeBrowserTargetId=t.id;return t;}
+  if(site==="current"){const t=tabs.find(x=>x.id===activeBrowserTargetId)||tabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});if(!t)throw new Error("Не найдена активная вкладка Edge Cosmos.");validatePublicUrl(t.url,{allowLocalBridge:true});activeBrowserTargetId=t.id;return t;}
   if(!domains)throw new Error("Укажи current или домен открытой вкладки.");
   const matches=tabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
   const t=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];if(!t)throw new Error("Не найдена активная вкладка сайта: "+site+".");activeBrowserTargetId=t.id;return t;
