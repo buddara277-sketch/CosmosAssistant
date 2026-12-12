@@ -92,9 +92,9 @@ try {
   fs.writeFileSync(TOKEN_FILE, token, { mode: 0o600, flag: "wx" });
 }
 
-function send(res, status, data) {
 function confirmationRequired(message, details = null) { const error = new Error(message || "Действие требует подтверждения пользователя."); error.code = "CONFIRMATION_REQUIRED"; if (details) error.details = details; return error; }
 
+function send(res, status, data) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
