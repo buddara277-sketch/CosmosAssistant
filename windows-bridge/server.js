@@ -803,6 +803,23 @@ async function openBrowserSite(input) {
 }
 
 
+async function getEdgeRecoveryContext(targetId,fetchImpl=fetch) {
+  try {
+    const response=await fetchImpl("http://127.0.0.1:9222/json/list",{signal:AbortSignal.timeout(3000)});
+    if(!response.ok) return {cdpReachable:false,httpStatus:response.status,targetId,targetStillOpen:false,tabs:[]};
+    const targets=await response.json();
+    const pages=(Array.isArray(targets)?targets:[]).filter(item=>item&&item.type==="page").slice(0,20);
+    const safeUrl=value=>{try{const url=new URL(value);return url.origin+url.pathname;}catch{return "";}};
+    return {
+      cdpReachable:true,targetId,targetStillOpen:pages.some(item=>item.id===targetId),
+      activeTargetId:activeBrowserTargetId||null,
+      tabs:pages.map(item=>({id:String(item.id||""),title:String(item.title||"").slice(0,160),url:safeUrl(item.url)}))
+    };
+  } catch(error) {
+    return {cdpReachable:false,targetId,targetStillOpen:false,tabs:[],error:String(error&&error.message||error).slice(0,300)};
+  }
+}
+
 async function edgeTargets() {
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -870,7 +887,7 @@ async function edgeEvaluate(target, expression) {
   return await new Promise((resolve, reject) => {
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     const id = 1;
-    const timer = setTimeout(() => { try { ws.close(); } catch {} const error=new Error("Истекло время ожидания ответа Edge после 20 секунд. Состояние страницы неизвестно: команда могла успеть выполниться.");error.code="EDGE_EVALUATE_TIMEOUT";error.details={targetId:target.id,url:target.url,method:"Runtime.evaluate",timeoutMs:20000,mayHaveCompleted:true};reject(error); }, 20000);
+    const timer = setTimeout(async () => { try { ws.close(); } catch {} const error=new Error("Истекло время ожидания ответа Edge после 20 секунд. Состояние страницы неизвестно: команда могла успеть выполниться; не повторяй её вслепую.");error.code="EDGE_EVALUATE_TIMEOUT";error.details={targetId:target.id,url:target.url,method:"Runtime.evaluate",timeoutMs:20000,mayHaveCompleted:true,recovery:await getEdgeRecoveryContext(target.id)};reject(error); }, 20000);
     ws.addEventListener("open", () => ws.send(JSON.stringify({
       id, method: "Runtime.evaluate",
       params: { expression: guardedExpression, returnByValue: true, awaitPromise: true }
@@ -901,7 +918,7 @@ async function edgeEvaluate(target, expression) {
 async function edgeCommand(target,method,params={}) {
   return await new Promise((resolve,reject)=>{
     const ws=new WebSocket(target.webSocketDebuggerUrl),id=1;
-    const timer=setTimeout(()=>{try{ws.close();}catch{}const error=new Error("Истекло время ожидания команды Edge. Команда могла успеть выполниться; не повторяй её вслепую.");error.code="EDGE_COMMAND_TIMEOUT";error.details={targetId:target.id,url:target.url,method,timeoutMs:25000,mayHaveCompleted:true};reject(error);},25000);
+    const timer=setTimeout(async()=>{try{ws.close();}catch{}const error=new Error("Истекло время ожидания команды Edge. Команда могла успеть выполниться; не повторяй её вслепую.");error.code="EDGE_COMMAND_TIMEOUT";error.details={targetId:target.id,url:target.url,method,timeoutMs:25000,mayHaveCompleted:true,recovery:await getEdgeRecoveryContext(target.id)};reject(error);},25000);
     ws.addEventListener("open",()=>ws.send(JSON.stringify({id,method,params})));
     ws.addEventListener("message",event=>{let packet;try{packet=JSON.parse(String(event.data));}catch{return;}if(packet.id!==id)return;clearTimeout(timer);ws.close();if(packet.error){const error=new Error(packet.error.message||"Ошибка DevTools.");error.code="EDGE_DEVTOOLS_ERROR";error.details={targetId:target.id,url:target.url,method,devtoolsError:packet.error};return reject(error);}resolve(packet.result||{});});
     ws.addEventListener("error",()=>{clearTimeout(timer);const error=new Error("Не удалось подключиться к Edge через DevTools.");error.code="EDGE_WEBSOCKET_ERROR";error.details={targetId:target.id,url:target.url,method};reject(error);});
