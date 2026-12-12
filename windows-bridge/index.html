@@ -277,6 +277,7 @@ function addExtendButton(target,result){
 function appendContinuationResult(result){
  if(!result)return;
  const message=addMessage("ai",result.text||"Продолжение задачи завершено.");
+ renderServerSummary(result.serverSummary,message);
  if(result.pendingConfirmation)showConfirmation(result.pendingConfirmation);
  addExtendButton(message,result);
 }
