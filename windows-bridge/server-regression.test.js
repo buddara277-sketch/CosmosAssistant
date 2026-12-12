@@ -621,3 +621,22 @@ test("saving a generated image records a copy without incrementing generated-ima
  assert.match(source,/name:path\.basename\(toolData\.path\),generated:false,savedToTarget:true/);
  assert.match(source,/images:\{generated:imageItems\.filter\(x=>x\.generated===true\)\.length/);
 });
+
+\ntest("Edge launch records process startup and CDP failure diagnostics",()=>{
+  const launch=extractFunction("launchDetached");
+  assert.match(launch,/process_launch_error/);
+  assert.match(launch,/process_spawned/);
+  assert.match(launch,/process_exited/);
+  const open=extractFunction("openBrowserSite",true);
+  assert.match(open,/edge_launch_requested/);
+  assert.match(open,/edge_launch_cdp_ready/);
+  assert.match(open,/edge_launch_cdp_failed/);
+  assert.match(open,/getEdgeRecoveryContext\(null\)/);
+});
+test("unavailable Edge CDP reports the native connection failure",()=>{
+  const edge=extractFunction("edgeTargets",true);
+  assert.match(edge,/edge_cdp_unreachable/);
+  assert.match(edge,/nativeCode/);
+  assert.match(edge,/lastError/);
+  assert.doesNotMatch(edge,/Открой сайт через Cosmos Assistant для повторного подключения/);
+});
