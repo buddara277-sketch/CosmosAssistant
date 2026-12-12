@@ -837,7 +837,7 @@ async function waitForBrowserNavigation(targetId,previousUrl,expectedUrl,timeout
           activeBrowserTargetId=target.id;
           return {id:target.id,url:target.url,title:target.title||"",readyState:ready};
         }
-      }catch(error){lastError=error;if(error.code&&error.code!=="INTERNAL_ERROR")throw error;}
+      }catch(error){lastError=error;if((error.code&&error.code!=="INTERNAL_ERROR")||/Переход заблокирован/.test(String(error.message||"")))throw error;}
     }
     await new Promise(resolve=>setTimeout(resolve,300));
   }
