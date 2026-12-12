@@ -65,3 +65,40 @@ test("CLICK_BLOCKED includes the element that intercepted the click",()=>{
 test("Office PowerShell scripts are written with a UTF-8 BOM",()=>{
   assert.match(source,/writeFile\(sp,"\\uFEFF"\+script/);
 });
+
+test("research transcript compaction never starts with orphan tool results",()=>{
+  const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
+    normalizeTranscript:items=>items,
+    MAX_TRANSCRIPT_CHARS:10000,
+    MAX_TRANSCRIPT_MESSAGES:3
+  });
+  const result=compact([
+    {role:"system",content:"system"},
+    {role:"user",content:"old request"},
+    {role:"assistant",tool_calls:[{id:"c1"}],content:null},
+    {role:"tool",tool_call_id:"c1",content:"old result"},
+    {role:"user",content:"latest request"},
+    {role:"assistant",content:"latest answer"}
+  ]);
+  assert.equal(result[0].role,"system");
+  assert.notEqual(result[1]?.role,"tool");
+  assert.ok(result.length<=4);
+});
+test("browser navigation waits for DOM readiness",()=>{
+  assert.match(source,/async function waitForBrowserNavigation/);
+  assert.match(source,/document\\.addEventListener\\('DOMContentLoaded'/);
+  assert.match(source,/EDGE_NAVIGATION_TIMEOUT/);
+});
+test("both browser click paths report click blockers instead of clicking through overlays",()=>{
+  assert.match(source,/async function clickBrowserRef/);
+  assert.match(source,/async function clickBrowserElement/);
+  assert.ok((source.match(/CLICK_BLOCKED: точка клика перекрыта другим элементом/g)||[]).length>=2);
+});
+test("confirmation resolution resumes the saved assistant turn",()=>{
+  assert.match(source,/pendingCalls: pending\\.remainingCalls \\|\\| \\[\\]/);
+  assert.match(source,/completedCall: \\{ item: pending\\.item, result: toolResult \\}/);
+});
+test("media playback is reported only after verified active state",()=>{
+  assert.match(source,/verified:true,paused:false/);
+  assert.match(source,/verified:true,paused:true/);
+});
