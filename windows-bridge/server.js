@@ -66,6 +66,8 @@ const MODEL_PROVIDERS = {
   gigachat: { baseUrl: "https://api.giga.chat/v1", label: "GigaChat" }
 };
 let modelConfig = { provider: "openrouter", model: "openrouter/free", apiKey: "" };
+let imageEditApiKey = "";
+let imageEditApiKey = "";
 let gigaAccessToken = "";
 let gigaAccessTokenExpiresAt = 0;
 let activeBrowserTargetId = null;
@@ -1549,13 +1551,54 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "POST" && url.pathname === "/api/assistant/vision") {
-      if (modelConfig.provider !== "gigachat") return send(res, 400, { error: "Анализ вложений сейчас поддерживается через подключённый GigaChat." });
-      if (!modelConfig.apiKey) return send(res, 400, { error: "Сначала подключи GigaChat в настройках." });
       const body = await readJson(req, 55 * 1024 * 1024);
       const attachments = Array.isArray(body.attachments) ? body.attachments : (body.base64 ? [{ name: body.name, mime: body.mime, base64: body.base64 }] : []);
       if (!attachments.length || attachments.length > 10) return send(res, 400, { error: "Прикрепи от 1 до 10 файлов." });
+      const prompt = String(body.prompt || "Проанализируй прикреплённые файлы и сравни их.").trim().slice(0, 12000);
+      const imageOnly = attachments.every(item => ["image/jpeg", "image/png", "image/webp"].includes(String(item.mime || "").toLowerCase()));
+      const editIntent = /(?:перенес|перенести|примен|скопир|возьми.*стил|стиль|референс|референсу|объедин|совмести|соедини|сделай.*одну.*картин|создай.*картин|измен.*изображ|отредакт|замени.*фон|убери.*фон|добавь.*на фото|добавь.*в изображ)/i.test(prompt);
+      if (editIntent && imageOnly) {
+        if (!imageEditApiKey) return send(res, 400, { error: "Для редактирования по референсу и объединения фотографий нужен отдельный OpenAI API key. Добавь его в настройках «Ключ редактирования изображений (OpenAI)». Анализ и сравнение фото по-прежнему выполняются через GigaChat." });
+        const form = new FormData();
+        form.append("model", "gpt-image-1");
+        form.append("prompt", "Редактируй непосредственно приложенные исходные изображения. Не создавай произвольную картинку только по тексту. Сохраняй идентичность и важные детали объектов исходника. Если пользователь просит перенести стиль, используй изображение-референс как источник визуального стиля, а целевое изображение как основу результата. Если просит объединить изображения, используй их как визуальные источники одной композиции. Следуй указанию пользователя о порядке и ролях файлов.\n\nФайлы в порядке загрузки: " + attachments.map((x,i) => (i+1) + ". " + String(x.name || "изображение")).join("; ") + "\n\nЗадача пользователя: " + prompt);
+        form.append("size", "auto");
+        form.append("quality", "high");
+        for (const item of attachments) {
+          const mime = String(item.mime || "").toLowerCase();
+          const base64 = String(item.base64 || "").replace(/^data:[^;]+;base64,/, "");
+          if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || base64.length > 21 * 1024 * 1024) return send(res, 400, { error: "Некорректное изображение: " + String(item.name || "без имени") });
+          const bytes = Buffer.from(base64, "base64");
+          if (!bytes.length || bytes.length > 15 * 1024 * 1024) return send(res, 413, { error: "Размер каждого изображения не должен превышать 15 МБ." });
+          const safeName = path.basename(String(item.name || "reference.png")).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100) || "reference.png";
+          form.append("image[]", new Blob([bytes], { type: mime }), safeName);
+        }
+        const editStarted = Date.now();
+        const response = await fetch("https://api.openai.com/v1/images/edits", {
+          method: "POST", headers: { Authorization: "Bearer " + imageEditApiKey }, body: form,
+          signal: AbortSignal.timeout(240000)
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const message = data.error?.message || ("OpenAI Images API вернул HTTP " + response.status);
+          addDiagnosticLog("image_edit_error", { status: response.status, message: String(message).slice(0, 500), count: attachments.length, durationMs: Date.now() - editStarted });
+          return send(res, response.status, { error: message });
+        }
+        const encoded = data.data?.[0]?.b64_json;
+        if (!encoded) return send(res, 502, { error: "OpenAI Images API не вернул готовое изображение." });
+        const bytes = Buffer.from(encoded, "base64");
+        if (!bytes.length || bytes.length > 25 * 1024 * 1024) return send(res, 502, { error: "Результат редактирования пустой или слишком большой." });
+        const directory = path.join(DATA_DIR, "generated");
+        await fs.promises.mkdir(directory, { recursive: true });
+        const name = crypto.randomUUID() + ".png";
+        await fs.promises.writeFile(path.join(directory, name), bytes, { flag: "wx" });
+        addDiagnosticLog("image_edited", { file: name, bytes: bytes.length, provider: "openai", model: "gpt-image-1", count: attachments.length, durationMs: Date.now() - editStarted });
+        return send(res, 200, { text: data.data[0].revised_prompt || "Изображение отредактировано с использованием исходных фотографий.", images: [{ name, mime: "image/png", path: path.join(directory, name) }], provider: "openai", model: "gpt-image-1", attachments: attachments.map(x => ({ name: x.name, mime: x.mime })) });
+      }
+      if (modelConfig.provider !== "gigachat") return send(res, 400, { error: "Анализ и сравнение вложений сейчас поддерживаются через подключённый GigaChat. Для редактирования по референсу используется отдельный OpenAI Images API." });
+      if (!modelConfig.apiKey) return send(res, 400, { error: "Сначала подключи GigaChat в настройках." });
       const allowedMime = new Set([
-        "image/jpeg", "image/png", "image/tiff", "image/bmp",
+        "image/jpeg", "image/png", "image/tiff", "image/bmp", "image/webp",
         "application/pdf", "text/plain", "text/csv", "text/markdown",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1588,10 +1631,8 @@ const server = http.createServer(async (req, res) => {
         attachmentInfo.push({ name: safeName, mime, bytes: bytes.length });
         addDiagnosticLog("vision_upload", { fileId: uploaded.id, file: safeName, bytes: bytes.length, mime, durationMs: Date.now() - uploadStarted });
       }
-      const prompt = String(body.prompt || "Проанализируй прикреплённые файлы и сравни их.").trim().slice(0, 12000);
       const system = [
         "Ты анализируешь несколько вложений, переданных пользователем. Рассматривай их совместно, сопоставляй объекты, различия, сходства, детали и содержимое документов. Указывай имя файла, когда ссылаешься на него.",
-        "Если пользователь просит создать одну новую картинку на основе двух или нескольких прикреплённых фотографий, сначала внимательно проанализируй изображения, затем сформируй точное описание единой композиции и используй доступную функцию генерации изображений text2image. Не утверждай, что исходные пиксели были напрямую отредактированы или объединены, если генератор выполняет генерацию по текстовому описанию.",
         "Не выполняй действия с файлами и внешними сервисами, если пользователь прямо этого не просил. Не выдумывай содержимое вложений."
       ].join("\n\n");
       const started = Date.now();
@@ -1739,16 +1780,18 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/assistant/config") {
       return send(res, 200, { provider: modelConfig.provider, model: modelConfig.model,
-        configured: Boolean(modelConfig.apiKey), keyHint: modelConfig.apiKey ? "Ключ сохранён в памяти процесса" : "Ключ не задан" });
+        configured: Boolean(modelConfig.apiKey), imageEditConfigured: Boolean(imageEditApiKey), keyHint: modelConfig.apiKey ? "Ключ сохранён в памяти процесса" : "Ключ не задан" });
     }
     if (req.method === "POST" && url.pathname === "/api/assistant/config") {
       const body = await readJson(req, 12000);
       const provider = String(body.provider || "");
       const model = String(body.model || "").trim();
       const apiKey = String(body.apiKey || "").trim();
+      const nextImageEditApiKey = String(body.imageEditApiKey || "").trim();
       if (!MODEL_PROVIDERS[provider]) return send(res, 400, { error: "Выберите поддерживаемого провайдера." });
       if (!model || model.length > 180) return send(res, 400, { error: "Укажите идентификатор модели." });
       if (apiKey) { modelConfig.apiKey = apiKey; gigaAccessToken = ""; gigaAccessTokenExpiresAt = 0; }
+      if (nextImageEditApiKey) imageEditApiKey = nextImageEditApiKey;
       modelConfig.provider = provider;
       modelConfig.model = model;
       return send(res, 200, { ok: true, provider, model, configured: Boolean(modelConfig.apiKey),
