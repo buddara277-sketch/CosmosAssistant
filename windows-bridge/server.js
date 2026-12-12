@@ -130,6 +130,7 @@ function searchRoots() {
     path.join(desktop, "ЛИЗА"),
     path.join(os.homedir(), "Documents"),
     path.join(os.homedir(), "Downloads"),
+    path.join(DATA_DIR, "downloads"),
     "D:\\Ai проекты"
   ];
   return candidates.filter(root => {
@@ -296,6 +297,12 @@ const LOCAL_FUNCTIONS = [
   { name: "create_spreadsheet", description: "Создать полноценную книгу XLSX с несколькими листами, заголовками, данными, формулами, автофильтром, закреплённой строкой заголовков и диаграммами. Созданный файл повторно открывается и проверяется через Excel. Требуется установленный Microsoft Excel.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheets: { type: "array", items: { type: "object", properties: { name: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: {} } }, formulas: { type: "array", items: { type: "object", properties: { cell: { type: "string" }, formula: { type: "string" } }, required: ["cell", "formula"] } }, autoFilter: { type: "boolean" }, freezeHeader: { type: "boolean" }, chart: { type: "object", properties: { type: { type: "string", enum: ["column", "line", "pie"] }, title: { type: "string" }, range: { type: "string" } }, required: ["range"] } }, required: ["name", "headers", "rows"] } } }, required: ["path", "sheets"] } },
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
   { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
+  { name: "list_browser_tabs", description: "Показать открытые вкладки Edge: ID, заголовок, URL и активную вкладку.", parameters: { type: "object", properties: {} } },
+  { name: "open_browser_tab", description: "Открыть новую вкладку Edge на любом публичном HTTP/HTTPS сайте.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
+  { name: "switch_browser_tab", description: "Переключить активную вкладку по ID из list_browser_tabs или по её индексу.", parameters: { type: "object", properties: { targetId: { type: "string" } }, required: ["targetId"] } },
+  { name: "close_browser_tab", description: "Закрыть активную или указанную вкладку. Если в ней есть изменённые поля формы, запросит подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "confirmed"] } },
+  { name: "handle_browser_dialog", description: "Принять или отклонить открытый JavaScript alert/confirm/prompt диалог. Для prompt можно передать promptText.", parameters: { type: "object", properties: { site: { type: "string" }, accept: { type: "boolean" }, promptText: { type: "string" } }, required: ["site", "accept"] } },
+  { name: "configure_browser_downloads", description: "Направить скачиваемые файлы Edge в папку загрузок по умолчанию Cosmos или в выбранную рабочую папку.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" } }, required: ["site"] } },
   { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, переиспользуй активную вкладку; не создавай новые окна или вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
@@ -738,6 +745,66 @@ async function openBrowserUrl(input) {
   activeBrowserTargetId=target.id;
   await edgeEvaluate(target,"location.href = "+JSON.stringify(parsed.href));
   return {success:true,url:parsed.href,message:"Открыта ссылка в активной вкладке Edge Cosmos. Новая вкладка не создавалась."};
+}
+
+async function listBrowserTabs() {
+  const tabs = await edgeTargets();
+  return {
+    activeTargetId: activeBrowserTargetId,
+    tabs: tabs.map((tab, index) => ({ index, id: tab.id, title: tab.title || "", url: tab.url || "", active: tab.id === activeBrowserTargetId })),
+    message: "Получен список открытых вкладок Edge."
+  };
+}
+
+async function openBrowserTab(input) {
+  const targetUrl = await assertPublicBrowserUrl(input);
+  const response = await fetch("http://127.0.0.1:9222/json/new?" + encodeURIComponent(targetUrl), {
+    method: "PUT", signal: AbortSignal.timeout(10000)
+  });
+  const target = await response.json().catch(() => ({}));
+  if (!response.ok || !target.id) throw new Error("Edge не смог открыть новую вкладку: HTTP " + response.status);
+  activeBrowserTargetId = target.id;
+  return { success: true, id: target.id, title: target.title || "", url: target.url || targetUrl, message: "Открыта новая вкладка Edge." };
+}
+
+async function switchBrowserTab(targetId) {
+  const requested = String(targetId || "").trim();
+  const tabs = await edgeTargets();
+  const target = tabs.find(tab => tab.id === requested) || tabs[Number(requested)];
+  if (!target) throw new Error("Вкладка не найдена. Сначала вызови list_browser_tabs.");
+  activeBrowserTargetId = target.id;
+  return { success: true, id: target.id, title: target.title || "", url: target.url || "", message: "Активная вкладка переключена." };
+}
+
+async function closeBrowserTab(site, confirmed) {
+  const target = await activeSiteTarget(site || "current");
+  const state = await edgeEvaluate(target, "(()=>({dirty:[...document.querySelectorAll('input,textarea,select')].some(el=>{if(el.disabled||el.type==='hidden'||el.type==='password')return false;if(el.type==='checkbox'||el.type==='radio')return el.checked!==el.defaultChecked;return String(el.value||'')!==String(el.defaultValue||'')}),forms:document.forms.length}))()");
+  if (state?.dirty && confirmed !== true) throw new Error("Закрытие вкладки может потерять незаполненные или изменённые данные и требует отдельного подтверждения.");
+  const response = await fetch("http://127.0.0.1:9222/json/close/" + encodeURIComponent(target.id), { signal: AbortSignal.timeout(5000) });
+  if (!response.ok) throw new Error("Edge не смог закрыть вкладку: HTTP " + response.status);
+  const remaining = await edgeTargets().catch(() => []);
+  activeBrowserTargetId = remaining[0]?.id || null;
+  return { success: true, closedTargetId: target.id, activeTargetId: activeBrowserTargetId, message: "Вкладка закрыта." };
+}
+
+async function handleBrowserDialog(site, accept, promptText) {
+  const target = await activeSiteTarget(site || "current");
+  await edgeCommand(target, "Page.handleJavaScriptDialog", {
+    accept: accept === true,
+    ...(typeof promptText === "string" && promptText ? { promptText: promptText.slice(0, 2000) } : {})
+  });
+  return { success: true, accepted: accept === true, message: accept === true ? "Диалог браузера подтверждён." : "Диалог браузера отклонён." };
+}
+
+async function configureBrowserDownloads(site, folderPath) {
+  const target = await activeSiteTarget(site || "current");
+  const folder = folderPath ? safePath(folderPath) : path.join(DATA_DIR, "downloads");
+  if (!isInsideSearchRoots(folder)) throw new Error("Папка загрузок должна находиться в рабочей или явно разрешённой папке.");
+  await fs.promises.mkdir(folder, { recursive: true });
+  const real = await fs.promises.realpath(folder);
+  if (!isInsideSearchRoots(real)) throw new Error("Папка загрузок после разрешения пути вышла за рабочие границы.");
+  await edgeCommand(target, "Page.setDownloadBehavior", { behavior: "allow", downloadPath: real });
+  return { success: true, path: real, message: "Загрузки Edge направлены в указанную рабочую папку." };
 }
 
 function findGitProjectRoot(target) {
@@ -1340,6 +1407,12 @@ async function executeLocalFunction(name, args) {
   if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value);
   if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
   if (name === "open_browser_url") return await openBrowserUrl(args.url);
+  if (name === "list_browser_tabs") return await listBrowserTabs();
+  if (name === "open_browser_tab") return await openBrowserTab(args.url);
+  if (name === "switch_browser_tab") return await switchBrowserTab(args.targetId);
+  if (name === "close_browser_tab") return await closeBrowserTab(args.site, args.confirmed === true);
+  if (name === "handle_browser_dialog") return await handleBrowserDialog(args.site, args.accept === true, args.promptText);
+  if (name === "configure_browser_downloads") return await configureBrowserDownloads(args.site, args.path);
   if (name === "open_website") return await openBrowserSite(args.url);
   if (name === "show_text_in_notepad") {
     if (process.platform !== "win32") throw new Error("Блокнот доступен только в Windows.");
@@ -1839,7 +1912,7 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
       }
-      if (!["click_browser_ref", "click_browser_element", "send_telegram_message"].includes(pending.name)) {
+      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab"].includes(pending.name)) {
         addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
         return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
       }
