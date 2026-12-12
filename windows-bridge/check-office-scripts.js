@@ -14,7 +14,7 @@ function extract(name){
     const end=source.indexOf("function classifyScreenPointRisk",start);
     if(start<0||end<0)throw new Error("Не найден скрипт диагностики элемента под курсором.");
     const block=source.slice(start,end);
-    const match=block.match(/let script\\s*=\\s*("(?:\\\\.|[^"\\\\])*");/);
+    const match=block.match(/let script\s*=\s*("(?:\\.|[^"\\])*");/);
     if(!match)throw new Error("Не удалось извлечь PowerShell-скрипт SCREEN_POINT_INSPECTION");
     return JSON.parse(match[1]).replace("__X__","10").replace("__Y__","10");
   }
