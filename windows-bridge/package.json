@@ -1,11 +1,13 @@
 {
   "name": "cosmos-pc-bridge",
-  "version": "0.7.10",
+  "version": "0.8.0",
   "private": true,
   "description": "Local Windows bridge for Cosmos Assistant",
   "main": "server.js",
   "scripts": {
-    "start": "node --use-system-ca server.js"
+    "start": "node --use-system-ca server.js",
+    "test": "node --test",
+    "dropbox:runner": "node dropbox-runner.js"
   },
   "engines": {
     "node": ">=20"
