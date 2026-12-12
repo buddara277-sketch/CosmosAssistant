@@ -370,3 +370,5 @@ test("browser click emits structured confirmation code",()=>{assert.match(source
 
 test("screen click preflight uses Win32 and MSAA and captures confirmed clicks",()=>{assert.match(source,/WindowFromPoint/);assert.match(source,/AccessibleObjectFromPoint/);assert.match(source,/function classifyScreenPointRisk/);assert.match(source,/screen_audit_capture/);});
 test("generated image save tool verifies PNG/JPEG signature and working root",()=>{assert.match(source,/async function saveGeneratedImage/);assert.match(source,/save_generated_image/);assert.match(source,/Копия изображения не прошла проверку сигнатуры и размера/);});
+
+test("buildServerSummary is top-level and callable from runAssistantTurn",()=>{assert.ok(source.indexOf("async function buildServerSummary(")<source.indexOf("function appendToolResult("));});
