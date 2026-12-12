@@ -314,6 +314,7 @@ const LOCAL_FUNCTIONS = [
   { name: "desktop_control", description: "Управлять мышью и клавиатурой Windows: click, move, scroll, key, type. Координаты в пикселях.", parameters: { type: "object", properties: { action: { type: "string", enum: ["click", "move", "scroll", "key", "type"] }, x: { type: "integer" }, y: { type: "integer" }, delta: { type: "integer" }, key: { type: "string" }, text: { type: "string" } }, required: ["action"] } },
   { name: "clipboard_read", description: "Прочитать текст из буфера обмена Windows.", parameters: { type: "object", properties: {} } },
   { name: "clipboard_write", description: "Записать текст в буфер обмена Windows.", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
+  { name: "window_control", description: "Получить список окон и управлять ими: focus, minimize, maximize, restore, move_resize. Поиск по части заголовка окна.", parameters: { type: "object", properties: { action: { type: "string", enum: ["list", "focus", "minimize", "maximize", "restore", "move_resize"] }, title: { type: "string" }, x: { type: "integer" }, y: { type: "integer" }, width: { type: "integer" }, height: { type: "integer" } }, required: ["action"] } },
   { name: "open_browser_tab", description: "Открыть публичный HTTP/HTTPS URL в новой вкладке Edge Cosmos и вернуть идентификатор вкладки.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
   { name: "switch_browser_tab", description: "Переключиться на вкладку Edge по её идентификатору.", parameters: { type: "object", properties: { tabId: { type: "string" } }, required: ["tabId"] } },
   { name: "close_browser_tab", description: "Закрыть указанную вкладку Edge. Последнюю вкладку закрывать нельзя.", parameters: { type: "object", properties: { tabId: { type: "string" } }, required: ["tabId"] } },
@@ -497,6 +498,8 @@ async function openBrowserSite(input) {
     };
   }
 
+  const runningEdge = spawnSync("tasklist.exe", ["/FI", "IMAGENAME eq msedge.exe", "/NH"], { encoding:"utf8", windowsHide:true });
+  if (runningEdge.status === 0 && /msedge\.exe/i.test(runningEdge.stdout || "")) throw new Error("Microsoft Edge уже запущен без удалённой отладки. Закрой все окна Edge и повтори запуск через Cosmos Assistant — он откроет твой обычный профиль с авторизованными сессиями.");
   const edge = findEdgeExecutable();
   await launchDetached(edge, [
     "--user-data-dir=" + BROWSER_PROFILE_DIR,
@@ -1010,6 +1013,27 @@ async function desktopControl(args) {
   if(!commands[action])throw new Error("Неизвестное действие desktop_control.");
   const result=await runPowerShellInline(source+commands[action],15000);return {success:true,message:result.stdout||"Действие выполнено."};
 }
+
+async function windowControl(args) {
+  if(process.platform!=="win32")throw new Error("Управление окнами доступно только в Windows.");
+  const action=String(args.action||"list"),title=String(args.title||"").replace(/'/g,"''").slice(0,200);
+  const x=Math.max(-5000,Math.min(20000,Number(args.x)||0)),y=Math.max(-5000,Math.min(20000,Number(args.y)||0));
+  const width=Math.max(200,Math.min(10000,Number(args.width)||1000)),height=Math.max(150,Math.min(10000,Number(args.height)||700));
+  const typeDef="Add-Type -TypeDefinition @'\nusing System; using System.Runtime.InteropServices;\npublic static class CosmosWindowNative { [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd,int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr hWnd,IntPtr after,int X,int Y,int cx,int cy,uint flags); }\n'@; ";
+  const find="$matches=@(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*"+title+"*' }); ";
+  let command="";
+  if(action==="list")command="Get-Process | Where-Object {$_.MainWindowHandle -ne 0} | Select-Object ProcessName,Id,MainWindowTitle,MainWindowHandle | ConvertTo-Json -Compress";
+  else {
+    if(!title)throw new Error("Для управления окном укажи часть заголовка.");
+    const operation=action==="focus"?"[CosmosWindowNative]::ShowWindow($p.MainWindowHandle,9)|Out-Null; [CosmosWindowNative]::SetForegroundWindow($p.MainWindowHandle)|Out-Null; 'Окно активировано'":action==="minimize"?"[CosmosWindowNative]::ShowWindow($p.MainWindowHandle,6)|Out-Null; 'Окно свёрнуто'":action==="maximize"?"[CosmosWindowNative]::ShowWindow($p.MainWindowHandle,3)|Out-Null; 'Окно развёрнуто'":action==="restore"?"[CosmosWindowNative]::ShowWindow($p.MainWindowHandle,9)|Out-Null; 'Окно восстановлено'":action==="move_resize"?"[CosmosWindowNative]::SetWindowPos($p.MainWindowHandle,[IntPtr]::Zero,"+x+","+y+","+width+","+height+",0x0040)|Out-Null; 'Размер и положение окна изменены'":null;
+    if(!operation)throw new Error("Неизвестное действие управления окном.");
+    command=typeDef+find+"if($matches.Count -ne 1){throw ('Найдено окон: '+$matches.Count)}; $p=$matches[0]; "+operation;
+  }
+  const out=await runPowerShellInline(command,20000);
+  let data=out.stdout;try{data=JSON.parse(data);}catch{}
+  return {success:true,action,windows:data,message:action==="list"?"Список открытых окон получен.":out.stdout};
+}
+
 async function clipboardRead() { if(process.platform!=="win32")throw new Error("Буфер обмена доступен только в Windows.");const r=await runPowerShellInline("Get-Clipboard -Raw",15000);return {text:r.stdout.slice(0,50000),message:"Буфер обмена прочитан."}; }
 async function clipboardWrite(text) { if(process.platform!=="win32")throw new Error("Буфер обмена доступен только в Windows.");const safe=String(text||"").slice(0,50000),encoded=Buffer.from(safe,"utf8").toString("base64");await runPowerShellInline("$v=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+encoded+"')); Set-Clipboard -Value $v",15000);return {success:true,characters:safe.length,message:"Текст помещён в буфер обмена."}; }
 async function captureScreen(monitor=0) {
@@ -1410,6 +1434,7 @@ async function executeLocalFunction(name, args) {
   if (name === "desktop_control") return await desktopControl(args);
   if (name === "clipboard_read") return await clipboardRead();
   if (name === "clipboard_write") return await clipboardWrite(args.text);
+  if (name === "window_control") return await windowControl(args);
   if (name === "delete_pc_file") return await deletePcFile(args.path,args.confirmed===true);
   if (name === "open_browser_tab") return await openBrowserTab(args.url);
   if (name === "switch_browser_tab") return await switchBrowserTab(args.tabId);
