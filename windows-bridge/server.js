@@ -750,10 +750,25 @@ async function openBrowserSite(input) {
 
 
 async function edgeTargets() {
-  const response = await fetch("http://127.0.0.1:9222/json/list", { signal: AbortSignal.timeout(3000) });
-  if (!response.ok) throw new Error("Edge CDP недоступен. Перезапусти Edge через Cosmos Assistant.");
-  const targets = await response.json();
-  return targets.filter(t => t.type === "page" && t.webSocketDebuggerUrl);
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch("http://127.0.0.1:9222/json/list", { signal: AbortSignal.timeout(4000) });
+      if (!response.ok) throw new Error("Edge CDP вернул HTTP " + response.status);
+      const targets = await response.json();
+      const pages = targets.filter(t => t.type === "page" && t.webSocketDebuggerUrl);
+      if (activeBrowserTargetId && !pages.some(t => t.id === activeBrowserTargetId)) activeBrowserTargetId = pages[0]?.id || null;
+      return pages;
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+    }
+  }
+  activeBrowserTargetId = null;
+  const error = new Error("Edge CDP не отвечает после трёх попыток. Открой сайт через Cosmos Assistant для повторного подключения. Причина: " + String(lastError?.message || lastError || "неизвестная ошибка"));
+  error.code = "EDGE_CONNECTION_TIMEOUT";
+  error.details = { attempts: 3, endpoint: "127.0.0.1:9222" };
+  throw error;
 }
 
 async function edgeEvaluate(target, expression) {
@@ -761,7 +776,7 @@ async function edgeEvaluate(target, expression) {
   return await new Promise((resolve, reject) => {
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     const id = 1;
-    const timer = setTimeout(() => { try { ws.close(); } catch {} reject(new Error("Истекло время ожидания ответа Edge.")); }, 10000);
+    const timer = setTimeout(() => { try { ws.close(); } catch {} const error=new Error("Истекло время ожидания ответа Edge после 20 секунд.");error.code="EDGE_EVALUATE_TIMEOUT";error.details={targetId:target.id,url:target.url};reject(error); }, 20000);
     ws.addEventListener("open", () => ws.send(JSON.stringify({
       id, method: "Runtime.evaluate",
       params: { expression: guardedExpression, returnByValue: true, awaitPromise: true }
@@ -792,7 +807,7 @@ async function edgeEvaluate(target, expression) {
 async function edgeCommand(target,method,params={}) {
   return await new Promise((resolve,reject)=>{
     const ws=new WebSocket(target.webSocketDebuggerUrl),id=1;
-    const timer=setTimeout(()=>{try{ws.close();}catch{}reject(new Error("Истекло время ожидания команды Edge."));},15000);
+    const timer=setTimeout(()=>{try{ws.close();}catch{}reject(new Error("Истекло время ожидания команды Edge."));},25000);
     ws.addEventListener("open",()=>ws.send(JSON.stringify({id,method,params})));
     ws.addEventListener("message",event=>{let packet;try{packet=JSON.parse(String(event.data));}catch{return;}if(packet.id!==id)return;clearTimeout(timer);ws.close();if(packet.error)return reject(new Error(packet.error.message||"Ошибка DevTools."));resolve(packet.result||{});});
     ws.addEventListener("error",()=>{clearTimeout(timer);reject(new Error("Не удалось подключиться к Edge."));});
