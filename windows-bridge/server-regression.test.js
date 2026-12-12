@@ -95,8 +95,8 @@ test("both browser click paths report click blockers instead of clicking through
   assert.ok((source.match(/CLICK_BLOCKED: точка клика перекрыта другим элементом/g)||[]).length>=2);
 });
 test("confirmation resolution resumes the saved assistant turn",()=>{
-  assert.match(source,/pendingCalls: pending\.remainingCalls \\|\\| \\[\\]/);
-  assert.match(source,/completedCall: \{ item: pending\.item, result: toolResult \\}/);
+  assert.match(source,/pendingCalls: pending\.remainingCalls \|\| \[\]/);
+  assert.match(source,/completedCall: \{ item: pending\.item, result: toolResult \}/);
 });
 test("media playback is reported only after verified active state",()=>{
   assert.match(source,/verified:true,paused:false/);
