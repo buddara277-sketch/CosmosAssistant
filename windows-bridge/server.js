@@ -504,6 +504,8 @@ const LOCAL_FUNCTIONS = [
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint", "powershell", "cmd"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
+  { name: "list_edge_profiles", description: "Показать имена доступных профилей Microsoft Edge без чтения паролей, cookie или токенов. Используй, когда пользователь просит работать в уже авторизованной сессии своего браузера.", parameters: { type: "object", properties: {} } },
+  { name: "select_edge_profile", description: "Выбрать профиль Microsoft Edge по directory из list_edge_profiles. Перед выбором убедись, что пользователь явно разрешил работу в своём профиле; обычные окна Edge должны быть закрыты.", parameters: { type: "object", properties: { directory: { type: "string", description: "Точное поле directory из list_edge_profiles; например Default" } }, required: ["directory"] } },
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
   { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Проверяет сигнатуру, видимость и перекрытие в точке клика; после изменения DOM нужен новый снапшот. Для рискованных действий нужно подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
   { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего снапшота и проверить значение чтением обратно.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
@@ -554,14 +556,15 @@ function findEdgeExecutable() {
 }
 
 
-function validatePublicUrl(input) {
+function validatePublicUrl(input, options = {}) {
   const raw=String(input||"").trim();let parsed;
   try{parsed=new URL(raw);}catch{throw new Error("Некорректный адрес сайта.");}
   if(!["http:","https:"].includes(parsed.protocol)||parsed.username||parsed.password)throw new Error("Разрешены только HTTP/HTTPS адреса без встроенных логинов и паролей.");
   const host=parsed.hostname.toLowerCase().replace(/^\[|\]$/g,"").replace(/^www\./,"");
-  if(!host||host==="localhost"||host.endsWith(".localhost")||host.endsWith(".local")||host.endsWith(".internal")||host.endsWith(".test")||!host.includes("."))throw new Error("Локальные и внутренние адреса запрещены.");
+  const isLocalBridge=options.allowLocalBridge===true&&parsed.protocol==="http:"&&(host==="localhost"||host==="127.0.0.1")&&parsed.port==="47821";
+  if(!host||(!isLocalBridge&&(host==="localhost"||host.endsWith(".localhost")||host.endsWith(".local")||host.endsWith(".internal")||host.endsWith(".test")||!host.includes("."))))throw new Error("Локальные и внутренние адреса запрещены.");
   const v=net.isIP(host);
-  if(v===4){const p=host.split(".").map(Number),a=p[0],b=p[1];if(a===0||a===10||a===127||a>=224||(a===169&&b===254)||(a===172&&b>=16&&b<=31)||(a===192&&b===168)||(a===100&&b>=64&&b<=127)||(a===192&&b===0)||(a===192&&b===2)||(a===198&&(b===18||b===19||b===51))||(a===203&&b===0))throw new Error("Доступ к локальным, служебным и зарезервированным IP запрещён.");}
+  if(v===4){const p=host.split(".").map(Number),a=p[0],b=p[1];if(!isLocalBridge&&(a===0||a===10||a===127||a>=224||(a===169&&b===254)||(a===172&&b>=16&&b<=31)||(a===192&&b===168)||(a===100&&b>=64&&b<=127)||(a===192&&b===0)||(a===192&&b===2)||(a===198&&(b===18||b===19||b===51))||(a===203&&b===0))throw new Error("Доступ к локальным, служебным и зарезервированным IP запрещён.");}
   if(v===6&&(host==="::1"||host==="::"||/^(fc|fd|fe8|fe9|fea|feb|ff)/i.test(host)||host.startsWith("::ffff:")))throw new Error("Доступ к локальным и служебным IPv6 адресам запрещён.");
   return parsed;
 }
@@ -705,8 +708,9 @@ async function fetchWebPage(input) {
 
 function normalizeAllowedUrl(input){return validatePublicUrl(input).href;}
 async function assertPublicBrowserUrl(input) {
-  const parsed = validatePublicUrl(input);
+  const parsed = validatePublicUrl(input,{allowLocalBridge:true});
   const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  if(parsed.protocol==="http:"&&(host==="localhost"||host==="127.0.0.1")&&parsed.port==="47821")return parsed.href;
   const addresses = net.isIP(host) ? [{ address: host, family: net.isIP(host) }] : await resolvePublicAddresses(host);
   if (!addresses.length || addresses.some(item => !isPublicIp(item.address))) {
     throw new Error("Переход заблокирован: домен ведёт на локальный, служебный или зарезервированный IP.");
@@ -1794,6 +1798,8 @@ async function executeLocalFunction(name, args, context = {}) {
     await launchDetached(executable, extra);
     return { success: true, message: "Запущено приложение: " + app };
   }
+  if (name === "list_edge_profiles") return listEdgeProfiles();
+  if (name === "select_edge_profile") return await setEdgeProfile(args.directory);
   if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
   if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,userConfirmed);
   if (name === "type_browser_ref") return await typeBrowserRef(args.site,args.snapshotId,args.ref,args.text);
