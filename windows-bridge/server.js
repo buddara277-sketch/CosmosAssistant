@@ -2623,7 +2623,7 @@ async function runAssistantTurn(messages, options = {}) {
       if(images.length)state.actions.push({name:"text2image",ok:true,summary:"Изображение создано, сохранено во внутреннюю папку Bridge и проверено по сигнатуре/размеру."});
       const cleanText = String(message.content || "").replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
       return {
-        text: cleanText, images, files: state.files, serverSummary: await buildServerSummary(state,images),
+        text: cleanText, images, files: state.files, serverSummary: await buildServerSummary(state,[]),
         functionsStateId: message.functions_state_id || null,
         model: data.model || modelConfig.model, usage: state.totalUsage,
         provider: modelConfig.provider, actions: state.actions,
@@ -2712,7 +2712,7 @@ async function runAssistantTurn(messages, options = {}) {
     const finalText = String(finalMessage.content || fallbackFromTrace(state.actions)).replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
     return {
       text: finalText + (state.stopReason ? "\n\n" + state.stopReason : ""),
-      images: finalImages, files: state.files, serverSummary: await buildServerSummary(state,finalImages),
+      images: finalImages, files: state.files, serverSummary: await buildServerSummary(state,[]),
       functionsStateId: finalMessage.functions_state_id || null,
       model: finalData.model || modelConfig.model, usage: state.totalUsage,
       provider: modelConfig.provider, actions: state.actions,
