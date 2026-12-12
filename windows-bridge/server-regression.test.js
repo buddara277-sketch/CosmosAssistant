@@ -532,3 +532,10 @@ test("tool budget defaults to 100 and remains capped at 100",()=>{
  assert.equal(fn(150),100);
  assert.equal(fn(75),75);
 });
+
+
+test("Office COM failures return a clear missing-application code",()=>{
+ assert.match(source,/OFFICE_NOT_INSTALLED/);
+ assert.match(source,/Microsoft Office \(Word, Excel или PowerPoint\) не установлено/);
+ assert.match(source,/80040154\|class not registered/);
+});
