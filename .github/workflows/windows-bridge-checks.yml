@@ -5,7 +5,7 @@ on:
       - cosmos-agent-0.8
   pull_request:
     branches:
-      - cosmos-agent-0.8
+      - cosmos-pc-bridge
   workflow_dispatch:
 jobs:
   node-check:
