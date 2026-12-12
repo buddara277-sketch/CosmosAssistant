@@ -572,3 +572,10 @@ test("server summary separates generated images, target saves and model rounds f
  assert.match(ui,/раунды модели.*b\.modelRounds.*b\.modelRoundLimit/);
  assert.doesNotMatch(ui,/сохранено\/проверено.*im\.verified/);
 });
+
+
+test("server summary independently checks JPEG and PNG file signatures",()=>{
+ assert.match(source,/invalid_image_signature/);
+ assert.match(source,/head\[0\]===255&&head\[1\]===216&&head\[2\]===255/);
+ assert.match(source,/Buffer\.from\(\[137,80,78,71,13,10,26,10\]\)/);
+});
