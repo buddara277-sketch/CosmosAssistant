@@ -505,7 +505,7 @@ const LOCAL_FUNCTIONS = [
   { name: "open_browser_tab", description: "Открыть новую вкладку Edge на любом публичном HTTP/HTTPS сайте.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
   { name: "switch_browser_tab", description: "Переключить активную вкладку по ID из list_browser_tabs или по её индексу.", parameters: { type: "object", properties: { targetId: { type: "string" } }, required: ["targetId"] } },
   { name: "close_browser_tab", description: "Закрыть активную или указанную вкладку. Если в ней есть изменённые поля формы, запросит подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "confirmed"] } },
-  { name: "handle_browser_dialog", description: "Принять или отклонить открытый JavaScript alert/confirm/prompt диалог. Для prompt можно передать promptText.", parameters: { type: "object", properties: { site: { type: "string" }, accept: { type: "boolean" }, promptText: { type: "string" } }, required: ["site", "accept"] } },
+  { name: "handle_browser_dialog", description: "Отклонить открытый JavaScript диалог или принять его после отдельного подтверждения пользователя. Для prompt можно передать promptText.", parameters: { type: "object", properties: { site: { type: "string" }, accept: { type: "boolean" }, promptText: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "accept", "confirmed"] } },
   { name: "configure_browser_downloads", description: "Направить скачиваемые файлы Edge в папку загрузок по умолчанию Cosmos или в выбранную рабочую папку.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" } }, required: ["site"] } },
   { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, переиспользуй активную вкладку; не создавай новые окна или вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
@@ -1084,7 +1084,8 @@ async function closeBrowserTab(site, confirmed) {
   return { success: true, closedTargetId: target.id, activeTargetId: activeBrowserTargetId, message: "Вкладка закрыта." };
 }
 
-async function handleBrowserDialog(site, accept, promptText) {
+async function handleBrowserDialog(site, accept, promptText, confirmed = false) {
+  if (accept === true && confirmed !== true) throw new Error("Принятие диалога сайта может подтвердить отправку или удаление и требует отдельного подтверждения.");
   const target = await activeSiteTarget(site || "current");
   await edgeCommand(target, "Page.handleJavaScriptDialog", {
     accept: accept === true,
@@ -1761,7 +1762,7 @@ async function executeLocalFunction(name, args) {
   if (name === "open_browser_tab") return await openBrowserTab(args.url);
   if (name === "switch_browser_tab") return await switchBrowserTab(args.targetId);
   if (name === "close_browser_tab") return await closeBrowserTab(args.site, args.confirmed === true);
-  if (name === "handle_browser_dialog") return await handleBrowserDialog(args.site, args.accept === true, args.promptText);
+  if (name === "handle_browser_dialog") return await handleBrowserDialog(args.site, args.accept === true, args.promptText, args.confirmed === true);
   if (name === "configure_browser_downloads") return await configureBrowserDownloads(args.site, args.path);
   if (name === "open_website") return await openBrowserSite(args.url);
   if (name === "show_text_in_notepad") {
@@ -1940,8 +1941,10 @@ async function runAssistantTurn(messages, options = {}) {
                 ? "Закрыть вкладку Edge: " + String(args.site || "current")
                 : callName === "run_powershell" || callName === "run_cmd"
                   ? "Выполнить команду в " + String(args.cwd || "рабочей папке")
-                  : callName === "send_keyboard_input"
-                    ? "Отправить клавиатурную комбинацию: " + String(args.keys || "")
+                  : callName === "handle_browser_dialog"
+                    ? "Принять JavaScript-диалог на сайте " + String(args.site || "current")
+                    : callName === "send_keyboard_input"
+                      ? "Отправить клавиатурную комбинацию: " + String(args.keys || "")
                     : callName === "click_screen_point"
                       ? "Кликнуть мышью: " + String(args.description || "") + " (" + String(args.x) + ", " + String(args.y) + ")"
                       : "Нажать элемент браузера (ref " + String(args.ref || "неизвестен") + ") на сайте " + String(args.site || "current");
@@ -1949,8 +1952,10 @@ async function runAssistantTurn(messages, options = {}) {
             ? { recipient: String(args.recipient || ""), message: String(args.text || "") }
             : callName === "run_powershell" || callName === "run_cmd"
               ? { cwd: String(args.cwd || ""), command: String(args.script || args.command || "").slice(0, 3000) }
-              : callName === "send_keyboard_input"
-                ? { keys: String(args.keys || "") }
+              : callName === "handle_browser_dialog"
+                ? { site: String(args.site || "current"), accept: args.accept === true, promptText: String(args.promptText || "") }
+                : callName === "send_keyboard_input"
+                  ? { keys: String(args.keys || "") }
                 : callName === "click_screen_point"
                   ? { x: args.x, y: args.y, button: String(args.button || "left"), description: String(args.description || "") }
                   : { site: String(args.site || "current"), element: String(args.text || args.ref || "") };
@@ -2282,7 +2287,7 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, { ok: true, cancelled: true, message: "Действие отменено." });
       }
-      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "run_cmd", "send_keyboard_input", "click_screen_point"].includes(pending.name)) {
+      if (!["click_browser_ref", "click_browser_element", "send_telegram_message", "close_browser_tab", "run_powershell", "run_cmd", "send_keyboard_input", "click_screen_point", "handle_browser_dialog"].includes(pending.name)) {
         addDiagnosticLog("confirmation_rejected", { tool: pending.name, confirmationId: id });
         return send(res, 403, { error: "Этот инструмент не поддерживает подтверждение через панель." });
       }
