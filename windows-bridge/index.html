@@ -300,7 +300,10 @@ async function resolveConfirmation(decision){
  try{
   const d=await api("/api/assistant/confirm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,decision})});
   hideConfirmation();
-  addMessage("ai",d.cancelled?"Действие отменено.":"Подтверждённое действие выполнено: "+(d.message||"Готово."));
+  const continuation=d.continuation;
+  addMessage("ai",d.cancelled?"Действие отменено.":continuation?.text||("Подтверждённое действие выполнено: "+(d.message||"Готово.")));
+  if(continuation?.pendingConfirmation)showConfirmation(continuation.pendingConfirmation);
+  if(continuation?.limitReached){activeTaskId=continuation.taskId;$("extendBudget").hidden=false;$("extendBudget").textContent="Продлить лимит +25 · "+continuation.toolCallsUsed+"/"+continuation.toolCallLimit;}
   if($("journalModal").classList.contains("open"))loadJournal();
  }catch(e){addMessage("ai","Не удалось обработать подтверждение: "+e.message);hideConfirmation()}
  finally{$("confirmAction").disabled=$("cancelAction").disabled=false}
