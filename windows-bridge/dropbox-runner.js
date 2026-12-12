@@ -65,7 +65,7 @@ function errorMarkdown(name,stage,error){
   return lines.join("\n")+"\n";
 }
 async function processFile(file,folder){
-  const source=file.path_display||file.path,name=file.name||path.basename(source),m=name.match(/^COSMOS_TASK_([a-zA-Z0-9_-]{8,80})\\.paper$/i);
+  const source=file.path_display||file.path,name=file.name||path.basename(source),m=name.match(/^COSMOS_TASK_([a-zA-Z0-9_-]{8,80})\.paper$/i);
   if(!m)return;
   const id=m[1],processing=PROCESSING+"/"+name;
   let stage="move_to_processing";
@@ -99,7 +99,7 @@ async function tick(){
         const stage=error.cosmosStage||"queue_processing";
         log("Задача "+name+" завершилась ошибкой на этапе "+stage+": "+String(error.message||error),"ERROR");
         try{
-          const id=error.cosmosTaskId||((name.match(/^COSMOS_TASK_([a-zA-Z0-9_-]{8,80})\\.paper$/i)||[])[1]||"unknown");
+          const id=error.cosmosTaskId||((name.match(/^COSMOS_TASK_([a-zA-Z0-9_-]{8,80})\.paper$/i)||[])[1]||"unknown");
           const report=errorMarkdown(name,stage,error);
           fs.mkdirSync(LOG_DIR,{recursive:true});
           fs.writeFileSync(path.join(LOG_DIR,"last-error-"+id+".md"),report,"utf8");
