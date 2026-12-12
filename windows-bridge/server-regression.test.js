@@ -337,15 +337,14 @@ test("confirmation endpoint validates before consuming pending action and allows
   assert.match(route,/"click_browser_element"/);
 });
 
-test("ordinary browser navigation and clicks do not require confirmation; send/change/delete actions do",()=>{
+test("ordinary browser navigation and clicks use the role-aware risk classifier",()=>{
   const refClick=source.slice(source.indexOf("async function clickBrowserRef"),source.indexOf("async function dismissBrowserOverlay"));
   const textClick=source.slice(source.indexOf("async function clickBrowserElement"),source.indexOf("async function typeBrowserText"));
-  assert.match(refClick,/отправ\|послать[\s\S]*?удал[\s\S]*?сохранить[\s\S]*?изменить/);
-  assert.match(textClick,/отправ\|послать[\s\S]*?удал[\s\S]*?сохранить[\s\S]*?изменить/);
-  const riskExpression=textClick.match(/const risky=\/(.*?)\/i\.test\(txt\);/s)?.[1]||"";
-  assert.ok(riskExpression.length>0);
-  assert.doesNotMatch(riskExpression,/завершить|(?:^|\\|)apply(?:\\||$)|(?:^|\\|)confirm(?:\\||$)/);
-  assert.doesNotMatch(riskExpression,/\|применить\|/);
+  assert.match(refClick,/riskClassifier\?riskClassifier\(el\)/);
+  assert.match(textClick,/riskClassifier\?riskClassifier\(el\)/);
+  assert.match(source,/function isRiskyBrowserActionElement\(el\)/);
+  assert.match(refClick,/code:"CONFIRMATION_REQUIRED"/);
+  assert.match(textClick,/code:"CONFIRMATION_REQUIRED"/);
 });
 
 test("overwriting existing documents and project files requires confirmation; new files do not",async()=>{
