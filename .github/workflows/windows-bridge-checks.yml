@@ -18,5 +18,6 @@ jobs:
       - run: node --check windows-bridge/server.js
       - run: node --check windows-bridge/dropbox-client.js
       - run: node --check windows-bridge/dropbox-runner.js
+      - run: node --check windows-bridge/dropbox-runner.test.js
       - run: npm test
         working-directory: windows-bridge
