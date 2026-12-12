@@ -111,7 +111,7 @@ function persistChat(){
   const items=[...$("chat").querySelectorAll(".msg:not(.resultMsg)")].slice(-40).map(el=>{
    let content=String(el.dataset.context??el.textContent??"").slice(-12000);
    content=content.replace(/(Bearer\s+)[A-Za-z0-9._-]+/gi,"$1[скрыто]").replace(/((?:api[_-]?key|password|пароль)\s*[:=]\s*)[^\s,;]+/gi,"$1[скрыто]");
-   return {role:el.classList.contains("user")?"user":"ai",content,functionsStateId:el.dataset.functionsStateId||""};
+   return {role:el.classList.contains("user")?"user":"ai",content,functionsStateId:el.dataset.functionsStateId||"",generatedImageSources:el.dataset.generatedImageSources||""};
   });
   localStorage.setItem(CHAT_STORAGE_KEY,JSON.stringify(items));
  }catch{}
@@ -125,7 +125,7 @@ function restoreChat(){
   for(const item of items.slice(-40)){
    if(!["user","ai"].includes(item.role)||typeof item.content!=="string")continue;
    const el=document.createElement("div");el.className="msg "+item.role;el.textContent=item.content.slice(-12000);
-   if(item.functionsStateId)el.dataset.functionsStateId=String(item.functionsStateId).slice(0,100);
+   if(item.functionsStateId)el.dataset.functionsStateId=String(item.functionsStateId).slice(0,100);\n   if(item.generatedImageSources)el.dataset.generatedImageSources=String(item.generatedImageSources).slice(0,2000);
    if(item.role==="ai")el.dataset.context=item.content.slice(-12000);
    $("chat").appendChild(el);
   }
@@ -292,6 +292,7 @@ async function send(){
    const role=x.classList.contains("user")?"user":"assistant";
    let content=x.dataset.context??x.textContent;
    if(role==="assistant"&&content.startsWith("Действия:\n")&&content.includes("\n\n"))content=content.slice(content.indexOf("\n\n")+2);
+   if(role==="assistant"&&x.dataset.generatedImageSources)content+="\n[Внутренние источники изображений для save_generated_image: "+x.dataset.generatedImageSources+"]";
    return {role,content:String(content).slice(-12000),...(x.dataset.functionsStateId?{functions_state_id:x.dataset.functionsStateId}: {})};
   });
   const history=[];let historyChars=0;
@@ -316,6 +317,7 @@ async function send(){
   persistChat();
   if(d.pendingConfirmation)showConfirmation(d.pendingConfirmation);
   if(Array.isArray(d.files))d.files.forEach(file=>{const b=document.createElement("button");b.className="file-open-btn";b.type="button";b.textContent="Открыть файл: "+(file.name||file.path);b.onclick=async()=>{b.disabled=true;try{await api("/api/open-file",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:file.path})});b.textContent="Открыт: "+(file.name||"файл")}catch(e){b.textContent="Не удалось открыть: "+e.message}finally{b.disabled=false}};pending.appendChild(b)});
+  if(Array.isArray(d.images)&&d.images.length){pending.dataset.generatedImageSources=JSON.stringify(d.images.map(image=>({name:image.name,mime:image.mime})));persistChat();}
   if(Array.isArray(d.images))d.images.forEach(async image=>{try{const response=await fetch("/api/assistant/generated-image?name="+encodeURIComponent(image.name),{headers:auth(),cache:"no-store"});if(!response.ok)throw Error("HTTP "+response.status);const blob=await response.blob(),url=URL.createObjectURL(blob),el=document.createElement("img");el.className="generated-image";el.alt="Изображение, созданное Cosmos";el.src=url;pending.appendChild(el);const b=document.createElement("button");b.className="file-open-btn";b.type="button";b.textContent="Открыть сохранённое изображение";b.onclick=async()=>{b.disabled=true;try{await api("/api/assistant/open-generated-image",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:image.name})});b.textContent="Изображение открыто"}catch(e){b.textContent="Ошибка: "+e.message}finally{b.disabled=false}};pending.appendChild(b)}catch(e){addMessage("ai","Изображение создано, но не удалось показать его в чате: "+e.message)}});
   $("modelStatus").textContent="Готов к следующей команде";speakText(pending.textContent);
  }catch(e){pending.dataset.context="Ошибка: "+e.message;pending.textContent=pending.dataset.context;persistChat();speakText("Произошла ошибка: "+e.message)}
