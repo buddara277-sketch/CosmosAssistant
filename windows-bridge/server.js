@@ -323,7 +323,7 @@ function sendKeyboardInput(keys, confirmed = false) {
   if (result.status !== 0) throw new Error(String(result.stderr || "Не удалось отправить клавиши.").trim());
   return { success: true, keys: value, message: "Комбинация клавиш отправлена активному окну." };
 }
-function clickScreenPoint(x, y, button = "left", description = "", confirmed = false) {
+function clickScreenPoint(x, y, button = "left", description = "", confirmed = false, expectedTarget = null) {
 function inspectScreenPoint(x,y) {
  if(process.platform!=="win32")throw new Error("Экранная диагностика доступна только в Windows.");
  let script = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName Accessibility; $src=@'\nusing System; using System.Text; using System.Runtime.InteropServices; using Accessibility; public static class CosmosAccPoint { [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x; public int y; } [DllImport(\"user32.dll\")] public static extern IntPtr WindowFromPoint(POINT pt); [DllImport(\"user32.dll\",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd,StringBuilder text,int count); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd,out uint pid); [DllImport(\"oleacc.dll\")] public static extern int AccessibleObjectFromPoint(POINT pt,out IAccessible acc,[MarshalAs(UnmanagedType.Struct)] out object childId); }\n'@; Add-Type -TypeDefinition $src -ReferencedAssemblies Accessibility; $pt=New-Object CosmosAccPoint+POINT; $pt.x=__X__; $pt.y=__Y__; $hwnd=[CosmosAccPoint]::WindowFromPoint($pt); $pidValue=[uint32]0; [void][CosmosAccPoint]::GetWindowThreadProcessId($hwnd,[ref]$pidValue); $title=New-Object System.Text.StringBuilder 512; [void][CosmosAccPoint]::GetWindowText($hwnd,$title,$title.Capacity); $proc=''; try{$proc=(Get-Process -Id $pidValue -ErrorAction Stop).ProcessName}catch{}; $role='unknown'; $roleNumber=$null; $name=''; try{$acc=$null;$child=[object]0;$hr=[CosmosAccPoint]::AccessibleObjectFromPoint($pt,[ref]$acc,[ref]$child);if($hr -eq 0 -and $null -ne $acc){$rv=$acc.get_accRole($child);try{$roleNumber=[int]$rv}catch{};$name=[string]$acc.get_accName($child);$map=@{10='menu';11='menu';15='document';16='pane';30='link';33='list';34='listitem';42='textbox';43='button';44='button';45='button'};if($map.ContainsKey($roleNumber)){$role=$map[$roleNumber]}}}catch{}; [pscustomobject]@{processName=$proc;windowTitle=$title.ToString();processId=[int]$pidValue;role=$role;roleNumber=$roleNumber;name=$name}|ConvertTo-Json -Compress";
@@ -360,7 +360,7 @@ function captureScreenAuditOnly(label) {
   if (!["left", "right", "middle"].includes(button)) throw new Error("Разрешены кнопки left, right и middle.");
   const purpose = String(description || "").trim();
   if (!purpose || purpose.length > 200) throw new Error("Опиши цель клика (до 200 символов).");
-  const targetInfo=inspectScreenPoint(px,py);const risk=classifyScreenPointRisk(targetInfo,purpose);addDiagnosticLog("screen_click_preflight",{x:px,y:py,button,purpose,process:targetInfo.processName,windowTitle:targetInfo.windowTitle,role:targetInfo.role,name:targetInfo.name,required:risk.required,reason:risk.reason});if(risk.required&&confirmed!==true)throw confirmationRequired("Экранный клик требует подтверждения: "+risk.reason+".",targetInfo);const auditBefore=confirmed===true?captureScreenAuditOnly("before"):null;
+  const targetInfo=inspectScreenPoint(px,py);const risk=classifyScreenPointRisk(targetInfo,purpose);addDiagnosticLog("screen_click_preflight",{x:px,y:py,button,purpose,process:targetInfo.processName,windowTitle:targetInfo.windowTitle,role:targetInfo.role,name:targetInfo.name,required:risk.required,reason:risk.reason});if(risk.required&&confirmed!==true)throw confirmationRequired("Экранный клик требует подтверждения: "+risk.reason+".",targetInfo);if(confirmed===true&&expectedTarget){const same=String(expectedTarget.hwnd)===String(targetInfo.hwnd)&&Number(expectedTarget.processId)===Number(targetInfo.processId)&&String(expectedTarget.role||"unknown")===String(targetInfo.role||"unknown")&&String(expectedTarget.name||"")===String(targetInfo.name||"");if(!same){const error=new Error("Окно или элемент под курсором изменились после запроса подтверждения. Клик отменён; запроси действие заново.");error.code="CONFIRMATION_TARGET_CHANGED";error.details={expected:expectedTarget,actual:targetInfo};throw error;}}const auditBefore=confirmed===true?captureScreenAuditOnly("before"):null;
   const flags = { left: [2, 4], right: [8, 16], middle: [32, 64] }[button];
   const script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class CosmosMouse { [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X,int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra); }'; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $x=" + px + "; $y=" + py + "; if($x -ge $b.Width -or $y -ge $b.Height){throw 'Координаты за пределами экрана'}; [CosmosMouse]::SetCursorPos($x,$y) | Out-Null; [CosmosMouse]::mouse_event(" + flags[0] + ",0,0,0,[UIntPtr]::Zero); [CosmosMouse]::mouse_event(" + flags[1] + ",0,0,0,[UIntPtr]::Zero)";
   const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8", timeout: 10000, windowsHide: true });
@@ -1916,6 +1916,7 @@ async function sendTelegramMessage(recipient,message,confirmed){const who=String
 async function executeLocalFunction(name, args, context = {}) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Некорректные аргументы инструмента.");
   const userConfirmed = context.userConfirmed === true;
+  const expectedScreenTarget = context.expectedScreenTarget || null;
   if (name === "search_pc_files") {
     const query = String(args.query || "").trim();
     if (!query || query.length > 100) throw new Error("Укажите поисковую фразу длиной до 100 символов.");
@@ -1936,7 +1937,7 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "focus_window") return focusWindow(args.processId);
   if (name === "set_window_state") return setWindowState(args.processId, args.state, userConfirmed);
   if (name === "send_keyboard_input") return sendKeyboardInput(args.keys, userConfirmed);
-  if (name === "click_screen_point") return clickScreenPoint(args.x, args.y, args.button, args.description, userConfirmed);
+  if (name === "click_screen_point") return clickScreenPoint(args.x, args.y, args.button, args.description, userConfirmed, expectedScreenTarget);
   if (name === "save_generated_image") return await saveGeneratedImage(args.sourceName,args.targetPath,userConfirmed);
   if (name === "list_directory") {
     const target = safePath(args.path);
@@ -2307,6 +2308,7 @@ async function runAssistantTurn(messages, options = {}) {
           };
           const pending = {
             id: confirmationId, name: callName, args, createdAt: Date.now(), expiresAt: Date.now() + 10 * 60 * 1000,
+            confirmationDetails: error.details || null,
             resumeState, item,
             remainingCalls: queue.slice(index + 1)
           };
@@ -2343,7 +2345,7 @@ async function runAssistantTurn(messages, options = {}) {
                 : callName === "send_keyboard_input"
                   ? { keys: String(args.keys || "") }
                 : callName === "click_screen_point"
-                  ? { x: args.x, y: args.y, button: String(args.button || "left"), description: String(args.description || "") }
+                  ? { x: args.x, y: args.y, button: String(args.button || "left"), description: String(args.description || ""), target: error.details ? { processName:error.details.processName, processId:error.details.processId, windowTitle:error.details.windowTitle, role:error.details.role, name:error.details.name } : null }
                   : { site: String(args.site || "current"), element: String(args.text || args.ref || "") };
           addDiagnosticLog("confirmation_pending", { tool: callName, summary, confirmationId, expiresAt: pending.expiresAt, toolCallNumber: state.toolCallsUsed });
           return {
@@ -2686,7 +2688,7 @@ const server = http.createServer(async (req, res) => {
       const startedAt = Date.now();
       let toolResult;
       try {
-        const result = await executeLocalFunction(pending.name, pending.args, { userConfirmed: true });
+        const result = await executeLocalFunction(pending.name, pending.args, { userConfirmed: true, expectedScreenTarget: pending.confirmationDetails });
         toolResult = { ok: true, data: result, error: null, hint: null };
         addDiagnosticLog("confirmed_action_success", { tool: pending.name, confirmationId: id, durationMs: Date.now() - startedAt, result });
       } catch (error) {
