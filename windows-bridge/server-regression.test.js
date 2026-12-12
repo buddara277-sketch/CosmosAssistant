@@ -467,6 +467,8 @@ test("GigaChat image download refreshes an expired bearer token once after HTTP 
 test("network failures have stable DNS, timeout, connection and HTTP classifications",()=>{
  const fn=vm.runInNewContext("("+extractFunction("classifyNetworkFailure")+")");
  assert.equal(fn({code:"ENOTFOUND",message:"dns"}).code,"DNS_RESOLUTION_FAILED");
+ assert.equal(fn({code:"DNS_RESOLUTION_FAILED",message:"dns retries exhausted"}).code,"DNS_RESOLUTION_FAILED");
+ assert.equal(fn({message:"fetch failed",cause:{code:"EAI_AGAIN"}}).code,"DNS_RESOLUTION_FAILED");
  assert.equal(fn({code:"ETIMEDOUT",message:"timeout"}).code,"NETWORK_TIMEOUT");
  assert.equal(fn({code:"ECONNRESET",message:"reset"}).code,"NETWORK_CONNECTION_FAILED");
  assert.equal(fn({message:"Страница вернула HTTP 503."}).code,"REMOTE_SERVER_ERROR");
