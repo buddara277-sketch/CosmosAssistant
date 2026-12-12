@@ -56,6 +56,8 @@ test("DOCX creation requires explicit format and cannot silently fall back to TX
 test("Edge timeouts carry structured diagnostics and warn against blind retries",()=>{
   assert.match(source,/EDGE_EVALUATE_TIMEOUT/);
   assert.match(source,/EDGE_COMMAND_TIMEOUT/);
+  assert.match(source,/EDGE_DEVTOOLS_ERROR/);
+  assert.match(source,/EDGE_WEBSOCKET_ERROR/);
   assert.match(source,/mayHaveCompleted:true/);
 });
 test("CLICK_BLOCKED includes the element that intercepted the click",()=>{
