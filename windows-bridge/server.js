@@ -314,12 +314,6 @@ const LOCAL_FUNCTIONS = [
   { name: "submit_browser_form", description: "Отправить заполненную HTML-форму. Без confirmed=true только проверяет форму и запрашивает явное подтверждение пользователя.", parameters: { type: "object", properties: { selector: { type: "string" }, site: { type: "string" }, confirmed: { type: "boolean" } }, required: ["confirmed"] } },
   { name: "download_browser_file", description: "Скачать файл через Edge с использованием текущей авторизованной сессии и сохранить в папку Загрузки.", parameters: { type: "object", properties: { url: { type: "string" }, filename: { type: "string" } }, required: ["url"] } },
   { name: "delete_pc_file", description: "Переместить файл в корзину Windows. Всегда требует отдельного подтверждения пользователя.", parameters: { type: "object", properties: { path: { type: "string" }, confirmed: { type: "boolean" } }, required: ["path", "confirmed"] } },
-  { name: "open_browser_tab", description: "Открыть публичный HTTP/HTTPS URL в новой вкладке Edge Cosmos.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
-  { name: "switch_browser_tab", description: "Переключиться на вкладку Edge по её идентификатору.", parameters: { type: "object", properties: { tabId: { type: "string" } }, required: ["tabId"] } },
-  { name: "close_browser_tab", description: "Закрыть указанную вкладку Edge, кроме последней.", parameters: { type: "object", properties: { tabId: { type: "string" } }, required: ["tabId"] } },
-  { name: "handle_browser_dialog", description: "Обработать открытый JavaScript alert/confirm/prompt в Edge: accept или dismiss.", parameters: { type: "object", properties: { action: { type: "string", enum: ["accept", "dismiss"] }, promptText: { type: "string" } }, required: ["action"] } },
-  { name: "submit_browser_form", description: "Отправить заполненную HTML-форму. Отправка только после отдельного подтверждения пользователя.", parameters: { type: "object", properties: { selector: { type: "string" }, site: { type: "string" }, confirmed: { type: "boolean" } }, required: ["confirmed"] } },
-  { name: "download_browser_file", description: "Скачать файл через авторизованную сессию Edge в папку Загрузки.", parameters: { type: "object", properties: { url: { type: "string" }, filename: { type: "string" } }, required: ["url"] } }
 ];
 
 function launchDetached(executable, args = []) {
@@ -590,7 +584,7 @@ async function getBrowserSnapshot(site) {
       }
       return parts.join(">");
     }
-    return nodes.map(function(element,index){
+    const elements = nodes.map(function(element,index){
       const bounds=element.getBoundingClientRect();
       const labels=element.labels?Array.from(element.labels).map(function(label){return normalizeText(label.innerText);}).filter(Boolean):[];
       const inputType=(element.getAttribute("type")||"").toLowerCase();
@@ -631,17 +625,20 @@ async function getBrowserSnapshot(site) {
         signature:signatureParts.join("|")
       };
     });
+    return { title:document.title, url:location.href, text:(document.body?.innerText||"").slice(0,16000), elements };
   };
   const page=await edgeEvaluate(target,"("+collect.toString()+")()");
   const snapshotId=crypto.randomUUID();
-  const elements=Array.isArray(page)?page:[];
+  const elements=Array.isArray(page?.elements)?page.elements:[];
   browserSnapshots.set(snapshotId,{targetId:target.id,url:target.url,createdAt:Date.now(),elements:elements});
   for(const [oldId,snapshot] of browserSnapshots){
     if(Date.now()-snapshot.createdAt>120000)browserSnapshots.delete(oldId);
   }
   return {
     snapshotId:snapshotId,
-    url:target.url,
+    url:page?.url||target.url,
+    title:page?.title||"",
+    text:page?.text||"",
     count:elements.length,
     elements:elements.map(function(item){const copy=Object.assign({},item);delete copy.signature;return copy;}),
     message:"Создан свежий каталог интерактивных элементов. Ref действуют только для этого снапшота."
@@ -936,7 +933,7 @@ async function clickBrowserElement(site,text,confirmed) {
   const inspected=await edgeEvaluate(target,"("+inspect.toString()+")("+JSON.stringify(label)+","+JSON.stringify(debugEnabled)+")");
   if(!inspected||!inspected.ok){
     const error=new Error(inspected&&inspected.error||"Не удалось найти элемент.");
-    if(inspected&&inspected.diagnostic){error.code=inspected.diagnostic.error;error.details=inspected.diagnostic;}
+    if(inspected&&inspected.diagnostic){error.code=inspected.diagnostic.error;error.details={...inspected.diagnostic,snapshotId:Array.from(browserSnapshots.keys()).at(-1)||null,targetId:target.id,targetUrl:target.url};}
     throw error;
   }
   const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
@@ -1803,15 +1800,12 @@ const server = http.createServer(async (req, res) => {
         attachmentInfo.push({ name: safeName, mime, bytes: bytes.length });
         addDiagnosticLog("vision_upload", { fileId: uploaded.id, file: safeName, bytes: bytes.length, mime, durationMs: Date.now() - uploadStarted });
       }
-      const system = [
-        "Ты анализируешь несколько вложений, переданных пользователем. Рассматривай их совместно, сопоставляй объекты, различия, сходства, детали и содержимое документов. Указывай имя файла, когда ссылаешься на него.",
-        "Не выполняй действия с файлами и внешними сервисами, если пользователь прямо этого не просил. Не выдумывай содержимое вложений."
-      ].join("\n\n");
+      const system = String(body.system||"Ты Cosmos Assistant — автономный агент.").slice(0,20000)+"\n\nАНАЛИЗ ВЛОЖЕНИЙ: рассматривай все прикреплённые файлы совместно; указывай имя файла и не выдумывай содержимое.";
       const started = Date.now();
       const result = await runAssistantTurn([
         { role: "system", content: system },
         { role: "user", content: prompt, attachments: uploadedIds }
-      ]);
+      ],{taskId:String(body.taskId||crypto.randomUUID())});
       addDiagnosticLog("vision_multi_complete", {
         count: attachmentInfo.length, totalBytes, durationMs: Date.now() - started,
         files: attachmentInfo.map(x => ({ name: x.name, mime: x.mime, bytes: x.bytes }))
@@ -1875,8 +1869,8 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.8.0",
-        platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.9.0",
+        platform: process.platform, node: process.version, access: "expanded-user-approved-roots", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
     if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots(), searchRoots: searchRoots() });
@@ -1893,16 +1887,19 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/browser/status") {
       let profileExists = false;
       try { profileExists = (await fs.promises.readdir(BROWSER_PROFILE_DIR)).length > 0; } catch {}
-      return send(res, 200, { profileExists, profilePath: BROWSER_PROFILE_DIR, quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https" });
+      const tabs=await edgeTargets().catch(()=>[]);
+      return send(res, 200, { profileExists, profilePath: BROWSER_PROFILE_DIR, quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https-with-private-network-block", profileMode:process.env.COSMOS_EDGE_USER_DATA_DIR?"custom":"default-user-edge-profile", tabs:tabs.map(t=>({id:t.id,title:t.title,url:t.url,active:t.id===activeBrowserTargetId})) });
     }
     if (req.method === "POST" && url.pathname === "/api/browser/open") {
       const body = await readJson(req, 4000);
+      if (body.url) return send(res,200,await openBrowserSite(body.url));
       const site = String(body.site || "");
-      if (!Object.hasOwn(BROWSER_SITES, site)) return send(res, 400, { error: "Выберите один из пяти разрешённых сайтов." });
+      if (!Object.hasOwn(BROWSER_SITES, site)) return send(res, 400, { error: "Неизвестный быстрый сайт." });
       return send(res, 200, await openBrowserSite(BROWSER_SITES[site]));
     }
     if (req.method === "GET" && url.pathname === "/api/list") {
       const target = safePath(url.searchParams.get("path") || "");
+      if (!isInsideSearchRoots(target)) return send(res,403,{error:"Просмотр разрешён только внутри рабочих или явно выбранных папок."});
       const stat = await fs.promises.stat(target);
       if (!stat.isDirectory()) return send(res, 400, { error: "Путь не является папкой." });
       const entries = await fs.promises.readdir(target, { withFileTypes: true });
@@ -1975,6 +1972,15 @@ const server = http.createServer(async (req, res) => {
       }
       return send(res, 200, { models: await fetchModelList(modelConfig.provider) });
     }
+    if (req.method === "POST" && url.pathname === "/api/assistant/extend-budget") {
+      const body=await readJson(req,4000),id=String(body.taskId||""),budget=taskBudgets.get(id);
+      if(!budget)return send(res,404,{error:"Задача не найдена или бюджет уже завершён."});
+      const add=Math.max(1,Math.min(25,Number(body.additional)||25));
+      if(budget.limit>=MAX_TOOL_CALL_BUDGET)return send(res,409,{error:"Достигнут максимальный бюджет 100 вызовов.",limit:budget.limit});
+      budget.limit=Math.min(MAX_TOOL_CALL_BUDGET,budget.limit+add);budget.updatedAt=Date.now();
+      addDiagnosticLog("task_budget_extended",{taskId:id,used:budget.used,limit:budget.limit});
+      return send(res,200,{ok:true,taskId:id,used:budget.used,limit:budget.limit,message:"Лимит задачи продлён."});
+    }
     if (req.method === "POST" && url.pathname === "/api/assistant/chat") {
       if (!modelConfig.apiKey) return send(res, 400, { error: "Сначала добавьте API-ключ." });
       const body = await readJson(req, 200000);
@@ -1984,7 +1990,7 @@ const server = http.createServer(async (req, res) => {
         const role = ["system", "user", "assistant"].includes(m.role) ? m.role : "user";
         return { role, content: String(m.content || "").slice(0, 15000), ...(typeof m.functions_state_id === "string" ? { functions_state_id: m.functions_state_id.slice(0, 100) } : {}) };
       });
-      const result = await runAssistantTurn(safeMessages);
+      const result = await runAssistantTurn(safeMessages,{taskId:String(body.taskId||crypto.randomUUID())});
       return send(res, 200, result);
     }
     return send(res, 404, { error: "Маршрут не найден." });
