@@ -1280,19 +1280,40 @@ async function setBrowserControl(site,field,value){
 async function controlBrowserMedia(site,mode) {
   if(!["play","pause","toggle"].includes(mode))throw new Error("Разрешены только play, pause и toggle.");
   const target=await activeSiteTarget(site);
-  const action=function(mode) {
+  const action=async function(mode) {
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
-    const list=[...document.querySelectorAll("video,audio")].filter(visible).sort((a,b)=>(b.getBoundingClientRect().width*b.getBoundingClientRect().height)-(a.getBoundingClientRect().width*a.getBoundingClientRect().height));
-    if(!list.length)return {ok:false,error:"На вкладке не найден видимый audio/video элемент."};
-    const el=list[0],play=mode==="play"||(mode==="toggle"&&el.paused);
-    if(play)return Promise.resolve(el.play()).then(()=>({ok:true,message:"Воспроизведение запущено."}),e=>({ok:false,error:"Браузер не разрешил запуск: "+(e&&e.message?e.message:"ошибка")}));
-    el.pause();return {ok:true,message:"Воспроизведение остановлено."};
+    const media=[...document.querySelectorAll("audio,video")].filter(el=>!el.ended);
+    const active=media.find(el=>!el.paused);
+    if(mode==="pause"||(mode==="toggle"&&active)){
+      if(!media.length)return {ok:false,error:"На вкладке не найден media-элемент для паузы."};
+      media.forEach(el=>{try{el.pause()}catch{}});
+      await new Promise(resolve=>setTimeout(resolve,250));
+      const stillPlaying=media.some(el=>!el.paused);
+      return stillPlaying?{ok:false,error:"Команда паузы отправлена, но воспроизведение продолжается."}:{ok:true,verified:true,paused:true,message:"Воспроизведение остановлено и состояние проверено."};
+    }
+    const playable=media.filter(el=>el.readyState>=1||el.currentSrc||el.src);
+    if(playable.length){
+      const targetMedia=playable.sort((a,b)=>Number(b.readyState>=2)-Number(a.readyState>=2))[0];
+      try{await targetMedia.play()}catch(error){return {ok:false,error:"Браузер не разрешил запуск media-элемента: "+(error&&error.message||"ошибка")};}
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      if(!targetMedia.paused&&!targetMedia.ended)return {ok:true,verified:true,paused:false,currentTime:Number(targetMedia.currentTime||0),duration:Number(targetMedia.duration||0),sourceHost:(()=>{try{return new URL(targetMedia.currentSrc||targetMedia.src).hostname}catch{return ""}})(),message:"Воспроизведение запущено и подтверждено состоянием media-элемента."};
+    }
+    const labels=el=>[el.innerText,el.textContent,el.getAttribute("aria-label"),el.getAttribute("title"),el.getAttribute("data-testid"),el.className].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
+    const buttons=[...document.querySelectorAll("button,[role='button'],a,[data-testid]")].filter(visible).filter(el=>/(^|\b)(play|воспроизвести|слушать|запустить|pause|пауза)(\b|$)/i.test(labels(el)));
+    if(buttons.length===1){
+      buttons[0].click();
+      await new Promise(resolve=>setTimeout(resolve,1500));
+      const now=[...document.querySelectorAll("audio,video")].filter(el=>!el.paused&&!el.ended);
+      if(now.length)return {ok:true,verified:true,paused:false,currentTime:Number(now[0].currentTime||0),message:"Кнопка плеера нажата; воспроизведение подтверждено."};
+      return {ok:false,error:"Кнопка плеера нажата, но фактическое воспроизведение не подтверждено."};
+    }
+    if(buttons.length>1)return {ok:false,error:"Найдено несколько возможных кнопок плеера.",candidates:buttons.slice(0,8).map(el=>({text:labels(el).slice(0,140),tag:el.tagName.toLowerCase(),className:String(el.className||"").slice(0,120)}))};
+    return {ok:false,error:"На вкладке не найден audio/video элемент или однозначная кнопка воспроизведения."};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(mode)+")");
-  if(!result||!result.ok)throw new Error(result&&result.error?result.error:"Не удалось управлять воспроизведением.");
+  if(!result||!result.ok){const error=new Error(result&&result.error?result.error:"Не удалось управлять воспроизведением.");if(result?.candidates)error.details={targetId:target.id,targetUrl:target.url,candidates:result.candidates};throw error;}
   return result;
 }
-
 
 
 function decodeHtml(value) {
