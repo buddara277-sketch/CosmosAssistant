@@ -186,8 +186,12 @@ function isInsideSearchRoots(target) {
 }
 
 function safePath(input) {
-  if (typeof input !== "string" || !path.isAbsolute(input)) throw new Error("Укажите абсолютный путь.");
-  return path.resolve(input);
+  if (typeof input !== "string" || !input.trim()) throw new Error("Укажите путь к файлу или папке.");
+  const value=input.trim();
+  if(path.isAbsolute(value))return path.resolve(value);
+  const base=searchRoots()[0];
+  if(!base)throw new Error("Относительный путь нельзя разрешить: сначала выбери рабочую папку через select_working_folder.");
+  return path.resolve(base,value);
 }
 function psQuote(value) { return "'" + String(value).replace(/'/g, "''") + "'"; }
 
@@ -1882,7 +1886,33 @@ try{
 }finally{$verifyApp.Quit()}
 if($slideCount -ne ($p.slides.Count+1)){throw 'Проверка PPTX не прошла: количество слайдов не совпало.'}
 [Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;slides=$slideCount;verified=$true}))`;
-async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");if(ext===".docx")return {path:target,content:openXml.readDocx(await fs.promises.readFile(target)),message:"DOCX прочитан встроенным OpenXML-парсером без Microsoft Word."};if(ext===".xlsx"){const sheets=openXml.readXlsx(await fs.promises.readFile(target));return {path:target,content:sheets.map(sheet=>"ЛИСТ "+sheet.name+"\n"+sheet.rows.map(row=>row.join(" | ")).join("\n")).join("\n\n"),sheets,message:"XLSX прочитан встроенным OpenXML-парсером без Microsoft Excel."};}return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
+function detectFileSignature(buffer){
+ const b=Buffer.from(buffer||[]);
+ if(b.length>=4&&b.subarray(0,4).equals(Buffer.from([0x50,0x4b,0x03,0x04])))return "zip";
+ if(b.length>=8&&b.subarray(0,8).equals(Buffer.from([0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1])))return "ole";
+ if(b.length>=5&&b.subarray(0,5).toString("ascii")==="%PDF-")return "pdf";
+ if(b.length>=5&&b.subarray(0,5).toString("ascii")==="{\\\\rtf")return "rtf";
+ return "text_or_unknown";
+}
+function validateFileSignature(buffer,extension){
+ const ext=String(extension||"").toLowerCase(),signature=detectFileSignature(buffer);
+ const expected={".docx":"zip",".xlsx":"zip",".pptx":"zip",".doc":"ole",".xls":"ole",".ppt":"ole",".pdf":"pdf",".rtf":"rtf"};
+ if(expected[ext]&&signature!==expected[ext]){const error=new Error("Содержимое файла не соответствует расширению "+ext+". Фактическая сигнатура: "+signature+".");error.code="FILE_SIGNATURE_MISMATCH";error.details={extension:ext,signature};throw error;}
+ if(!expected[ext]&&signature!=="text_or_unknown")throw new Error("Файл имеет бинарную сигнатуру "+signature+", но указан текстовый формат "+ext+".");
+ return signature;
+}
+async function readPcDocument(inputPath){
+ const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");
+ const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");
+ const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];
+ if(!txt.includes(ext)&&![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");
+ if(st.size>(txt.includes(ext)?MAX_READ_BYTES:20*1024*1024))throw new Error(txt.includes(ext)?"Текстовый файл больше 1 МБ.":"Файл больше 20 МБ.");
+ const buffer=await fs.promises.readFile(target);const signature=validateFileSignature(buffer,ext);
+ if(txt.includes(ext))return {path:target,content:buffer.toString("utf8").slice(0,45000),signature,message:"Документ прочитан после проверки фактической сигнатуры."};
+ if(ext===".docx")return {path:target,content:openXml.readDocx(buffer),signature,message:"DOCX прочитан встроенным OpenXML-парсером без Microsoft Word."};
+ if(ext===".xlsx"){const sheets=openXml.readXlsx(buffer);return {path:target,content:sheets.map(sheet=>"ЛИСТ "+sheet.name+"\\n"+sheet.rows.map(row=>row.join(" | ")).join("\\n")).join("\\n\\n"),sheets,signature,message:"XLSX прочитан встроенным OpenXML-парсером без Microsoft Excel."};}
+ return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target,signature});
+}
 async function createOrEditDocument(inputPath,title,content,format,confirmed=false){
  if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");
  const requested=String(format||"").toLowerCase();
