@@ -2121,7 +2121,7 @@ function parseImageGenerationFailure(content) {
   }
   if(!value||typeof value!=="object"||Array.isArray(value))return null;
   const status=String(value.status||"").toLowerCase();
-  if(status!=="fail"&&value.success!==false&&!value.error&&!value.message)return null;
+  if(status!=="fail"&&status!=="error"&&value.success!==false&&!value.error)return null;
   const errorValue=value.error;
   const message=typeof errorValue==="string"?errorValue:(errorValue&&typeof errorValue==="object"?(errorValue.message||errorValue.description):value.message);
   return {status:status||"error",code:String(value.code||value.error_code||"").slice(0,100),message:String(message||"Провайдер вернул отказ без описания причины.").replace(/(?:Bearer\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]").slice(0,700)};
@@ -2244,7 +2244,7 @@ async function requestProvider(messages, includeFunctions) {
   const rawBody=await response.text();
   let data={};
   try{data=rawBody?JSON.parse(rawBody):{};}catch{
-    addDiagnosticLog("provider_response_invalid",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:response.status,contentType:response.headers.get("content-type")||"",bodyPreview:rawBody.slice(0,500).replace(/(?:Bearer\\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]")});
+    addDiagnosticLog("provider_response_invalid",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:response.status,contentType:response.headers.get("content-type")||"",bodyBytes:Buffer.byteLength(rawBody,"utf8")});
     throw new Error("Провайдер вернул некорректный JSON (HTTP "+response.status+").");
   }
   if(!response.ok) {
