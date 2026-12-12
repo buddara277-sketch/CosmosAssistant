@@ -382,13 +382,53 @@ $("clearJournal").onclick=async()=>{if(!confirm("Очистить журнал �
 $("journalModal").addEventListener("click",e=>{if(e.target===$("journalModal"))$("closeJournal").click()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("journalModal").classList.contains("open"))$("closeJournal").click()});
 const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-if(SpeechRecognition){recognition=new SpeechRecognition();recognition.lang="ru-RU";recognition.interimResults=false;recognition.continuous=false;
- recognition.onstart=()=>{listening=true;$("voice").classList.add("listening");$("voice").textContent="⏹";$("voice").title="Остановить запись"};
- recognition.onend=()=>{listening=false;if(!busy){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙";$("voice").title="Начать голосовой вызов"}};
- recognition.onresult=e=>{$("prompt").value=e.results[0][0].transcript;voiceMode=true;send()};
- recognition.onerror=e=>{addMessage("ai","Ошибка микрофона: "+e.error);voiceMode=false};
- $("voice").onclick=()=>{if(listening){recognition.stop();return}try{voiceMode=true;recognition.start()}catch(e){addMessage("ai","Не удалось запустить микрофон. Проверь разрешение браузера.")}};
-}else{$("voice").disabled=true;$("voice").textContent="×";$("voice").title="Микрофон недоступен"}
+let voiceFinalTranscript="",voiceRecognitionError="",voiceHadResult=false;
+function resetVoiceButton(){
+ listening=false;
+ $("voice").classList.remove("listening");
+ $("voice").textContent="🎙";
+ $("voice").title="Начать голосовой ввод";
+}
+if(SpeechRecognition){
+ recognition=new SpeechRecognition();
+ recognition.lang="ru-RU";
+ recognition.interimResults=true;
+ recognition.continuous=false;
+ recognition.onstart=()=>{
+  listening=true;voiceFinalTranscript="";voiceRecognitionError="";voiceHadResult=false;
+  $("voice").classList.add("listening");$("voice").textContent="⏹";$("voice").title="Остановить запись";
+  setStatus("Слушаю речь…","good");
+ };
+ recognition.onresult=e=>{
+  let interim="";
+  for(let n=e.resultIndex;n<e.results.length;n++){
+   const transcript=String(e.results[n][0]?.transcript||"").trim();
+   if(e.results[n].isFinal&&transcript){voiceFinalTranscript+=(voiceFinalTranscript?" ":"")+transcript;voiceHadResult=true;}
+   else if(transcript)interim+=(interim?" ":"")+transcript;
+  }
+  const preview=[voiceFinalTranscript,interim].filter(Boolean).join(" ");
+  if(preview){$("prompt").value=preview;resizePrompt();}
+ };
+ recognition.onerror=e=>{
+  voiceRecognitionError=String(e.error||"unknown");
+  if(voiceRecognitionError!=="aborted")addMessage("ai","Распознавание речи завершилось с ошибкой: "+voiceRecognitionError+". Проверь разрешение микрофона и подключение к интернету.");
+ };
+ recognition.onend=()=>{
+  resetVoiceButton();
+  if(voiceFinalTranscript.trim()){
+   $("prompt").value=voiceFinalTranscript.trim();resizePrompt();voiceMode=true;send();
+  }else if(!voiceRecognitionError&& !voiceHadResult){
+   voiceMode=false;
+   addMessage("ai","Запись завершилась, но браузер не вернул распознанный текст. Попробуй говорить сразу после нажатия и проверь подключение к интернету.");
+   setStatus("Речь не распознана","wait");
+  }else voiceMode=false;
+ };
+ $("voice").onclick=()=>{
+  if(listening){try{recognition.stop()}catch(e){resetVoiceButton()}return}
+  try{voiceMode=true;voiceFinalTranscript="";voiceRecognitionError="";voiceHadResult=false;recognition.start();}
+  catch(e){voiceMode=false;resetVoiceButton();addMessage("ai","Не удалось запустить распознавание: "+e.message);setStatus("Микрофон не запущен","error");}
+ };
+}else{$("voice").disabled=true;$("voice").textContent="×";$("voice").title="Распознавание речи не поддерживается этим браузером"}
 checkBridge();
 </script>
 </body></html>
