@@ -16,7 +16,9 @@ const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
 const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
 const CUSTOM_ROOTS_FILE = path.join(DATA_DIR, "allowed-roots.json");
+const ACTIVE_ROOT_FILE = path.join(DATA_DIR, "active-working-root.json");
 let customRoots = [];
+let activeWorkingRoot = null;
 const BROWSER_PROFILE_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "CosmosAssistant", "EdgeProfile");
 const EDGE_USER_DATA_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "Microsoft", "Edge", "User Data");
 const EDGE_PROFILE_CONFIG_FILE = path.join(DATA_DIR, "edge-profile.json");
@@ -190,7 +192,7 @@ function safePath(input) {
   if (typeof input !== "string" || !input.trim()) throw new Error("Укажите путь к файлу или папке.");
   const value=input.trim();
   if(path.isAbsolute(value))return path.resolve(value);
-  const base=searchRoots()[0];
+  const base=activeWorkingRoot&&isInsideSearchRoots(activeWorkingRoot)?activeWorkingRoot:searchRoots()[0];
   if(!base)throw new Error("Относительный путь нельзя разрешить: сначала выбери рабочую папку через select_working_folder.");
   return path.resolve(base,value);
 }
@@ -230,6 +232,15 @@ function saveCustomRoots() {
   fs.renameSync(temp, CUSTOM_ROOTS_FILE);
 }
 loadCustomRoots();
+function loadActiveWorkingRoot(){
+ try{const stored=JSON.parse(fs.readFileSync(ACTIVE_ROOT_FILE,"utf8"));if(typeof stored==="string"&&isInsideSearchRoots(stored)&&fs.statSync(stored).isDirectory())activeWorkingRoot=fs.realpathSync(stored);}catch{activeWorkingRoot=null;}
+}
+function saveActiveWorkingRoot(){
+ const temp=ACTIVE_ROOT_FILE+"."+crypto.randomUUID()+".tmp";
+ fs.writeFileSync(temp,JSON.stringify(activeWorkingRoot),{encoding:"utf8",flag:"wx"});
+ fs.renameSync(temp,ACTIVE_ROOT_FILE);
+}
+loadActiveWorkingRoot();
 function selectWorkingFolder() {
   if (process.platform !== "win32") throw new Error("Выбор рабочей папки доступен только в Windows.");
   const script = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Выбери папку, к которой Cosmos Assistant получит доступ'; $d.ShowNewFolderButton=$false; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){[Console]::WriteLine($d.SelectedPath)}";
@@ -242,8 +253,10 @@ function selectWorkingFolder() {
   const real = fs.realpathSync(selected);
   if (!customRoots.includes(real) && !searchRoots().some(root => path.resolve(root).toLowerCase() === real.toLowerCase())) customRoots.push(real);
   saveCustomRoots();
-  addDiagnosticLog("working_root_added", { path: real });
-  return { success: true, path: real, roots: searchRoots(), message: "Папка добавлена в разрешённые рабочие каталоги." };
+  activeWorkingRoot=real;
+  saveActiveWorkingRoot();
+  addDiagnosticLog("working_root_added", { path: real, active: true });
+  return { success: true, path: real, activeRoot:real, roots: searchRoots(), message: "Папка добавлена в разрешённые рабочие каталоги и выбрана как активная. Относительные пути будут разрешаться от неё." };
 }
 function runPowerShell(script, cwd, confirmed = false) {
   if (process.platform !== "win32") throw new Error("PowerShell доступен только в Windows.");
