@@ -397,3 +397,40 @@ test("expired confirmations are periodically pruned from pendingConfirmations",(
 test("expired confirmation tombstones preserve HTTP 410 after timed cleanup",()=>{const route=source.slice(source.indexOf('url.pathname === "/api/assistant/confirm"'),source.indexOf('url.pathname === "/api/assistant/open-generated-image"'));assert.match(route,/expiredConfirmations\.has\(id\)[\s\S]*?410[\s\S]*?CONFIRMATION_EXPIRED/);assert.match(source,/expiredMap\.set\(id,now\)/);});
 
 test("budget extension count is tracked for server summary",()=>{assert.match(source,/budgetExtensions: 0/);assert.match(source,/state\.budgetExtensions = Number\(state\.budgetExtensions \|\| 0\) \+ 1/);assert.match(source,/extensions:Number\(state&&state\.budgetExtensions\|\|0\)/);});
+
+
+test("GigaChat text2image structured fail is classified without guessing a cause",()=>{
+  const fn=vm.runInNewContext("("+extractFunction("parseImageGenerationFailure")+")");
+  const failed=fn('{"status":"fail"}');
+  assert.equal(failed.status,"fail");
+  assert.match(failed.message,/без описания причины/);
+  assert.equal(fn('{"status":"success","message":"image ready"}'),null);
+  assert.equal(fn('{"success":true,"message":"ok"}'),null);
+  assert.equal(fn('{"success":false,"error":{"code":"QUOTA","message":"quota exceeded"}}').code,"QUOTA");
+  assert.equal(fn("обычный текст ответа"),null);
+});
+
+test("image provider diagnostics redact bearer tokens and retain only error fields",()=>{
+  const fn=vm.runInNewContext("("+extractFunction("imageResponseErrorDetails")+")");
+  const result=fn('{"error":{"code":"AUTH","message":"Bearer abc.def expired"}}');
+  assert.equal(result.code,"AUTH");
+  assert.equal(result.message,"Bearer [скрыто] expired");
+  assert.doesNotMatch(JSON.stringify(result),/abc\.def/);
+});
+
+test("GigaChat image download diagnostics distinguish stages and validate actual JPEG/PNG signatures",()=>{
+  assert.match(source,/image_generation_result_received/);
+  assert.match(source,/stage:"provider_result"/);
+  assert.match(source,/stage:"download"/);
+  assert.match(source,/stage:"download_validation"/);
+  assert.match(source,/stage:"local_save"/);
+  assert.match(source,/INVALID_IMAGE_SIGNATURE/);
+  assert.match(source,/storedInternally:true/);
+  assert.match(source,/extension=png\?"png":"jpg"/);
+});
+
+test("image summary distinguishes internal generation from user-folder save",()=>{
+  assert.match(source,/savedToTarget:true/);
+  assert.match(source,/savedToTarget:false/);
+  assert.match(source,/saved:imageItems\.filter\(x=>x\.savedToTarget===true&&x\.verified===true\)\.length/);
+});
