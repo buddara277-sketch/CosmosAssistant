@@ -99,6 +99,7 @@ test("both browser click paths report click blockers instead of clicking through
 test("confirmation resolution resumes the saved assistant turn",()=>{
   assert.ok(source.includes("pendingCalls: pending.remainingCalls || []"));
   assert.ok(source.includes("completedCall: { item: pending.item, result: toolResult }"));
+  assert.ok(source.includes("recordConfirmedAction(pending.resumeState,pending.name,toolResult)"));
 });
 test("media playback is reported only after verified active state",()=>{
   assert.match(source,/verified:true,paused:false/);
