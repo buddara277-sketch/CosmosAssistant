@@ -2112,6 +2112,8 @@ const server = http.createServer(async (req, res) => {
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
+    if (req.method === "POST" && url.pathname === "/api/assistant/roots/select") return send(res, 200, selectWorkingFolder());
+    if (req.method === "GET" && url.pathname === "/api/assistant/roots") return send(res, 200, { roots: searchRoots(), customRoots });
     if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots(), searchRoots: searchRoots() });
     if (req.method === "GET" && url.pathname === "/api/github-monitor/status") {
       return send(res, 200, githubMonitor.status());
