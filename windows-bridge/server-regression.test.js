@@ -276,7 +276,7 @@ test("overlay dismissal uses Escape only as fallback and verifies before invalid
   assert.match(dismiss,/const verdict=await overlayGone\(target,selector\)/);
   assert.match(dismiss,/OVERLAY_STILL_PRESENT/);
   const verifiedAt=dismiss.indexOf("if(!verdict.gone)");
-  const clearAt=dismiss.indexOf("for(const \\[id,snapshot\\] of browserSnapshots)");
+  const clearAt=dismiss.indexOf("for(const [id,snapshot] of browserSnapshots)");
   assert.ok(verifiedAt>=0&&clearAt>verifiedAt);
   assert.match(source,/error\.code="OVERLAY_STILL_PRESENT"/);
 });
