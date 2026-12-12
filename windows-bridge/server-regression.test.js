@@ -622,7 +622,8 @@ test("saving a generated image records a copy without incrementing generated-ima
  assert.match(source,/images:\{generated:imageItems\.filter\(x=>x\.generated===true\)\.length/);
 });
 
-\ntest("Edge launch records process startup and CDP failure diagnostics",()=>{
+
+test("Edge launch records process startup and CDP failure diagnostics",()=>{
   const launch=extractFunction("launchDetached");
   assert.match(launch,/process_launch_error/);
   assert.match(launch,/process_spawned/);
