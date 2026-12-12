@@ -2111,25 +2111,92 @@ async function saveGeneratedImage(sourceName,targetPath,confirmed=false) {
   return {success:true,path:target,name:path.basename(target),bytes:stat.size,mime,verified:true,message:"Изображение скопировано в рабочую папку и проверено по сигнатуре и размеру."};
 }
 
+function parseImageGenerationFailure(content) {
+  const raw=String(content||"").trim();
+  if(!raw)return null;
+  let value=null;
+  try{value=JSON.parse(raw);}catch{
+    const match=raw.match(/^\s*\x60?\x60?\x60?json?\s*([\s\S]*?)\x60?\x60?\x60?\s*$/i);
+    if(match){try{value=JSON.parse(match[1]);}catch{}}
+  }
+  if(!value||typeof value!=="object"||Array.isArray(value))return null;
+  const status=String(value.status||"").toLowerCase();
+  if(status!=="fail"&&value.success!==false&&!value.error&&!value.message)return null;
+  const errorValue=value.error;
+  const message=typeof errorValue==="string"?errorValue:(errorValue&&typeof errorValue==="object"?(errorValue.message||errorValue.description):value.message);
+  return {status:status||"error",code:String(value.code||value.error_code||"").slice(0,100),message:String(message||"Провайдер вернул отказ без описания причины.").replace(/(?:Bearer\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]").slice(0,700)};
+}
+
+function imageResponseErrorDetails(rawText) {
+  try {
+    const value=JSON.parse(String(rawText||""));
+    const error=value&&value.error;
+    return {
+      code:String(value.code||value.error_code||(error&&error.code)||"").slice(0,100),
+      message:String((typeof error==="string"?error:(error&&error.message))||value.message||value.description||"").replace(/(?:Bearer\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]").slice(0,700),
+      status:String(value.status||"").slice(0,40)
+    };
+  } catch {
+    return {message:String(rawText||"").replace(/(?:Bearer\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]").slice(0,500)};
+  }
+}
+
 async function saveGeneratedImagesFromText(content) {
   if (modelConfig.provider !== "gigachat") return [];
   const ids = [...String(content || "").matchAll(/<img\b[^>]*\bsrc=["']([0-9a-f-]{36})["'][^>]*>/gi)].map(match => match[1]);
-  if (!ids.length) return [];
+  if (!ids.length) {
+    const failure=parseImageGenerationFailure(content);
+    if(failure)addDiagnosticLog("image_generation_failed",{stage:"provider_result",provider:modelConfig.provider,model:modelConfig.model,...failure});
+    return [];
+  }
+  addDiagnosticLog("image_generation_result_received",{provider:modelConfig.provider,model:modelConfig.model,imageCount:Math.min(ids.length,4),stage:"provider_result"});
   const directory = path.join(DATA_DIR, "generated");
   await fs.promises.mkdir(directory, { recursive: true });
   const authorization = await providerAuthorization("gigachat");
   const saved = [];
   for (const id of ids.slice(0, 4)) {
-    const response = await fetch(providerUrl("gigachat", "/files/" + id + "/content"), { headers: { Authorization: authorization, Accept: "application/jpg" }, signal: AbortSignal.timeout(90000) });
-    if (!response.ok) throw new Error("GigaChat не смог скачать созданное изображение: HTTP " + response.status);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (!bytes.length || bytes.length > 20 * 1024 * 1024) throw new Error("Созданное изображение пустое или превышает 20 МБ.");
-    const mime = "image/jpeg";
-    const extension = "jpg";
-    const name = crypto.randomUUID() + "." + extension;
-    await fs.promises.writeFile(path.join(directory, name), bytes, { flag: "wx" });
-    saved.push({ name, mime: "image/jpeg", path: path.join(directory, name) });
-    addDiagnosticLog("image_generated", { file: name, bytes: bytes.length, mime });
+    const startedAt=Date.now();
+    let response;
+    try {
+      response=await fetch(providerUrl("gigachat", "/files/" + id + "/content"), { headers: { Authorization: authorization, Accept: "image/jpeg, image/png" }, signal: AbortSignal.timeout(90000) });
+    } catch(error) {
+      addDiagnosticLog("image_generation_failed",{stage:"download",provider:"gigachat",model:modelConfig.model,imageId:id,durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",message:String(error.message||error).slice(0,500)});
+      throw new Error("Не удалось скачать результат text2image: "+String(error.message||error).slice(0,300));
+    }
+    const contentType=String(response.headers.get("content-type")||"").split(";")[0].trim().toLowerCase();
+    if (!response.ok) {
+      const body=await response.text().catch(()=>"");
+      const details=imageResponseErrorDetails(body);
+      addDiagnosticLog("image_generation_failed",{stage:"download",provider:"gigachat",model:modelConfig.model,imageId:id,httpStatus:response.status,contentType,requestId:response.headers.get("x-request-id")||response.headers.get("x-correlation-id")||null,durationMs:Date.now()-startedAt,...details});
+      throw new Error("GigaChat не смог скачать созданное изображение: HTTP "+response.status+(details.message?"; "+details.message:""));
+    }
+    const bytes=Buffer.from(await response.arrayBuffer());
+    if(!bytes.length||bytes.length>20*1024*1024) {
+      addDiagnosticLog("image_generation_failed",{stage:"download_validation",provider:"gigachat",model:modelConfig.model,imageId:id,httpStatus:response.status,contentType,bytes:bytes.length,errorCode:"INVALID_IMAGE_SIZE"});
+      throw new Error("Созданное изображение пустое или превышает 20 МБ.");
+    }
+    const png=bytes.length>=8&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+    const jpg=bytes.length>=3&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+    if(!png&&!jpg) {
+      const preview=bytes.subarray(0,4096).toString("utf8");
+      const details=imageResponseErrorDetails(preview);
+      addDiagnosticLog("image_generation_failed",{stage:"download_validation",provider:"gigachat",model:modelConfig.model,imageId:id,httpStatus:response.status,contentType,bytes:bytes.length,errorCode:"INVALID_IMAGE_SIGNATURE",...details});
+      throw new Error("GigaChat вернул ответ, который не является JPEG/PNG"+(details.message?": "+details.message:""));
+    }
+    const mime=png?"image/png":"image/jpeg";
+    const extension=png?"png":"jpg";
+    const name=crypto.randomUUID()+"."+extension;
+    const target=path.join(directory,name);
+    try {
+      await fs.promises.writeFile(target,bytes,{flag:"wx"});
+      const stat=await fs.promises.stat(target);
+      if(!stat.isFile()||stat.size!==bytes.length)throw new Error("Размер записанного файла не совпал с ответом API.");
+      saved.push({name,mime,path:target,bytes:stat.size,verified:true});
+      addDiagnosticLog("image_generated",{file:name,bytes:stat.size,mime,verified:true,provider:"gigachat",model:modelConfig.model,durationMs:Date.now()-startedAt});
+    } catch(error) {
+      addDiagnosticLog("image_generation_failed",{stage:"local_save",provider:"gigachat",model:modelConfig.model,imageId:id,target,bytes:bytes.length,errorCode:error.code||"LOCAL_SAVE_ERROR",message:String(error.message||error).slice(0,500)});
+      throw error;
+    }
   }
   return saved;
 }
@@ -2164,11 +2231,30 @@ async function requestProvider(messages, includeFunctions) {
       payload.parallel_tool_calls = true;
     }
   }
-  const response = await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
-    method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(90000)
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error?.message || data.message || ("Провайдер вернул HTTP " + response.status));
+  const startedAt=Date.now();
+  let response;
+  try {
+    response=await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
+      method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(90000)
+    });
+  } catch(error) {
+    addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",message:String(error.message||error).slice(0,500)});
+    throw error;
+  }
+  const rawBody=await response.text();
+  let data={};
+  try{data=rawBody?JSON.parse(rawBody):{};}catch{
+    addDiagnosticLog("provider_response_invalid",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:response.status,contentType:response.headers.get("content-type")||"",bodyPreview:rawBody.slice(0,500).replace(/(?:Bearer\\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]")});
+    throw new Error("Провайдер вернул некорректный JSON (HTTP "+response.status+").");
+  }
+  if(!response.ok) {
+    const details=imageResponseErrorDetails(rawBody);
+    addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:response.status,durationMs:Date.now()-startedAt,...details});
+    throw new Error(details.message||("Провайдер вернул HTTP "+response.status));
+  }
+  const message=data.choices?.[0]?.message||{};
+  const failure=modelConfig.provider==="gigachat"?parseImageGenerationFailure(message.content):null;
+  if(failure)addDiagnosticLog("image_generation_failed",{stage:"provider_result",provider:modelConfig.provider,model:modelConfig.model,round:"chat_completion",...failure});
   return data;
 }
 
