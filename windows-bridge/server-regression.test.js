@@ -113,7 +113,7 @@ test("tool budget is bounded and counts actual tool invocations",()=>{
 });
 test("working folders include Desktop Ai and validate saved output",()=>{
   assert.ok(source.includes("    desktop,"));
-  assert.ok(source.includes("fs.realpathSync(parent)"));
+  assert.ok(source.includes("fs.promises.realpath(parent)"));
   assert.ok(source.includes("verification?.verified!==true"));
   assert.ok(source.includes("Number(result.sheets)!==normalized.length"));
 });
