@@ -357,19 +357,19 @@ function inspectScreenPoint(x,y) {
  if(result.error)throw result.error;if(result.status!==0)throw new Error(String(result.stderr||"Не удалось определить элемент под курсором.").trim());
  try{return JSON.parse(String(result.stdout||"").trim());}catch{throw new Error("UI Automation вернула некорректные данные.");}
 }
-function classifyScreenPointRisk(info,purpose) {
+function classifyScreenPointRisk(info) {
  const process=String(info&&info.processName||"").toLowerCase(),role=String(info&&info.role||"unknown").toLowerCase(),name=String(info&&info.name||"").trim();
  const riskyLabel=/(?:^|[^а-яё])(?:отправ\w*|послать|оплат\w*|купить|заказ\w*|удал\w*|публиков\w*|отклик\w*|подтверд\w*)(?=$|[^а-яё])|\b(?:send|pay|buy|place order|delete|publish|submit|checkout)\b/i.test(name);
- const riskyPurpose=/(?:^|[^а-яё])(?:отправ\w*|оплат\w*|купить|удал\w*|публиков\w*|отклик\w*)(?=$|[^а-яё])|\b(?:send|pay|buy|delete|publish|submit)\b/i.test(String(purpose||""));
  const bank=/(bank|banking|wallet|payment|crypto|банк|кошел|плат[её]ж)/i.test(process+" "+String(info&&info.windowTitle||""));
  const messenger=/(telegram|whatsapp|signal|discord|slack|outlook|thunderbird|teams|skype)/i.test(process);
  const browser=/^(msedge|chrome|brave|firefox|opera|vivaldi)$/i.test(process);
  if(bank)return {required:true,reason:"Банковское или платёжное приложение"};
  if(role==="unknown"||!name)return {required:true,reason:"Роль или доступное имя элемента не определены"};
- if(browser||messenger)return {required:(role==="button"&&riskyLabel)||riskyPurpose,reason:riskyLabel?"Рискованная кнопка":riskyPurpose?"Описание указывает на рискованное действие":"Элемент не отправляет данные"};
+ if(riskyLabel)return {required:true,reason:"Доступное имя элемента указывает на отправку, оплату, удаление или публикацию"};
+ if(browser||messenger)return {required:false,reason:"Известный браузер/мессенджер; риск определяется по реальному элементу, а не описанию модели"};
  if(/^(notepad|notepad\+\+|calculator|calc|explorer|applicationframehost)$/i.test(process))return {required:false,reason:"Известное локальное приложение"};
- if(["textbox","pane","document","list","listitem","link"].includes(role))return {required:false,reason:"Чтение, навигация или ввод без отправки"};
- if(role==="button"&&!riskyLabel&&!riskyPurpose)return {required:false,reason:"Нейтральная кнопка"};
+ if(["textbox","pane","document","list","listitem","link","menu"].includes(role))return {required:false,reason:"Чтение, навигация или ввод без отправки"};
+ if(role==="button")return {required:false,reason:"Нейтральная кнопка в известном контексте"};
  return {required:true,reason:"Приложение или элемент не классифицированы безопасно"};
 }
 function captureScreenAuditOnly(label) {
@@ -385,7 +385,7 @@ function captureScreenAuditOnly(label) {
   if (!["left", "right", "middle"].includes(button)) throw new Error("Разрешены кнопки left, right и middle.");
   const purpose = String(description || "").trim();
   if (!purpose || purpose.length > 200) throw new Error("Опиши цель клика (до 200 символов).");
-  const targetInfo=inspectScreenPoint(px,py);const risk=classifyScreenPointRisk(targetInfo,purpose);addDiagnosticLog("screen_click_preflight",{x:px,y:py,button,purpose,process:targetInfo.processName,windowTitle:targetInfo.windowTitle,role:targetInfo.role,name:targetInfo.name,required:risk.required,reason:risk.reason});if(risk.required&&confirmed!==true)throw confirmationRequired("Экранный клик требует подтверждения: "+risk.reason+".",targetInfo);if(confirmed===true&&expectedTarget){const same=String(expectedTarget.hwnd)===String(targetInfo.hwnd)&&Number(expectedTarget.processId)===Number(targetInfo.processId)&&String(expectedTarget.role||"unknown")===String(targetInfo.role||"unknown")&&String(expectedTarget.name||"")===String(targetInfo.name||"");if(!same){const error=new Error("Окно или элемент под курсором изменились после запроса подтверждения. Клик отменён; запроси действие заново.");error.code="CONFIRMATION_TARGET_CHANGED";error.details={expected:expectedTarget,actual:targetInfo};throw error;}}const auditBefore=confirmed===true?captureScreenAuditOnly("before"):null;
+  const targetInfo=inspectScreenPoint(px,py);const risk=classifyScreenPointRisk(targetInfo);addDiagnosticLog("screen_click_preflight",{x:px,y:py,button,modelDescriptionIgnored:true,process:targetInfo.processName,windowTitle:targetInfo.windowTitle,role:targetInfo.role,name:targetInfo.name,required:risk.required,reason:risk.reason});if(risk.required&&confirmed!==true)throw confirmationRequired("Экранный клик требует подтверждения: "+risk.reason+".",targetInfo);if(confirmed===true&&expectedTarget){const same=String(expectedTarget.hwnd)===String(targetInfo.hwnd)&&Number(expectedTarget.processId)===Number(targetInfo.processId)&&String(expectedTarget.role||"unknown")===String(targetInfo.role||"unknown")&&String(expectedTarget.name||"")===String(targetInfo.name||"");if(!same){const error=new Error("Окно или элемент под курсором изменились после запроса подтверждения. Клик отменён; запроси действие заново.");error.code="CONFIRMATION_TARGET_CHANGED";error.details={expected:expectedTarget,actual:targetInfo};throw error;}}const auditBefore=confirmed===true?captureScreenAuditOnly("before"):null;
   const flags = { left: [2, 4], right: [8, 16], middle: [32, 64] }[button];
   const script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class CosmosMouse { [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X,int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra); }'; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $x=" + px + "; $y=" + py + "; if($x -ge $b.Width -or $y -ge $b.Height){throw 'Координаты за пределами экрана'}; [CosmosMouse]::SetCursorPos($x,$y) | Out-Null; [CosmosMouse]::mouse_event(" + flags[0] + ",0,0,0,[UIntPtr]::Zero); [CosmosMouse]::mouse_event(" + flags[1] + ",0,0,0,[UIntPtr]::Zero)";
   const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { encoding: "utf8", timeout: 10000, windowsHide: true });
@@ -486,7 +486,8 @@ async function gigaChatAccessToken() {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.access_token) {
-    throw new Error(data.message || data.error || ("GigaChat: ошибка получения токена HTTP " + response.status));
+    const error=new Error(data.message || data.error || ("GigaChat: ошибка получения токена HTTP " + response.status));
+    error.code="GIGACHAT_OAUTH_HTTP_"+response.status;throw error;
   }
   const rawExpiry = Number(data.expires_at || 0);
   gigaAccessTokenExpiresAt = rawExpiry ? (rawExpiry < 1000000000000 ? rawExpiry * 1000 : rawExpiry) : Date.now() + 25 * 60 * 1000;
@@ -674,11 +675,21 @@ async function resolvePublicAddresses(host) {
   throw error;
 }
 
+function classifyNetworkFailure(error) {
+ const code=String(error&&error.code||"").toUpperCase(),message=String(error&&error.message||error||"");
+ if(["ENOTFOUND","EAI_AGAIN","EAI_FAIL","ENODATA"].includes(code))return {code:"DNS_RESOLUTION_FAILED",stage:"dns",nativeCode:code,message};
+ if(["ETIMEDOUT","ESOCKETTIMEDOUT","ECONNABORTED"].includes(code)||/timeout|timed out|истекло время ожидания/i.test(message))return {code:"NETWORK_TIMEOUT",stage:"connection",nativeCode:code||null,message};
+ if(["ECONNRESET","ECONNREFUSED","EHOSTUNREACH","ENETUNREACH","EPIPE"].includes(code))return {code:"NETWORK_CONNECTION_FAILED",stage:"connection",nativeCode:code,message};
+ if(/^Страница вернула HTTP (5\d\d)/.test(message))return {code:"REMOTE_SERVER_ERROR",stage:"http",nativeCode:message.match(/HTTP (5\d\d)/)?.[1]||null,message};
+ if(/^Страница вернула HTTP (4\d\d)/.test(message))return {code:"REMOTE_CLIENT_ERROR",stage:"http",nativeCode:message.match(/HTTP (4\d\d)/)?.[1]||null,message};
+ return {code:"NETWORK_REQUEST_FAILED",stage:"request",nativeCode:code||null,message};
+}
 async function requestPublicPage(input, redirects = 0) {
   const parsed = validatePublicUrl(input);
   if (redirects > 5) throw new Error("Слишком много перенаправлений (больше пяти).");
   const host = parsed.hostname.replace(/^\[|\]$/g, "");
-  const addresses = await resolvePublicAddresses(host);
+  let addresses;
+  try{addresses=await resolvePublicAddresses(host);}catch(error){const failure=classifyNetworkFailure(error);addDiagnosticLog("web_request_failed",{url:parsed.href,host,...failure});error.code=failure.code;error.details={...(error.details||{}),networkStage:failure.stage,nativeCode:failure.nativeCode};throw error;}
   if (!addresses.length || addresses.some(item => !isPublicIp(item.address))) {
     throw new Error("Домен разрешается в локальный, служебный или зарезервированный IP; запрос заблокирован.");
   }
@@ -739,8 +750,8 @@ async function requestPublicPage(input, redirects = 0) {
       }));
       response.on("error", reject);
     });
-    request.on("timeout", () => request.destroy(new Error("Истекло время ожидания загрузки страницы (15 секунд).")));
-    request.on("error", reject);
+    request.on("timeout", () => request.destroy(Object.assign(new Error("Истекло время ожидания загрузки страницы (15 секунд)."),{code:"ETIMEDOUT"})));
+    request.on("error", error=>{const failure=classifyNetworkFailure(error);addDiagnosticLog("web_request_failed",{url:parsed.href,host,...failure});error.code=failure.code;error.details={...(error.details||{}),networkStage:failure.stage,nativeCode:failure.nativeCode};reject(error);});
     request.end();
   });
 }
@@ -2148,17 +2159,22 @@ async function saveGeneratedImagesFromText(content) {
   addDiagnosticLog("image_generation_result_received",{provider:modelConfig.provider,model:modelConfig.model,imageCount:Math.min(ids.length,4),stage:"provider_result"});
   const directory = path.join(DATA_DIR, "generated");
   try{await fs.promises.mkdir(directory, { recursive: true });}catch(error){addDiagnosticLog("image_generation_failed",{stage:"local_prepare",provider:"gigachat",model:modelConfig.model,errorCode:error.code||"LOCAL_DIRECTORY_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
-  let authorization;
-  try{authorization=await providerAuthorization("gigachat");}catch(error){addDiagnosticLog("image_generation_failed",{stage:"download_authorization",provider:"gigachat",model:modelConfig.model,errorCode:error.code||error.name||"AUTHORIZATION_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
   const saved = [];
   for (const id of ids.slice(0, 4)) {
     const startedAt=Date.now();
     let response;
-    try {
-      response=await fetch(providerUrl("gigachat", "/files/" + id + "/content"), { headers: { Authorization: authorization, Accept: "image/jpeg, image/png" }, signal: AbortSignal.timeout(90000) });
-    } catch(error) {
-      addDiagnosticLog("image_generation_failed",{stage:"download",provider:"gigachat",model:modelConfig.model,imageId:id,durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",message:String(error.message||error).slice(0,500)});
-      throw new Error("Не удалось скачать результат text2image: "+String(error.message||error).slice(0,300));
+    for(let authAttempt=0;authAttempt<2;authAttempt++){
+      let authorization;
+      try{authorization=await providerAuthorization("gigachat");}catch(error){addDiagnosticLog("image_generation_failed",{stage:"download_authorization",provider:"gigachat",model:modelConfig.model,errorCode:error.code||error.name||"AUTHORIZATION_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
+      try {
+        response=await fetch(providerUrl("gigachat", "/files/" + id + "/content"), { headers: { Authorization: authorization, Accept: "image/jpeg, image/png" }, signal: AbortSignal.timeout(90000) });
+      } catch(error) {
+        addDiagnosticLog("image_generation_failed",{stage:"download",provider:"gigachat",model:modelConfig.model,imageId:id,durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",message:String(error.message||error).slice(0,500)});
+        throw new Error("Не удалось скачать результат text2image: "+String(error.message||error).slice(0,300));
+      }
+      if(response.status!==401||authAttempt===1)break;
+      gigaAccessToken="";gigaAccessTokenExpiresAt=0;
+      addDiagnosticLog("gigachat_token_refresh",{stage:"image_download",reason:"HTTP_401",attempt:authAttempt+1});
     }
     const contentType=String(response.headers.get("content-type")||"").split(";")[0].trim().toLowerCase();
     if (!response.ok) {
@@ -2188,7 +2204,7 @@ async function saveGeneratedImagesFromText(content) {
       await fs.promises.writeFile(target,bytes,{flag:"wx"});
       const stat=await fs.promises.stat(target);
       if(!stat.isFile()||stat.size!==bytes.length)throw new Error("Размер записанного файла не совпал с ответом API.");
-      saved.push({name,mime,path:target,bytes:stat.size,verified:true,storedInternally:true,generated:true});
+      saved.push({name,mime,path:target,bytes:stat.size,verified:true,storedInternally:true,generated:true,savedToTarget:false});
       addDiagnosticLog("image_generated",{file:name,bytes:stat.size,mime,verified:true,provider:"gigachat",model:modelConfig.model,durationMs:Date.now()-startedAt});
     } catch(error) {
       addDiagnosticLog("image_generation_failed",{stage:"local_save",provider:"gigachat",model:modelConfig.model,imageId:id,target,bytes:bytes.length,errorCode:error.code||"LOCAL_SAVE_ERROR",message:String(error.message||error).slice(0,500)});
@@ -2337,7 +2353,7 @@ function recordConfirmedAction(state,name,result) {
 
 async function buildServerSummary(state,images=[]) {
  const actions=Array.isArray(state&&state.actions)?state.actions:[];
- const fileActions=actions.filter(a=>["create_or_edit_document","create_presentation","create_spreadsheet","write_project_file","show_text_in_notepad"].includes(a.name));
+ const fileActions=actions.filter(a=>["create_or_edit_document","create_presentation","create_spreadsheet","write_project_file","show_text_in_notepad","save_generated_image"].includes(a.name));
  const checks=[];
  for(const f of (Array.isArray(state&&state.files)?state.files:[])){try{const st=await fs.promises.stat(f.path);if(!st.isFile()||st.size<=0)throw new Error("empty_or_not_file");let signature="not_applicable";const ext=path.extname(f.path).toLowerCase();if([".docx",".xlsx",".pptx"].includes(ext)){const fd=await fs.promises.open(f.path,"r");const head=Buffer.alloc(4);try{await fd.read(head,0,4,0);}finally{await fd.close();}if(!head.equals(Buffer.from([80,75,3,4])))throw new Error("invalid_openxml_signature");signature="PK\\x03\\x04";}checks.push({name:f.name||path.basename(f.path),path:f.path,operation:f.operation||"unknown",bytes:st.size,verified:true,signature});}catch(e){checks.push({name:f.name||path.basename(f.path),path:f.path,operation:f.operation||"unknown",verified:false,reason:e.code||e.message});}}
  const sent=actions.filter(a=>a.name==="send_telegram_message");const imageItems=[...(Array.isArray(state&&state.images)?state.images:[]),...(Array.isArray(images)?images.map(x=>({...x,generated:true,savedToTarget:false})):[])];
@@ -2412,7 +2428,7 @@ async function runAssistantTurn(messages, options = {}) {
         if(callName==="save_generated_image"&&toolData?.path){state.images=state.images||[];state.images.push({path:toolData.path,name:path.basename(toolData.path),generated:true,savedToTarget:true,verified:toolData.verified===true,bytes:toolData.bytes||0,mime:toolData.mime||null});}
       } catch (error) {
         const messageText = error.message || "Инструмент завершился с ошибкой.";
-        if (error.code === "CONFIRMATION_REQUIRED" || /требует (?:отдельного )?подтверждения|нуждается в (?:отдельном )?подтверждении/i.test(messageText)) {
+        if (error.code === "CONFIRMATION_REQUIRED") {
           const confirmationId = crypto.randomUUID();
           const resumeState = {
             ...state,
@@ -2535,6 +2551,8 @@ async function runAssistantTurn(messages, options = {}) {
     const legacyCall = message.function_call || null;
     if (!modernCalls.length && !legacyCall) {
       const images = await saveGeneratedImagesFromText(message.content || "");
+      state.images=(state.images||[]).concat(images);
+      state.files=(state.files||[]).concat(images.map(image=>({path:image.path,name:image.name,operation:"created",kind:"generated_image",bytes:image.bytes})));
       const cleanText = String(message.content || "").replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
       return {
         text: cleanText, images, files: state.files, serverSummary: await buildServerSummary(state,images),
@@ -2620,6 +2638,8 @@ async function runAssistantTurn(messages, options = {}) {
     state.totalUsage.completion_tokens += finalUsage.completion_tokens;
     state.totalUsage.total_tokens += finalUsage.total_tokens;
     const finalImages = await saveGeneratedImagesFromText(finalMessage.content || "");
+    state.images=(state.images||[]).concat(finalImages);
+    state.files=(state.files||[]).concat(finalImages.map(image=>({path:image.path,name:image.name,operation:"created",kind:"generated_image",bytes:image.bytes})));
     const finalText = String(finalMessage.content || fallbackFromTrace(state.actions)).replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
     return {
       text: finalText + (state.stopReason ? "\n\n" + state.stopReason : ""),
