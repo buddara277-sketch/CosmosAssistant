@@ -17,7 +17,7 @@ function extractAsyncFunction(name) {
     const ch = source[i];
     if (quote) {
       if (escaped) { escaped = false; continue; }
-      if (ch === "\\\\") { escaped = true; continue; }
+      if (ch === "\\") { escaped = true; continue; }
       if (ch === quote) quote = null;
       continue;
     }
@@ -30,7 +30,7 @@ function extractAsyncFunction(name) {
 
 test("edgeTargets awaits the asynchronous Puppeteer context.pages() result", async () => {
   const code = extractAsyncFunction("edgeTargets");
-  assert.match(code, /const pages = await context\\.pages\\(\\)/);
+  assert.match(code, /const pages = await context\.pages\(\)/);
   let pageEnumerationCompleted = false;
   const page = {
     url: () => "https://example.com/",
@@ -64,6 +64,6 @@ test("edgeTargets awaits the asynchronous Puppeteer context.pages() result", asy
 
 test("edgeTargets does not iterate a Promise or report a false connection failure", () => {
   const code = extractAsyncFunction("edgeTargets");
-  assert.doesNotMatch(code, /const pages = context\\.pages\\(\\)/);
-  assert.match(code, /const pages = await context\\.pages\\(\\)/);
+  assert.doesNotMatch(code, /const pages = context\.pages\(\)/);
+  assert.match(code, /const pages = await context\.pages\(\)/);
 });
