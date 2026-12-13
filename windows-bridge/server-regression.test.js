@@ -792,7 +792,7 @@ test("text2image response reports actual automatic Downloads paths",()=>{assert.
 
 test("save_generated_image contract separates sourceName from destination filename",()=>{
  assert.match(source,/sourceName — только latest/);
- assert.match(source,/НИКОГДА не имя целевого файла/);
+ assert.match(source,/не имя назначения/);
  assert.match(html,/sourceName — это ИСТОЧНИК, а не имя назначения/);
  assert.match(html,/никогда не передавай туда имя вроде/);
  assert.match(html,/имя файла и папка указываются только в targetPath/);
