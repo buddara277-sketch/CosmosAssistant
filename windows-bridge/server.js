@@ -101,7 +101,7 @@ let puppeteerContext = null;
 let puppeteerConnectPromise = null;
 const puppeteerPageIds = new WeakMap();
 const puppeteerPageById = new Map();
-const puppeteerSessions = new WeakMap();
+let puppeteerSessions = new WeakMap();
 let latestGeneratedImageNames = [];
 const browserSnapshots = new Map();
 
