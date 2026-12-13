@@ -793,7 +793,7 @@ test("requestProvider composes HTTP 401 refresh with a subsequent network retry"
   getProviderFetchDispatcher:()=>({id:"shared-agent"}),
   setTimeout:fn=>{fn();return 0;},
   addDiagnosticLog:(event,data)=>logs.push({event,data}),
-  imageResponseErrorDetails:()=>({message:"provider error"})
+  imageResponseErrorDetails:()=>({message:"provider error"}),\n  parseImageGenerationFailure:()=>null
  };
  const fetchImpl=async(url,options)=>{
   calls.push({url,authorization:options.headers.Authorization});
@@ -1348,7 +1348,7 @@ test("Edge CDP attach ignores stale DevToolsActivePort files when the port is no
  const block=extractFunction("getPuppeteerContext",true);
  const attach=extractFunction("connectToExistingEdgeProfile",true);
  assert.match(block,/connectToExistingEdgeProfile\(puppeteer, userDataDir, candidate\.source\)/);
- assert.match(attach,/isListening\\(endpoint\\.port\\)/);
+ assert.ok(attach.includes("isListening(endpoint.port)"));
  assert.match(block,/EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
  assert.match(block,/staleEndpointIgnored:\s*true/);
  assert.match(block,/edge_cdp_not_listening/);
