@@ -769,6 +769,11 @@ test("generated image pipeline auto-saves each verified image to Downloads as JP
  assert.match(source,/saveGeneratedImage\(name,autoTarget,true\)/);
  assert.match(source,/savedToTarget:!!autoSave/);
 });
+test("final image generation path uses the same explicit JPG/PNG policy",()=>{
+ assert.match(source,/saveGeneratedImagesFromText\(finalMessage\.content \|\| "", finalData\.__cosmosProviderMeta \|\| \{\}, requestedImageOutputFormat\(state\.transcript\)\)/);
+ assert.match(source,/finalSavedImagePaths/);
+});
+
 test("image output format defaults to JPG and switches to PNG only on explicit request",()=>{
  const fn=vm.runInNewContext("("+extractFunction("requestedImageOutputFormat")+")",{String});
  assert.equal(fn("Сгенерируй космический пляж"),"jpg");
