@@ -94,6 +94,13 @@ let imageEditApiKey = "";
 let gigaAccessToken = "";
 let gigaAccessTokenExpiresAt = 0;
 let activeBrowserTargetId = null;
+let playwrightChromium = null;
+let playwrightBrowser = null;
+let playwrightContext = null;
+let playwrightConnectPromise = null;
+const playwrightPageIds = new WeakMap();
+const playwrightPageById = new Map();
+const playwrightSessions = new WeakMap();
 let latestGeneratedImageNames = [];
 const browserSnapshots = new Map();
 
@@ -925,10 +932,9 @@ async function openBrowserSite(input) {
     }) || pages[0];
     activeBrowserTargetId = target.id;
     const previousUrl = target.url || "about:blank";
-    const previousTimeOrigin = await edgeEvaluate(target, "performance.timeOrigin").catch(() => null);
-    const navigation = await edgeCommand(target, "Page.navigate", { url: targetUrl });
-    if (navigation.errorText) throw new Error("Edge отклонил переход: " + navigation.errorText);
-    const loaded = await waitForBrowserNavigation(target.id, previousUrl, targetUrl, 15000, previousTimeOrigin);
+    const page = getPlaywrightPage(target);
+    await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
+    const loaded = await waitForBrowserNavigation(target.id, previousUrl, targetUrl, 15000);
     addDiagnosticLog("edge_existing_target_navigation_confirmed", {
       stage, targetId: target.id, targetOrigin: new URL(loaded.url).origin,
       title: loaded.title, readyState: loaded.readyState
@@ -1090,150 +1096,227 @@ async function getEdgeRecoveryContext(targetId,fetchImpl=fetch) {
   }
 }
 
+async function loadPlaywrightChromium() {
+  if (playwrightChromium) return playwrightChromium;
+  try {
+    const playwright = require("playwright-core");
+    if (!playwright || !playwright.chromium) throw new Error("Пакет playwright-core не экспортирует chromium.");
+    playwrightChromium = playwright.chromium;
+    return playwrightChromium;
+  } catch (error) {
+    const wrapped = new Error("Для управления Edge нужен Playwright. Запусти start.bat: он установит зависимость playwright-core.");
+    wrapped.code = "PLAYWRIGHT_NOT_INSTALLED";
+    wrapped.details = { cause: String(error && error.message || error).slice(0, 300) };
+    throw wrapped;
+  }
+}
+
+async function getPlaywrightContext() {
+  if (playwrightBrowser && playwrightBrowser.isConnected() && playwrightContext) return playwrightContext;
+  if (playwrightConnectPromise) return await playwrightConnectPromise;
+  playwrightConnectPromise = (async () => {
+    const chromium = await loadPlaywrightChromium();
+    let browser;
+    try {
+      browser = await chromium.connectOverCDP("http://127.0.0.1:9222", { timeout: 7000 });
+    } catch (error) {
+      const wrapped = new Error("Playwright не смог подключиться к существующей сессии Edge на 127.0.0.1:9222: " + String(error && error.message || error).slice(0, 300));
+      wrapped.code = "EDGE_CONNECTION_TIMEOUT";
+      wrapped.details = { endpoint: "127.0.0.1:9222", cause: String(error && error.message || error).slice(0, 300) };
+      throw wrapped;
+    }
+    const contexts = browser.contexts();
+    if (!contexts.length) {
+      await browser.close().catch(() => {});
+      const error = new Error("Edge подключён, но Playwright не обнаружил браузерный контекст.");
+      error.code = "EDGE_CONTEXT_UNAVAILABLE";
+      throw error;
+    }
+    playwrightBrowser = browser;
+    playwrightContext = contexts[0];
+    browser.on("disconnected", () => {
+      if (playwrightBrowser === browser) {
+        playwrightBrowser = null;
+        playwrightContext = null;
+        playwrightConnectPromise = null;
+        playwrightPageById.clear();
+        activeBrowserTargetId = null;
+      }
+    });
+    return playwrightContext;
+  })();
+  try {
+    return await playwrightConnectPromise;
+  } finally {
+    playwrightConnectPromise = null;
+  }
+}
+
+function playwrightPageId(page) {
+  let id = playwrightPageIds.get(page);
+  if (!id) {
+    id = crypto.randomUUID();
+    playwrightPageIds.set(page, id);
+    playwrightPageById.set(id, page);
+    page.on("close", () => {
+      playwrightPageById.delete(id);
+      playwrightSessions.delete(page);
+      if (activeBrowserTargetId === id) activeBrowserTargetId = null;
+    });
+  }
+  return id;
+}
+
+function getPlaywrightPage(target) {
+  const id = typeof target === "string" ? target : target && target.id;
+  const page = target && target.playwrightPage ? target.playwrightPage : playwrightPageById.get(String(id || ""));
+  if (!page || page.isClosed()) {
+    const error = new Error("Вкладка Edge больше не доступна. Обнови список вкладок и повтори действие.");
+    error.code = "EDGE_TARGET_CLOSED";
+    error.details = { targetId: id || null };
+    throw error;
+  }
+  return page;
+}
+
 async function edgeTargets() {
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const response = await fetch("http://127.0.0.1:9222/json/list", { signal: AbortSignal.timeout(4000) });
-      if (!response.ok) throw new Error("Edge CDP вернул HTTP " + response.status);
-      const targets = await response.json();
-      const pages = targets.filter(t => t.type === "page" && t.webSocketDebuggerUrl);
-      if (activeBrowserTargetId && !pages.some(t => t.id === activeBrowserTargetId)) activeBrowserTargetId = pages[0]?.id || null;
-      return pages;
+      const context = await getPlaywrightContext();
+      const pages = context.pages();
+      const targets = [];
+      for (const page of pages) {
+        const id = playwrightPageId(page);
+        targets.push({
+          id, type: "page", url: page.url(), title: await page.title().catch(() => ""),
+          webSocketDebuggerUrl: "playwright-managed", playwrightPage: page
+        });
+      }
+      for (const id of [...playwrightPageById.keys()]) {
+        if (!targets.some(target => target.id === id)) playwrightPageById.delete(id);
+      }
+      if (activeBrowserTargetId && !targets.some(target => target.id === activeBrowserTargetId)) {
+        activeBrowserTargetId = targets[0] && targets[0].id || null;
+      }
+      return targets;
     } catch (error) {
       lastError = error;
-      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+      if (error && error.code === "PLAYWRIGHT_NOT_INSTALLED") throw error;
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
     }
   }
   activeBrowserTargetId = null;
-  const failureMessage = String(lastError?.message || lastError || "неизвестная ошибка");
   const causeInfo = getErrorCauseChain(lastError);
-  const cdpFailure = causeInfo.nativeCode === "ECONNREFUSED"
-    ? "Порт 9222 не слушается (ECONNREFUSED): Edge мог быть запущен без --remote-debugging-port=9222 либо уже работающий экземпляр с тем же профилем мог перехватить ссылку и потерять флаг отладки."
-    : causeInfo.nativeCode === "ETIMEDOUT" || causeInfo.nativeCode === "ESOCKETTIMEDOUT"
-      ? "Истекло время ожидания ответа CDP на порту 9222."
-      : "Не удалось связаться с CDP на порту 9222.";
-  addDiagnosticLog("edge_cdp_unreachable", {
-    endpoint: "127.0.0.1:9222", attempts: 3,
-    nativeCode: causeInfo.nativeCode,
-    errorChain: causeInfo.chain,
-    message: failureMessage
-  });
-  const error = new Error(cdpFailure + " Причина Node.js: " + failureMessage);
+  const error = new Error("Не удалось подключить Playwright к Edge на порту 9222: " + String(lastError && lastError.message || lastError || "неизвестная ошибка"));
   error.code = "EDGE_CONNECTION_TIMEOUT";
-  error.details = { attempts: 3, endpoint: "127.0.0.1:9222", nativeCode: causeInfo.nativeCode, errorChain: causeInfo.chain, lastError: failureMessage };
+  error.details = { endpoint: "127.0.0.1:9222", attempts: 3, nativeCode: causeInfo.nativeCode, errorChain: causeInfo.chain };
+  addDiagnosticLog("edge_playwright_unreachable", { ...error.details, message: error.message });
   throw error;
 }
 
-async function waitForPageNetworkQuiet(target,quietMs=500,timeoutMs=4000,evaluate=edgeEvaluate,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
- const started=Date.now(),deadline=started+timeoutMs;let lastState=null;
- while(Date.now()<deadline){
-  try{
-   lastState=await evaluate(target,"(()=>{const entries=performance.getEntriesByType('resource').filter(e=>Number(e.responseEnd)>0);const last=entries.reduce((max,e)=>Math.max(max,e.responseEnd),0);return {readyState:document.readyState,quietForMs:Math.max(0,Math.round(performance.now()-last)),resources:entries.length};})()");
-   if(lastState&&(lastState.readyState==="interactive"||lastState.readyState==="complete")&&lastState.quietForMs>=quietMs)return {quiet:true,waitedMs:Date.now()-started,resources:lastState.resources};
-  }catch(error){return {quiet:false,waitedMs:Date.now()-started,reason:String(error&&error.message||error).slice(0,240)};}
-  await sleep(150);
- }
- return {quiet:false,waitedMs:Date.now()-started,reason:"network_activity_or_document_readiness_timeout",resources:lastState&&lastState.resources||0,quietForMs:lastState&&lastState.quietForMs||0};
-}
-async function waitForBrowserNavigation(targetId,previousUrl,expectedUrl,timeoutMs=15000,previousTimeOrigin=null) {
-  const deadline=Date.now()+timeoutMs;
-  let lastUrl=previousUrl||"",lastError=null;
-  while(Date.now()<deadline){
-    const tabs=await edgeTargets().catch(error=>{lastError=error;return [];});
-    const target=tabs.find(item=>item.id===targetId);
-    if(target&&target.url){
-      let navigationObserved=target.url!==lastUrl||target.url===expectedUrl;
-      if(!navigationObserved&&Number.isFinite(Number(previousTimeOrigin))){
-        try{
-          const currentTimeOrigin=await edgeEvaluate(target,"performance.timeOrigin");
-          navigationObserved=Number.isFinite(Number(currentTimeOrigin))&&Number(currentTimeOrigin)!==Number(previousTimeOrigin);
-        }catch(error){lastError=error;}
-      }
-      if(navigationObserved){
-        lastUrl=target.url;
-        try{
-          await assertPublicBrowserUrl(target.url);
-          const ready=await edgeEvaluate(target,"new Promise(resolve=>{if(document.readyState!=='loading')resolve(document.readyState);else document.addEventListener('DOMContentLoaded',()=>resolve(document.readyState),{once:true})})");
-          if(ready==="interactive"||ready==="complete"){
-            const network=await waitForPageNetworkQuiet(target,500,4000);
-            if(!network.quiet)addDiagnosticLog("browser_network_quiet_timeout",{targetId:target.id,url:target.url,...network});
-            activeBrowserTargetId=target.id;
-            return {id:target.id,url:target.url,title:target.title||"",readyState:ready,networkQuiet:network.quiet,networkQuietWaitMs:network.waitedMs,networkQuietReason:network.reason||null};
-          }
-        }catch(error){lastError=error;if((error.code&&error.code!=="INTERNAL_ERROR")||/Переход заблокирован/.test(String(error.message||"")))throw error;}
-      }
-    }
-    await new Promise(resolve=>setTimeout(resolve,300));
+async function waitForBrowserNavigation(targetId, previousUrl, expectedUrl, timeoutMs = 15000) {
+  let target;
+  target = (await edgeTargets()).find(item => item.id === targetId);
+  if (!target) {
+    const error = new Error("Вкладка Edge закрыта до подтверждения навигации.");
+    error.code = "EDGE_TARGET_CLOSED";
+    error.details = { targetId, previousUrl: previousUrl || null, expectedUrl: expectedUrl || null };
+    throw error;
   }
-  const error=new Error("Edge не подтвердил завершение навигации за "+timeoutMs+" мс. Последний адрес: "+lastUrl+". "+(lastError?String(lastError.message||lastError):""));
-  error.code="EDGE_NAVIGATION_TIMEOUT";
-  error.details={targetId,previousUrl:previousUrl||null,expectedUrl:expectedUrl||null,lastUrl,timeoutMs};
-  throw error;
+  const page = getPlaywrightPage(target);
+  try {
+    await page.waitForLoadState("domcontentloaded", { timeout: timeoutMs });
+    const url = page.url();
+    await assertPublicBrowserUrl(url);
+    const ready = await page.evaluate(() => document.readyState);
+    const network = await waitForPageNetworkQuiet(target, 500, 4000);
+    if (!network.quiet) addDiagnosticLog("browser_network_quiet_timeout", { targetId, url, ...network });
+    activeBrowserTargetId = targetId;
+    return {
+      id: targetId, url, title: await page.title().catch(() => ""),
+      readyState: ready, networkQuiet: network.quiet,
+      networkQuietWaitMs: network.waitedMs, networkQuietReason: network.reason || null
+    };
+  } catch (cause) {
+    const error = new Error("Playwright не подтвердил готовность вкладки за " + timeoutMs + " мс. Последний адрес: " + page.url() + ". " + String(cause && cause.message || cause));
+    error.code = cause && cause.code === "EDGE_TARGET_CLOSED" ? "EDGE_TARGET_CLOSED" : "EDGE_NAVIGATION_TIMEOUT";
+    error.details = { targetId, previousUrl: previousUrl || null, expectedUrl: expectedUrl || null, lastUrl: page.url(), timeoutMs, cause: String(cause && cause.message || cause).slice(0, 300) };
+    throw error;
+  }
 }
 
-async function waitForNewBrowserTarget(expectedUrl,timeoutMs=15000) {
-  const deadline=Date.now()+timeoutMs;
-  let lastError=null;
-  while(Date.now()<deadline){
-    const tabs=await edgeTargets().catch(error=>{
-      lastError=error;
-      if(error?.code==="EDGE_CONNECTION_TIMEOUT") throw error;
+async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    const tabs = await edgeTargets().catch(error => {
+      lastError = error;
+      if (error && error.code === "EDGE_CONNECTION_TIMEOUT") throw error;
       return [];
     });
-    const target=tabs.find(item=>item.url===expectedUrl)||tabs.find(item=>{try{return new URL(item.url).origin===new URL(expectedUrl).origin;}catch{return false;}});
-    if(target)return await waitForBrowserNavigation(target.id,"about:blank",expectedUrl,Math.max(1000,deadline-Date.now()));
-    await new Promise(resolve=>setTimeout(resolve,400));
+    const target = tabs.find(item => item.url === expectedUrl) || tabs.find(item => {
+      try { return new URL(item.url).origin === new URL(expectedUrl).origin; } catch { return false; }
+    });
+    if (target) return await waitForBrowserNavigation(target.id, "about:blank", expectedUrl, Math.max(1000, deadline - Date.now()));
+    await new Promise(resolve => setTimeout(resolve, 350));
   }
-  const error=new Error("Новая вкладка Edge не появилась или не завершила загрузку. "+(lastError?String(lastError.message||lastError):""));
-  error.code="EDGE_NAVIGATION_TIMEOUT";
-  error.details={expectedUrl,timeoutMs};
+  const error = new Error("Playwright не обнаружил новую вкладку Edge или документ не завершил загрузку. " + String(lastError && lastError.message || ""));
+  error.code = "EDGE_NAVIGATION_TIMEOUT";
+  error.details = { expectedUrl, timeoutMs };
   throw error;
 }
 
 async function edgeEvaluate(target, expression) {
-  const guardedExpression = "(async()=>{try{return {__cosmosEvalOk:true,value:await (" + expression + ")}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||\"Error\",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
-  return await new Promise((resolve, reject) => {
-    const ws = new WebSocket(target.webSocketDebuggerUrl);
-    const id = 1;
-    const timer = setTimeout(async () => { try { ws.close(); } catch {} const error=new Error("Истекло время ожидания ответа Edge после 20 секунд. Состояние страницы неизвестно: команда могла успеть выполниться; не повторяй её вслепую.");error.code="EDGE_EVALUATE_TIMEOUT";error.details={targetId:target.id,url:target.url,method:"Runtime.evaluate",timeoutMs:20000,mayHaveCompleted:true,recovery:await getEdgeRecoveryContext(target.id)};reject(error); }, 20000);
-    ws.addEventListener("open", () => ws.send(JSON.stringify({
-      id, method: "Runtime.evaluate",
-      params: { expression: guardedExpression, returnByValue: true, awaitPromise: true }
-    })));
-    ws.addEventListener("message", event => {
-      let packet;
-      try { packet = JSON.parse(String(event.data)); } catch { return; }
-      if (packet.id !== id) return;
-      clearTimeout(timer);
-      ws.close();
-      if (packet.error) { const error=new Error(packet.error.message || "Ошибка DevTools.");error.code="EDGE_DEVTOOLS_ERROR";error.details={targetId:target.id,url:target.url,method:"Runtime.evaluate",devtoolsError:packet.error};return reject(error); }
-      const result = packet.result?.result;
-      if (result?.subtype === "error") return reject(new Error(result.description || "Ошибка выполнения скрипта Edge."));
-      const envelope = result?.value;
-      if (envelope && envelope.__cosmosEvalOk === false) {
-        const error = new Error("INTERNAL_ERROR: " + envelope.name + ": " + envelope.message);
-        error.code = "INTERNAL_ERROR";
-        error.details = { name: envelope.name, message: envelope.message, stack: envelope.stack, targetId: target.id, url: target.url };
-        return reject(error);
-      }
-      resolve(envelope && envelope.__cosmosEvalOk === true ? envelope.value : envelope);
-    });
-    ws.addEventListener("error", () => { clearTimeout(timer); const error=new Error("Не удалось подключиться к вкладке Edge через DevTools.");error.code="EDGE_WEBSOCKET_ERROR";error.details={targetId:target.id,url:target.url,method:"Runtime.evaluate"};reject(error); });
-  });
+  const page = getPlaywrightPage(target);
+  const guardedExpression = "(async()=>{try{return {__cosmosEvalOk:true,value:await (" + expression + ")}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||" + JSON.stringify("Error") + ",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
+  let timer;
+  try {
+    const envelope = await Promise.race([
+      page.evaluate("() => (" + guardedExpression + ")"),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const error = new Error("Истекло время ожидания Playwright после 20 секунд. Состояние страницы неизвестно: команда могла успеть выполниться; не повторяй её вслепую.");
+          error.code = "EDGE_EVALUATE_TIMEOUT";
+          error.details = { targetId: target.id, url: page.url(), method: "page.evaluate", timeoutMs: 20000, mayHaveCompleted: true };
+          reject(error);
+        }, 20000);
+      })
+    ]);
+    if (envelope && envelope.__cosmosEvalOk === false) {
+      const error = new Error("INTERNAL_ERROR: " + envelope.name + ": " + envelope.message);
+      error.code = "INTERNAL_ERROR";
+      error.details = { name: envelope.name, message: envelope.message, stack: envelope.stack, targetId: target.id, url: page.url() };
+      throw error;
+    }
+    return envelope && envelope.__cosmosEvalOk === true ? envelope.value : envelope;
+  } catch (error) {
+    if (error && error.code) throw error;
+    const wrapped = new Error("Playwright не смог выполнить действие на странице: " + String(error && error.message || error).slice(0, 400));
+    wrapped.code = "EDGE_PLAYWRIGHT_EVALUATE_ERROR";
+    wrapped.details = { targetId: target && target.id || null, url: page.url() };
+    throw wrapped;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-
-async function edgeCommand(target,method,params={}) {
-  return await new Promise((resolve,reject)=>{
-    const ws=new WebSocket(target.webSocketDebuggerUrl),id=1;
-    const timer=setTimeout(async()=>{try{ws.close();}catch{}const error=new Error("Истекло время ожидания команды Edge. Команда могла успеть выполниться; не повторяй её вслепую.");error.code="EDGE_COMMAND_TIMEOUT";error.details={targetId:target.id,url:target.url,method,timeoutMs:25000,mayHaveCompleted:true,recovery:await getEdgeRecoveryContext(target.id)};reject(error);},25000);
-    ws.addEventListener("open",()=>ws.send(JSON.stringify({id,method,params})));
-    ws.addEventListener("message",event=>{let packet;try{packet=JSON.parse(String(event.data));}catch{return;}if(packet.id!==id)return;clearTimeout(timer);ws.close();if(packet.error){const error=new Error(packet.error.message||"Ошибка DevTools.");error.code="EDGE_DEVTOOLS_ERROR";error.details={targetId:target.id,url:target.url,method,devtoolsError:packet.error};return reject(error);}resolve(packet.result||{});});
-    ws.addEventListener("error",()=>{clearTimeout(timer);const error=new Error("Не удалось подключиться к Edge через DevTools.");error.code="EDGE_WEBSOCKET_ERROR";error.details={targetId:target.id,url:target.url,method};reject(error);});
-  });
+async function edgeCommand(target, method, params = {}) {
+  const page = getPlaywrightPage(target);
+  let session = playwrightSessions.get(page);
+  try {
+    if (!session) {
+      session = await page.context().newCDPSession(page);
+      playwrightSessions.set(page, session);
+    }
+    return await session.send(method, params);
+  } catch (cause) {
+    const error = new Error("Playwright CDP Session не смог выполнить команду " + method + ": " + String(cause && cause.message || cause).slice(0, 300));
+    error.code = "EDGE_DEVTOOLS_ERROR";
+    error.details = { targetId: target && target.id || null, url: page.url(), method, cause: String(cause && cause.message || cause).slice(0, 300) };
+    throw error;
+  }
 }
-
 
 async function getBrowserSnapshot(site) {
   const target=await activeSiteTarget(site||"current");
@@ -1665,10 +1748,9 @@ async function openBrowserUrl(input) {
   if(!target)throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
   activeBrowserTargetId=target.id;
   const previousUrl=target.url||"about:blank";
-  const previousTimeOrigin=await edgeEvaluate(target,"performance.timeOrigin").catch(()=>null);
-  const navigation=await edgeCommand(target,"Page.navigate",{url:parsed.href});
-  if(navigation.errorText)throw new Error("Edge отклонил переход: "+navigation.errorText);
-  const loaded=await waitForBrowserNavigation(target.id,previousUrl,parsed.href,15000,previousTimeOrigin);
+  const page=getPlaywrightPage(target);
+  await page.goto(parsed.href,{waitUntil:"domcontentloaded",timeout:15000});
+  const loaded=await waitForBrowserNavigation(target.id,previousUrl,parsed.href,15000);
   return {success:true,url:loaded.url,title:loaded.title,readyState:loaded.readyState,message:"Ссылка открыта; Edge подтвердил готовность документа. Новая вкладка не создавалась."};
 }
 
@@ -1683,13 +1765,12 @@ async function listBrowserTabs() {
 
 async function openBrowserTab(input) {
   const targetUrl = await assertPublicBrowserUrl(input);
-  const response = await fetch("http://127.0.0.1:9222/json/new?" + encodeURIComponent(targetUrl), {
-    method: "PUT", signal: AbortSignal.timeout(10000)
-  });
-  const target = await response.json().catch(() => ({}));
-  if (!response.ok || !target.id) throw new Error("Edge не смог открыть новую вкладку: HTTP " + response.status);
-  activeBrowserTargetId = target.id;
-  const loaded=await waitForBrowserNavigation(target.id,"about:blank",targetUrl);
+  const context = await getPlaywrightContext();
+  const page = await context.newPage();
+  const id = playwrightPageId(page);
+  activeBrowserTargetId = id;
+  await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
+  const loaded=await waitForBrowserNavigation(id,"about:blank",targetUrl);
   return { success: true, id: target.id, title: loaded.title, url: loaded.url, readyState: loaded.readyState, message: "Новая вкладка открыта; готовность документа проверена." };
 }
 
@@ -1699,6 +1780,7 @@ async function switchBrowserTab(targetId) {
   const target = tabs.find(tab => tab.id === requested) || tabs[Number(requested)];
   if (!target) throw new Error("Вкладка не найдена. Сначала вызови list_browser_tabs.");
   activeBrowserTargetId = target.id;
+  await getPlaywrightPage(target).bringToFront();
   return { success: true, id: target.id, title: target.title || "", url: target.url || "", message: "Активная вкладка переключена." };
 }
 
@@ -1706,8 +1788,7 @@ async function closeBrowserTab(site, confirmed) {
   const target = await activeSiteTarget(site || "current");
   const state = await edgeEvaluate(target, "(()=>({dirty:[...document.querySelectorAll('input,textarea,select')].some(el=>{if(el.disabled||el.type==='hidden'||el.type==='password')return false;if(el.type==='checkbox'||el.type==='radio')return el.checked!==el.defaultChecked;return String(el.value||'')!==String(el.defaultValue||'')}),forms:document.forms.length}))()");
   if (state?.dirty && confirmed !== true) throw confirmationRequired("Закрытие вкладки может потерять незаполненные или изменённые данные и требует отдельного подтверждения.");
-  const response = await fetch("http://127.0.0.1:9222/json/close/" + encodeURIComponent(target.id), { signal: AbortSignal.timeout(5000) });
-  if (!response.ok) throw new Error("Edge не смог закрыть вкладку: HTTP " + response.status);
+  await getPlaywrightPage(target).close({ runBeforeUnload: false });
   const remaining = await edgeTargets().catch(() => []);
   activeBrowserTargetId = remaining[0]?.id || null;
   return { success: true, closedTargetId: target.id, activeTargetId: activeBrowserTargetId, message: "Вкладка закрыта." };
@@ -2639,7 +2720,8 @@ function normalizeGigaChatTranscript(input) {
         normalized.push({
           role: "assistant",
           content: String(message.content || ""),
-          function_call: { name: String(fn.name), arguments: normalizeGigaChatFunctionArguments(fn.arguments) }
+          function_call: { name: String(fn.name), arguments: normalizeGigaChatFunctionArguments(fn.arguments) },
+          ...(message.functions_state_id ? { functions_state_id: String(message.functions_state_id) } : {})
         });
       }
       continue;
@@ -2658,6 +2740,30 @@ function normalizeGigaChatTranscript(input) {
     normalized.push(item);
   }
   return normalized;
+}
+
+function summarizeProviderRequest(payload, body) {
+  const messages = Array.isArray(payload && payload.messages) ? payload.messages : [];
+  const stateMessages = [];
+  const functionNames = [];
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index] || {};
+    if (message.role === "assistant" && message.functions_state_id) stateMessages.push(index);
+    if (message.function_call && message.function_call.name) functionNames.push(String(message.function_call.name));
+    if (Array.isArray(message.tool_calls)) {
+      for (const call of message.tool_calls) if (call && call.function && call.function.name) functionNames.push(String(call.function.name));
+    }
+  }
+  return {
+    requestBytes: Buffer.byteLength(body, "utf8"),
+    requestSha256: crypto.createHash("sha256").update(body, "utf8").digest("hex"),
+    payloadKeys: Object.keys(payload || {}),
+    messageCount: messages.length,
+    messageRoles: messages.map(message => String(message && message.role || "unknown")),
+    functionsStateIdMessageIndexes: stateMessages,
+    functionCallNames: [...new Set(functionNames)].slice(0, 30),
+    functionDefinitionCount: Array.isArray(payload && payload.functions) ? payload.functions.length : 0
+  };
 }
 
 async function requestProvider(messages, includeFunctions) {
@@ -2680,6 +2786,18 @@ async function requestProvider(messages, includeFunctions) {
       payload.parallel_tool_calls = true;
     }
   }
+  let requestBody;
+  try {
+    requestBody = JSON.stringify(payload);
+  } catch (error) {
+    addDiagnosticLog("provider_payload_serialization_failed", {
+      provider: modelConfig.provider, model: modelConfig.model,
+      errorCode: error.name || "JSON_SERIALIZATION_ERROR",
+      message: String(error.message || error).slice(0, 400)
+    });
+    throw error;
+  }
+  const requestDiagnostics = summarizeProviderRequest(payload, requestBody);
   const startedAt=Date.now();
   let response;
   for(let authAttempt=0;authAttempt<2;authAttempt++){
@@ -2689,11 +2807,11 @@ async function requestProvider(messages, includeFunctions) {
     }
     try {
       response=await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
-        method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(90000)
+        method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(90000)
       });
     } catch(error) {
       const causeInfo=getErrorCauseChain(error);
-      addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",nativeCode:causeInfo.nativeCode,errorChain:causeInfo.chain,httpStatus:null,requestId:null,contentType:null,responseReceived:false,message:String(error.message||error).slice(0,500)});
+      addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",nativeCode:causeInfo.nativeCode,errorChain:causeInfo.chain,httpStatus:null,requestId:null,contentType:null,responseReceived:false,...requestDiagnostics,message:String(error.message||error).slice(0,500)});
       throw error;
     }
     if(modelConfig.provider!=="gigachat"||response.status!==401||authAttempt===1)break;
@@ -2703,12 +2821,12 @@ async function requestProvider(messages, includeFunctions) {
   const rawBody=await response.text();
   let data={};
   try{data=rawBody?JSON.parse(rawBody):{};}catch{
-    addDiagnosticLog("provider_response_invalid",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:Number.isFinite(response.status)?response.status:null,requestId:response.headers.get("x-request-id")||response.headers.get("x-correlation-id")||response.headers.get("request-id")||null,contentType:response.headers.get("content-type")||"",bodyBytes:Buffer.byteLength(rawBody,"utf8"),responseReceived:true,responseError:imageResponseErrorDetails(rawBody)});
+    addDiagnosticLog("provider_response_invalid",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:Number.isFinite(response.status)?response.status:null,requestId:response.headers.get("x-request-id")||response.headers.get("x-correlation-id")||response.headers.get("request-id")||null,contentType:response.headers.get("content-type")||"",bodyBytes:Buffer.byteLength(rawBody,"utf8"),responseReceived:true,...requestDiagnostics,responseError:imageResponseErrorDetails(rawBody)});
     throw new Error("Провайдер вернул некорректный JSON (HTTP "+response.status+").");
   }
   if(!response.ok) {
     const details=imageResponseErrorDetails(rawBody);
-    addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:Number.isFinite(response.status)?response.status:null,requestId:response.headers.get("x-request-id")||response.headers.get("x-correlation-id")||response.headers.get("request-id")||null,contentType:response.headers.get("content-type")||"",bodyBytes:Buffer.byteLength(rawBody,"utf8"),responseReceived:true,durationMs:Date.now()-startedAt,...details});
+    addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_response",httpStatus:Number.isFinite(response.status)?response.status:null,requestId:response.headers.get("x-request-id")||response.headers.get("x-correlation-id")||response.headers.get("request-id")||null,contentType:response.headers.get("content-type")||"",bodyBytes:Buffer.byteLength(rawBody,"utf8"),responseReceived:true,durationMs:Date.now()-startedAt,...requestDiagnostics,...details});
     throw new Error(details.message||("Провайдер вернул HTTP "+response.status));
   }
   if(modelConfig.provider==="gigachat"){

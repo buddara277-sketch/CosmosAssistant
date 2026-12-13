@@ -909,3 +909,58 @@ test("GigaChat transcript rejects malformed function arguments before sending a 
  const fn=vm.runInNewContext("(" + extractFunction("normalizeGigaChatTranscript") + ")",{Array,Map,String,JSON,normalizeGigaChatFunctionArguments:argumentNormalizer});
  assert.throws(()=>fn([{role:"assistant",function_call:{name:"open_website",arguments:"{bad json"}}]),/некорректные JSON-аргументы/);
 });
+
+
+test("GigaChat modern tool_calls preserve functions_state_id on each normalized assistant function message",()=>{
+ const argumentNormalizer=vm.runInNewContext("(" + extractFunction("normalizeGigaChatFunctionArguments") + ")",{JSON});
+ const fn=vm.runInNewContext("(" + extractFunction("normalizeGigaChatTranscript") + ")",{Array,Map,String,JSON,normalizeGigaChatFunctionArguments:argumentNormalizer});
+ const result=fn([
+  {role:"assistant",content:"",functions_state_id:"fs-state-123",tool_calls:[
+   {id:"call-a",type:"function",function:{name:"open_website",arguments:"{\"url\":\"https://vk.ru\"}"}},
+   {id:"call-b",type:"function",function:{name:"read_page",arguments:"{}"}}
+  ]},
+  {role:"tool",tool_call_id:"call-a",content:"{\"ok\":true}"},
+  {role:"tool",tool_call_id:"call-b",content:"{\"ok\":true}"}
+ ]);
+ assert.equal(result[0].functions_state_id,"fs-state-123");
+ assert.equal(result[1].functions_state_id,"fs-state-123");
+ assert.deepEqual(result.slice(2).map(item=>item.role),["function","function"]);
+});
+
+test("GigaChat request diagnostics contain structural metadata but never prompt or API key content",()=>{
+ const fn=vm.runInNewContext("(" + extractFunction("summarizeProviderRequest") + ")",{
+  Buffer,crypto:require("node:crypto"),Object,Array,String
+ });
+ const payload={model:"GigaChat-3-Ultra",messages:[
+  {role:"system",content:"private prompt"},
+  {role:"assistant",content:"",functions_state_id:"opaque-id",function_call:{name:"open_website",arguments:{url:"https://vk.ru"}}},
+  {role:"function",name:"open_website",content:"private tool result"}
+ ],functions:[{name:"open_website"}]};
+ const body=JSON.stringify(payload);
+ const diagnostic=fn(payload,body);
+ assert.equal(diagnostic.messageCount,3);
+ assert.deepEqual(JSON.parse(JSON.stringify(diagnostic.functionsStateIdMessageIndexes)),[1]);
+ assert.deepEqual(JSON.parse(JSON.stringify(diagnostic.functionCallNames)),["open_website"]);
+ assert.equal(JSON.stringify(diagnostic).includes("private prompt"),false);
+ assert.equal(JSON.stringify(diagnostic).includes("opaque-id"),false);
+ assert.equal(diagnostic.requestBytes,Buffer.byteLength(body,"utf8"));
+ assert.equal(diagnostic.requestSha256.length,64);
+});
+
+test("browser driver uses Playwright for Edge attachment, page navigation and evaluation",()=>{
+ const targets=extractFunction("edgeTargets",true);
+ const evaluate=extractFunction("edgeEvaluate",true);
+ const command=extractFunction("edgeCommand",true);
+ const wait=extractFunction("waitForBrowserNavigation",true);
+ assert.match(targets,/getPlaywrightContext/);
+ assert.doesNotMatch(targets,/fetch\(["']http:\/\/127\.0\.0\.1:9222\/json\/list/);
+ assert.match(evaluate,/page\.evaluate/);
+ assert.doesNotMatch(evaluate,/new WebSocket/);
+ assert.match(command,/newCDPSession/);
+ assert.doesNotMatch(command,/new WebSocket/);
+ assert.match(wait,/page\.waitForLoadState\(["']domcontentloaded/);
+ assert.match(source,/chromium\.connectOverCDP\(["']http:\/\/127\.0\.0\.1:9222/);
+ assert.match(source,/page\.goto\(targetUrl, \{ waitUntil: "domcontentloaded"/);
+ assert.match(source,/context\.newPage\(\)/);
+ assert.match(source,/bringToFront\(\)/);
+});
