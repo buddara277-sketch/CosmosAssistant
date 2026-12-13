@@ -2589,6 +2589,52 @@ function normalizeTokenUsage(source) {
   return {prompt_tokens:prompt,completion_tokens:completion,total_tokens:reportedTotal||prompt+completion};
 }
 
+function normalizeGigaChatTranscript(input) {
+  const source = Array.isArray(input) ? input : [];
+  const functionNames = new Map();
+  for (const message of source) {
+    if (message && message.role === "assistant" && Array.isArray(message.tool_calls)) {
+      for (const call of message.tool_calls) {
+        if (call && call.id && call.function && call.function.name) functionNames.set(call.id, call.function.name);
+      }
+    }
+  }
+  const normalized = [];
+  for (const message of source) {
+    if (!message || typeof message !== "object") continue;
+    if (message.role === "tool") {
+      const name = functionNames.get(message.tool_call_id) || message.name || "unknown_function";
+      normalized.push({ role: "function", name: String(name), content: String(message.content || "") });
+      continue;
+    }
+    if (message.role === "assistant" && Array.isArray(message.tool_calls)) {
+      for (const call of message.tool_calls) {
+        const fn = call && call.function;
+        if (!fn || !fn.name) continue;
+        normalized.push({
+          role: "assistant",
+          content: String(message.content || ""),
+          function_call: { name: String(fn.name), arguments: typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments || {}) }
+        });
+      }
+      continue;
+    }
+    if (!["system", "user", "assistant", "function"].includes(message.role)) continue;
+    const item = { role: message.role };
+    if (message.content != null) item.content = String(message.content);
+    if (message.role === "function" && message.name) item.name = String(message.name);
+    if (message.role === "assistant" && message.function_call) {
+      item.function_call = {
+        name: String(message.function_call.name || ""),
+        arguments: typeof message.function_call.arguments === "string" ? message.function_call.arguments : JSON.stringify(message.function_call.arguments || {})
+      };
+    }
+    if (message.role === "assistant" && message.functions_state_id) item.functions_state_id = message.functions_state_id;
+    normalized.push(item);
+  }
+  return normalized;
+}
+
 async function requestProvider(messages, includeFunctions) {
   let authorization;
   try{authorization=await providerAuthorization(modelConfig.provider);}catch(error){
@@ -2597,7 +2643,7 @@ async function requestProvider(messages, includeFunctions) {
   }
   const headers = { Authorization: authorization, "Content-Type": "application/json" };
   if (modelConfig.provider === "gigachat") headers["User-Agent"] = "CosmosAssistant/0.3";
-  const payload = { model: modelConfig.model, messages, temperature: 0.3, stream: false };
+  const providerMessages = modelConfig.provider === "gigachat" ? normalizeGigaChatTranscript(messages) : messages;\n  const payload = { model: modelConfig.model, messages: providerMessages, temperature: 0.3, stream: false };
   if (includeFunctions) {
     if (modelConfig.provider === "gigachat") {
       payload.functions = [{ name: "text2image" }, ...LOCAL_FUNCTIONS];
