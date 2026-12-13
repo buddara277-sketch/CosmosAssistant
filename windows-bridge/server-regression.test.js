@@ -609,7 +609,7 @@ test("provider built-in text2image does not inflate local tool or file-operation
  const start=source.indexOf("async function buildServerSummary");
  const end=source.indexOf("function appendToolResult",start);
  const summary=source.slice(start,end);
- assert.match(summary,/const fileActions=actions\.filter\(a=>\["create_or_edit_document","create_presentation","create_spreadsheet","write_project_file","show_text_in_notepad","save_generated_image"\]\.includes\(a\.name\)\)/);
+ assert.match(summary,/const fileActions=actions\.filter\(a=>\["create_or_edit_document","create_presentation","create_spreadsheet","write_project_file","show_text_in_notepad","save_generated_image","list_directory","read_pc_document","read_text_file","search_pc_files","search_pc_folders","open_file","open_folder"\]\.includes\(a\.name\)\)/);
  assert.doesNotMatch(summary,/fileActions=actions\.filter\([^;]*text2image/);
  assert.match(summary,/images:\{generated:imageItems\.filter/);
 });
