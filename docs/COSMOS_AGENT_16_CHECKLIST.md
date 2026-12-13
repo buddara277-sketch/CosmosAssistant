@@ -193,3 +193,12 @@
 - **Исправление внесено:** `const pages = await context.pages();`.
 - **Регрессия добавлена:** отдельный тест подменяет `context.pages()` асинхронной функцией, которая возвращает Promise с массивом вкладок, и проверяет, что `edgeTargets()` дожидается результата и возвращает вкладку.
 - **Статус:** код исправлен в ветке `cosmos-agent-0.8-edge-fix`; автоматический CI и живой Windows/Edge E2E ещё не подтверждены. Пункт нельзя считать закрытым до проверки на Windows.
+
+
+### Дополнительная защита Edge retry — 13.12.2026
+
+- Исправлена политика повторов в `edgeTargets()`: программные ошибки (включая `TypeError: pages is not iterable`), отсутствие/некорректность DevTools endpoint, отсутствие Puppeteer и отсутствие browser context больше не запускают бессмысленные повторные попытки.
+- Повтор разрешён только для временных ошибок соединения: `EDGE_CONNECTION_FAILED`, `EDGE_CONNECTION_TIMEOUT`, `ECONNRESET`, `ECONNREFUSED`, `ETIMEDOUT`, `EPIPE`, `EHOSTUNREACH`, `ENETUNREACH`, `ERR_SOCKET_CLOSED` и явно распознаваемых WebSocket/connection timeout/reset.
+- Добавлены регрессии на отказ повторять TypeError и на классификацию временной ошибки соединения.
+- Обновлён workflow: для PR в `cosmos-agent-0.8` запускаются установка зависимостей, проверка JS/inline scripts, полный `npm test` и Windows Office script check. Ранее workflow для этой ветки выполнял только syntax checks, поэтому новый полный тестовый прогон обязателен.
+- Статус до завершения CI: ожидает полного автоматического прогона; реальная проверка Edge остаётся Windows E2E.
