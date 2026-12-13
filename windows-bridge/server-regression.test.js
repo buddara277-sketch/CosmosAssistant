@@ -1186,6 +1186,21 @@ test("natural image-edit requests with an existing chat image route to image edi
  assert.match(source,/поуютнее\|уютнее\|красивее\|лежак\|шезлонг/);
  assert.match(source,/api\.openai\.com\/v1\/images\/edits/);
 });
+test("journal token totals remain numeric when sensitive diagnostic fields are masked",()=>{
+ const match=html.match(/function summarizeJournalUsage\(entries\)\s*\{[\s\S]*?\n\}/);
+ assert.ok(match,"journal usage summary helper exists");
+ const fn=vm.runInNewContext("("+match[0]+")");
+ const result=fn([
+  {type:"model_final_usage",promptTokens:"[скрыто]",completionTokens:"[скрыто]",totalTokens:"[скрыто]",usage:{prompt_tokens:120,completion_tokens:30,total_tokens:150}},
+  {type:"model_usage",promptTokens:10,completionTokens:5,totalTokens:15},
+  {type:"diagnostic",promptTokens:999,completionTokens:999,totalTokens:1998}
+ ]);
+ assert.deepEqual(JSON.parse(JSON.stringify(result)),{prompt:130,completion:35,total:165});
+ assert.equal(typeof result.prompt,"number");
+ assert.equal(typeof result.completion,"number");
+ assert.equal(typeof result.total,"number");
+});
+
 test("GigaChat image-edit requests without a separate OpenAI key fail with an explicit instruction",()=>{
  const start=source.indexOf('if (req.method === "POST" && url.pathname === "/api/assistant/vision")');
  assert.notEqual(start,-1);
