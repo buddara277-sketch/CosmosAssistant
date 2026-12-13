@@ -918,6 +918,48 @@ async function resolveEdgeRecoveryProfileDir(fsImpl=fs) {
   return candidates[0]?.path||stableDir;
 }
 
+
+function normalizeEdgeProfilePath(value) {
+  return path.resolve(String(value || "")).replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
+}
+
+function findEdgeProcessesUsingProfile(processes, userDataDir, defaultUserDataDir = EDGE_USER_DATA_DIR) {
+  const requested = normalizeEdgeProfilePath(userDataDir);
+  const defaultDir = normalizeEdgeProfilePath(defaultUserDataDir);
+  return (Array.isArray(processes) ? processes : []).filter(item => {
+    const commandLine = String(item?.CommandLine || item?.commandLine || "");
+    if (!commandLine || /(?:^|\s)--type=/i.test(commandLine)) return false;
+    const normalizedCommand = commandLine.replace(/[\\/]+/g, "\\").toLowerCase();
+    const explicitProfile = normalizedCommand.includes("--user-data-dir=" + requested);
+    const implicitDefaultProfile = requested === defaultDir && !/--user-data-dir(?:=|\s)/i.test(commandLine);
+    return explicitProfile || implicitDefaultProfile;
+  });
+}
+
+function getRunningEdgeProcesses() {
+  if (process.platform !== "win32") return [];
+  const script = "$ErrorActionPreference='Stop'; $items=Get-CimInstance Win32_Process -Filter \\"name='msedge.exe'\\" | Select-Object ProcessId,CommandLine; if($null -eq $items){'[]'}else{@($items) | ConvertTo-Json -Compress}";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8", timeout: 10000, windowsHide: true, maxBuffer: 1024 * 1024
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    const error = new Error(String(result.stderr || "Не удалось проверить запущенные процессы Edge.").trim().slice(0, 500));
+    error.code = "EDGE_PROCESS_CHECK_FAILED";
+    throw error;
+  }
+  const output = String(result.stdout || "").trim();
+  if (!output) return [];
+  let parsed;
+  try { parsed = JSON.parse(output); }
+  catch {
+    const error = new Error("Не удалось разобрать список процессов Edge; запуск второго окна отменён.");
+    error.code = "EDGE_PROCESS_CHECK_FAILED";
+    throw error;
+  }
+  return Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+}
+
 async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
   const targetUrl = await assertPublicBrowserUrl(input);
@@ -966,6 +1008,42 @@ async function openBrowserSite(input) {
       wrapped.details = { stage: "existing_session", duplicateLaunchPrevented: true, recovery, cause: String(error.message || error).slice(0, 500) };
       throw wrapped;
     }
+  }
+
+  // If the selected user profile is already owned by a normal Edge process without CDP,
+  // launching msedge.exe again only forwards the URL to that process. A Recovery launch then
+  // creates a second window/profile. Fail closed instead of opening a duplicate browser.
+  let runningEdgeProcesses;
+  try {
+    runningEdgeProcesses = getRunningEdgeProcesses();
+  } catch (error) {
+    if (browserProfileSelection.mode === "user") {
+      addDiagnosticLog("edge_process_check_failed", {
+        code: error.code || null, message: error.message || String(error),
+        duplicateLaunchPrevented: true
+      });
+      const wrapped = new Error(
+        "Не удалось безопасно проверить, занят ли выбранный профиль Edge. Чтобы не создавать второе окно и не затрагивать авторизацию, запуск отменён. Закрой Edge обычным способом и повтори команду."
+      );
+      wrapped.code = "EDGE_PROCESS_CHECK_FAILED";
+      wrapped.details = { duplicateLaunchPrevented: true, cause: String(error.message || error).slice(0, 400) };
+      throw wrapped;
+    }
+    runningEdgeProcesses = [];
+  }
+  const profileOwners = findEdgeProcessesUsingProfile(runningEdgeProcesses, primaryConfig.userDataDir);
+  if (browserProfileSelection.mode === "user" && profileOwners.length) {
+    const processIds = profileOwners.map(item => Number(item.ProcessId || item.processId)).filter(Number.isFinite);
+    addDiagnosticLog("edge_profile_busy_without_cdp", {
+      profileMode: browserProfileSelection.mode, profileDirectory: primaryConfig.profileDirectory,
+      processIds, debuggingPort: 9222, duplicateLaunchPrevented: true
+    });
+    const error = new Error(
+      "Выбранный профиль Edge уже открыт обычным браузером, но CDP (порт 9222) недоступен. Второе окно и резервный профиль не запускались, чтобы сохранить текущую авторизованную сессию. Закрой все окна Edge обычным способом (не через диспетчер задач), затем повтори команду: CosmosAssistant запустит тот же профиль с CDP."
+    );
+    error.code = "EDGE_PROFILE_IN_USE_WITHOUT_CDP";
+    error.details = { processIds, profileDirectory: primaryConfig.profileDirectory, debuggingPort: 9222, duplicateLaunchPrevented: true };
+    throw error;
   }
 
   const edge = findEdgeExecutable();
