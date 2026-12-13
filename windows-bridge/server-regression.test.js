@@ -87,6 +87,71 @@ test("research transcript compaction never starts with orphan tool results",()=>
   assert.notEqual(result[1]?.role,"tool");
   assert.ok(result.length<=4);
 });
+test("Cosmos attach auto-launches a fresh isolated profile only when no process owns it",async()=>{
+ const fn=vm.runInNewContext("("+extractFunction("launchCosmosEdgeForAttach",true)+")",{
+  process:{platform:"win32"},path,
+  addDiagnosticLog:()=>{},activeEdgeUserDataDir:null,BROWSER_PROFILE_DIR:"C:\\Cosmos\\EdgeProfile"
+ });
+ const browser={id:"browser"};
+ let launchArgs=null,connectedEndpoint=null;
+ const result=await fn({connect:async()=>browser},{
+  profileMode:"cosmos",platform:"win32",userDataDir:"C:\\Cosmos\\EdgeProfile",
+  getRunningEdgeProcesses:()=>[],
+  findEdgeProcessesUsingProfile:()=>[],
+  edgeExecutable:"msedge.exe",
+  launchDetached:async(_exe,args)=>{launchArgs=args;return {pid:4321};},
+  readEdgeDevToolsEndpoint:async()=>({port:9333,wsEndpoint:"ws://127.0.0.1:9333/devtools/browser/test"}),
+  isLocalTcpPortListening:async port=>port===9333,
+  connect:async endpoint=>{connectedEndpoint=endpoint;return browser;},
+  timeoutMs:100,now:()=>0,sleep:async()=>{}
+ });
+ assert.equal(result.browser,browser);
+ assert.equal(result.endpoint.port,9333);
+ assert.equal(result.endpointSource,"cosmos-auto-attach");
+ assert.ok(launchArgs.includes("--remote-debugging-port=0"));
+ assert.ok(launchArgs.includes("--user-data-dir=C:\\Cosmos\\EdgeProfile"));
+ assert.equal(connectedEndpoint.port,9333);
+});
+
+test("Cosmos attach never launches a duplicate when the isolated profile has a live owner",async()=>{
+ const fn=vm.runInNewContext("("+extractFunction("launchCosmosEdgeForAttach",true)+")",{
+  process:{platform:"win32"},path,addDiagnosticLog:()=>{},activeEdgeUserDataDir:null,
+  BROWSER_PROFILE_DIR:"C:\\Cosmos\\EdgeProfile"
+ });
+ let launched=false;
+ await assert.rejects(fn({},{
+  profileMode:"cosmos",platform:"win32",userDataDir:"C:\\Cosmos\\EdgeProfile",
+  getRunningEdgeProcesses:()=>[{ProcessId:77}],
+  findEdgeProcessesUsingProfile:processes=>processes,
+  edgeExecutable:"msedge.exe",launchDetached:async()=>{launched=true;return {pid:1};},
+  timeoutMs:100
+ }),error=>error.code==="EDGE_COSMOS_PROFILE_IN_USE");
+ assert.equal(launched,false);
+});
+
+test("Cosmos auto-attach is disabled for a selected personal Edge profile",async()=>{
+ const fn=vm.runInNewContext("("+extractFunction("launchCosmosEdgeForAttach",true)+")",{
+  process:{platform:"win32"},path,addDiagnosticLog:()=>{},activeEdgeUserDataDir:null,
+  BROWSER_PROFILE_DIR:"C:\\Cosmos\\EdgeProfile"
+ });
+ const result=await fn({}, {profileMode:"user"});
+ assert.equal(result,null);
+});
+
+test("getPuppeteerContext invokes the isolated auto-launch fallback only in Cosmos mode",()=>{
+ const block=extractFunction("getPuppeteerContext",true);
+ assert.match(block,/if \(!browser && browserProfileSelection\.mode === "cosmos"\)/);
+ assert.match(block,/launchCosmosEdgeForAttach\(puppeteer\)/);
+ assert.match(source,/--remote-debugging-port=0/);
+});
+
+test("Edge profile tool description and launch recovery text do not contradict the no-close policy",()=>{
+ assert.match(source,/Bridge не закрывает обычные окна; для управления уже открытым пользовательским профилем требуется включённая удалённая отладка/);
+ assert.doesNotMatch(source,/обычные окна Edge должны быть закрыты/i);
+ assert.doesNotMatch(source,/Порт 9222 не слушается/);
+ assert.match(source,/включать её вручную через edge:\/\/inspect не требуется/);
+});
+
 test("Edge profile detection finds an already-running default profile and ignores child processes",()=>{
  const normalize=vm.runInNewContext("("+extractFunction("normalizeEdgeProfilePath")+")",{path});
  const find=vm.runInNewContext("("+extractFunction("findEdgeProcessesUsingProfile")+")",{
@@ -595,20 +660,61 @@ test("model transport failure skips a second finalization request",()=>{
  assert.ok(turn.indexOf("if(state.modelRequestFailed)")<turn.indexOf("const finalTranscript = compactTranscript"));
 });
 
-test("GigaChat provider retries only transient connection failures once",()=>{
+test("GigaChat provider retries only transient connection failures",()=>{
  const fn=vm.runInNewContext("("+extractFunction("isRetryableProviderConnectionError")+")",{
   getErrorCauseChain:error=>({nativeCode:error.nativeCode||error.code||error.cause?.code||null})
  });
  assert.equal(fn({nativeCode:"UND_ERR_CONNECT_TIMEOUT"}),true);
+ assert.equal(fn({code:"UND_ERR_SOCKET"}),true);
  assert.equal(fn({code:"ETIMEDOUT"}),true);
  assert.equal(fn({code:"ECONNRESET"}),true);
- assert.equal(fn({code:"EAI_AGAIN"}),true);
  assert.equal(fn({code:"ECONNREFUSED"}),false);
  assert.equal(fn({code:"ENOTFOUND"}),false);
+ assert.equal(fn({code:"EAI_AGAIN"}),false);
  const request=source.slice(source.indexOf("async function requestProvider"),source.indexOf("function normalizeTranscript"));
- assert.match(request,/networkAttempt===0&&isRetryableProviderConnectionError\(error\)/);
- assert.match(request,/provider_network_retry/);
- assert.match(request,/maxAttempts:2/);
+ assert.match(request,/fetchWithNetworkRetry\(/);
+ assert.doesNotMatch(request,/networkAttempt/);
+ assert.match(source,/new Agent\(\{ connect: \{ timeout: 30_000 \} \}\)/);
+ assert.match(source,/waitMs = 2500/);
+});
+
+test("fetchWithNetworkRetry retries a connect timeout once with the Undici dispatcher",async()=>{
+ const logs=[],waits=[],calls=[];
+ const fn=vm.runInNewContext("("+extractFunction("fetchWithNetworkRetry",true)+")",{
+  getErrorCauseChain:error=>({nativeCode:error.cause?.code||error.code||null,chain:[]}),
+  isRetryableProviderConnectionError:error=>["UND_ERR_CONNECT_TIMEOUT","UND_ERR_SOCKET","ECONNRESET","ETIMEDOUT"].includes(error.cause?.code||error.code),
+  addDiagnosticLog:(event,data)=>logs.push({event,data}),
+  modelConfig:{provider:"gigachat",model:"GigaChat-3-Ultra"}
+ });
+ const dispatcher={id:"test-agent"};
+ let attempts=0;
+ const response={ok:true,status:200};
+ const result=await fn("https://api.giga.chat/chat/completions",{method:"POST"},1,async(url,options)=>{
+  calls.push({url,options});
+  attempts++;
+  if(attempts===1)throw Object.assign(new TypeError("fetch failed"),{cause:{code:"UND_ERR_CONNECT_TIMEOUT"}});
+  return response;
+ },()=>dispatcher,async ms=>waits.push(ms));
+ assert.equal(result,response);
+ assert.equal(attempts,2);
+ assert.equal(calls[0].options.dispatcher,dispatcher);
+ assert.equal(calls[1].options.dispatcher,dispatcher);
+ assert.deepEqual(waits,[2500]);
+ assert.equal(logs.length,1);
+ assert.equal(logs[0].event,"provider_network_retry");
+ assert.equal(logs[0].data.maxAttempts,2);
+});
+
+test("fetchWithNetworkRetry does not retry non-connection errors",async()=>{
+ let attempts=0;
+ const fn=vm.runInNewContext("("+extractFunction("fetchWithNetworkRetry",true)+")",{
+  getErrorCauseChain:error=>({nativeCode:error.code||null,chain:[]}),
+  isRetryableProviderConnectionError:error=>error.code==="UND_ERR_CONNECT_TIMEOUT",
+  addDiagnosticLog:()=>{},
+  modelConfig:{provider:"gigachat",model:"test"}
+ });
+ await assert.rejects(fn("https://api.giga.chat",{method:"POST"},1,async()=>{attempts++;throw Object.assign(new Error("bad request"),{code:"ERR_INVALID_ARG_TYPE"});},()=>({}),async()=>{}),/bad request/);
+ assert.equal(attempts,1);
 });
 
 test("network failures have stable DNS, timeout, connection and HTTP classifications",()=>{
