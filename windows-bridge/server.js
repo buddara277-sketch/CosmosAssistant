@@ -94,13 +94,13 @@ let imageEditApiKey = "";
 let gigaAccessToken = "";
 let gigaAccessTokenExpiresAt = 0;
 let activeBrowserTargetId = null;
-let playwrightChromium = null;
-let playwrightBrowser = null;
-let playwrightContext = null;
-let playwrightConnectPromise = null;
-const playwrightPageIds = new WeakMap();
-const playwrightPageById = new Map();
-const playwrightSessions = new WeakMap();
+let puppeteerChromium = null;
+let puppeteerBrowser = null;
+let puppeteerContext = null;
+let puppeteerConnectPromise = null;
+const puppeteerPageIds = new WeakMap();
+const puppeteerPageById = new Map();
+const puppeteerSessions = new WeakMap();
 let latestGeneratedImageNames = [];
 const browserSnapshots = new Map();
 
@@ -974,7 +974,7 @@ async function openBrowserSite(input) {
     }) || pages[0];
     activeBrowserTargetId = target.id;
     const previousUrl = target.url || "about:blank";
-    const page = getPlaywrightPage(target);
+    const page = getPuppeteerPage(target);
     await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
     const loaded = await waitForBrowserNavigation(target.id, previousUrl, targetUrl, 15000);
     addDiagnosticLog("edge_existing_target_navigation_confirmed", {
@@ -1158,12 +1158,30 @@ async function openBrowserSite(input) {
   }
 }
 async function getEdgeRecoveryContext(targetId,fetchImpl=fetch) {
+  const safeUrl=value=>{try{const url=new URL(value);return url.origin+url.pathname;}catch{return "";}};
+  if(puppeteerBrowser&&puppeteerContext){
+    try{
+      const pages=(await puppeteerBrowser.pages()).filter(page=>page&&!page.isClosed()).slice(0,20);
+      const tabs=[];
+      for(const page of pages){
+        const id=puppeteerPageId(page);
+        tabs.push({id,title:String(await page.title().catch(()=>"")).slice(0,160),url:safeUrl(page.url())});
+      }
+      return {
+        cdpReachable:true,targetId,targetStillOpen:tabs.some(item=>item.id===targetId),
+        activeTargetId:activeBrowserTargetId||null,tabs
+      };
+    }catch(error){
+      return {cdpReachable:false,targetId,targetStillOpen:false,tabs:[],error:String(error&&error.message||error).slice(0,300)};
+    }
+  }
+  // Older Edge builds may still expose the legacy HTTP discovery endpoint.
+  // Newer Edge remote debugging exposes the browser WebSocket via DevToolsActivePort instead.
   try {
     const response=await fetchImpl("http://127.0.0.1:9222/json/list",{signal:AbortSignal.timeout(3000)});
     if(!response.ok) return {cdpReachable:false,httpStatus:response.status,targetId,targetStillOpen:false,tabs:[]};
     const targets=await response.json();
     const pages=(Array.isArray(targets)?targets:[]).filter(item=>item&&item.type==="page").slice(0,20);
-    const safeUrl=value=>{try{const url=new URL(value);return url.origin+url.pathname;}catch{return "";}};
     return {
       cdpReachable:true,targetId,targetStillOpen:pages.some(item=>item.id===targetId),
       activeTargetId:activeBrowserTargetId||null,
@@ -1174,81 +1192,115 @@ async function getEdgeRecoveryContext(targetId,fetchImpl=fetch) {
   }
 }
 
-async function loadPlaywrightChromium() {
-  if (playwrightChromium) return playwrightChromium;
+async function loadPuppeteerCore() {
+  if (puppeteerChromium) return puppeteerChromium;
   try {
-    const playwright = require("playwright-core");
-    if (!playwright || !playwright.chromium) throw new Error("Пакет playwright-core не экспортирует chromium.");
-    playwrightChromium = playwright.chromium;
-    return playwrightChromium;
+    const puppeteer = require("puppeteer-core");
+    if (!puppeteer || typeof puppeteer.connect !== "function") throw new Error("Пакет puppeteer-core не экспортирует connect().");
+    puppeteerChromium = puppeteer;
+    return puppeteerChromium;
   } catch (error) {
-    const wrapped = new Error("Для управления Edge нужен Playwright. Запусти start.bat: он установит зависимость playwright-core.");
-    wrapped.code = "PLAYWRIGHT_NOT_INSTALLED";
+    const wrapped = new Error("Для управления Edge нужен Puppeteer Core. Запусти start.bat: он установит зависимость puppeteer-core.");
+    wrapped.code = "PUPPETEER_NOT_INSTALLED";
     wrapped.details = { cause: String(error && error.message || error).slice(0, 300) };
     throw wrapped;
   }
 }
 
-async function getPlaywrightContext() {
-  if (playwrightBrowser && playwrightBrowser.isConnected() && playwrightContext) return playwrightContext;
-  if (playwrightConnectPromise) return await playwrightConnectPromise;
-  playwrightConnectPromise = (async () => {
-    const chromium = await loadPlaywrightChromium();
+async function readEdgeDevToolsEndpoint(userDataDir, fsImpl = fs) {
+  const filePath = path.join(userDataDir, "DevToolsActivePort");
+  let raw;
+  try {
+    raw = await fsImpl.promises.readFile(filePath, "utf8");
+  } catch (cause) {
+    const error = new Error("Edge не предоставил файл DevToolsActivePort. Включи Remote debugging в edge://inspect или запусти выбранный профиль с CDP.");
+    error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
+    error.details = { filePath, cause: String(cause && cause.message || cause).slice(0, 240) };
+    throw error;
+  }
+  const lines = String(raw).trim().split(/\\r?\\n/);
+  const port = Number(lines[0]);
+  const websocketPath = String(lines[1] || "").trim();
+  if (port !== 9222 || !/^\\/devtools\\/browser\\/[A-Za-z0-9_-]+$/.test(websocketPath)) {
+    const error = new Error("Файл DevToolsActivePort содержит недопустимый порт или WebSocket-путь. Разрешён только локальный порт 9222.");
+    error.code = "EDGE_DEVTOOLS_ENDPOINT_INVALID";
+    error.details = { filePath, port: Number.isFinite(port) ? port : null, websocketPath: websocketPath.slice(0, 160) };
+    throw error;
+  }
+  return { port, websocketPath, filePath, wsEndpoint: "ws://127.0.0.1:" + port + websocketPath };
+}
+
+async function getPuppeteerContext() {
+  if (puppeteerBrowser && puppeteerContext) return puppeteerContext;
+  if (puppeteerConnectPromise) return await puppeteerConnectPromise;
+  puppeteerConnectPromise = (async () => {
+    const puppeteer = await loadPuppeteerCore();
     let browser;
+    let endpoint;
     try {
-      browser = await chromium.connectOverCDP("http://127.0.0.1:9222", { timeout: 7000 });
+      endpoint = await readEdgeDevToolsEndpoint(currentEdgeLaunchConfig().userDataDir);
+      browser = await puppeteer.connect({
+        browserWSEndpoint: endpoint.wsEndpoint,
+        timeout: 7000,
+        protocolTimeout: 15000
+      });
     } catch (error) {
-      const wrapped = new Error("Playwright не смог подключиться к существующей сессии Edge на 127.0.0.1:9222: " + String(error && error.message || error).slice(0, 300));
+      const wrapped = new Error("Puppeteer не смог подключиться к существующей сессии Edge через DevToolsActivePort: " + String(error && error.message || error).slice(0, 300));
       wrapped.code = "EDGE_CONNECTION_TIMEOUT";
       wrapped.cause = error;
-      wrapped.details = { endpoint: "127.0.0.1:9222", cause: String(error && error.message || error).slice(0, 300) };
+      wrapped.details = {
+        endpoint: endpoint ? endpoint.wsEndpoint.replace(/\\/devtools\\/browser\\/.+$/, "/devtools/browser/[скрыто]") : "127.0.0.1:9222",
+        endpointFile: endpoint && endpoint.filePath || error.details && error.details.filePath || null,
+        cause: String(error && error.message || error).slice(0, 300)
+      };
       throw wrapped;
     }
-    const contexts = browser.contexts();
+    const contexts = browser.browserContexts();
     if (!contexts.length) {
-      await browser.close().catch(() => {});
-      const error = new Error("Edge подключён, но Playwright не обнаружил браузерный контекст.");
+      browser.disconnect();
+      const error = new Error("Edge подключён, но Puppeteer не обнаружил браузерный контекст.");
       error.code = "EDGE_CONTEXT_UNAVAILABLE";
       throw error;
     }
-    playwrightBrowser = browser;
-    playwrightContext = contexts[0];
+    puppeteerBrowser = browser;
+    puppeteerContext = contexts[0];
     browser.on("disconnected", () => {
-      if (playwrightBrowser === browser) {
-        playwrightBrowser = null;
-        playwrightContext = null;
-        playwrightConnectPromise = null;
-        playwrightPageById.clear();
+      if (puppeteerBrowser === browser) {
+        puppeteerBrowser = null;
+        puppeteerContext = null;
+        puppeteerConnectPromise = null;
+        puppeteerPageById.clear();
+        puppeteerSessions = new WeakMap();
         activeBrowserTargetId = null;
       }
     });
-    return playwrightContext;
+    return puppeteerContext;
   })();
   try {
-    return await playwrightConnectPromise;
+    return await puppeteerConnectPromise;
   } finally {
-    playwrightConnectPromise = null;
+    puppeteerConnectPromise = null;
   }
 }
 
-function playwrightPageId(page) {
-  let id = playwrightPageIds.get(page);
+function puppeteerPageId(page) {
+  let id = puppeteerPageIds.get(page);
   if (!id) {
     id = crypto.randomUUID();
-    playwrightPageIds.set(page, id);
-    playwrightPageById.set(id, page);
+    puppeteerPageIds.set(page, id);
+    puppeteerPageById.set(id, page);
     page.on("close", () => {
-      playwrightPageById.delete(id);
-      playwrightSessions.delete(page);
+      puppeteerPageById.delete(id);
+      puppeteerSessions.delete(page);
       if (activeBrowserTargetId === id) activeBrowserTargetId = null;
     });
   }
   return id;
 }
 
-function getPlaywrightPage(target) {
+function getPuppeteerPage(target) {
   const id = typeof target === "string" ? target : target && target.id;
-  const page = target && target.playwrightPage ? target.playwrightPage : playwrightPageById.get(String(id || ""));
+  const page = target && target.puppeteerPage ? target.puppeteerPage : puppeteerPageById.get(String(id || ""));
   if (!page || page.isClosed()) {
     const error = new Error("Вкладка Edge больше не доступна. Обнови список вкладок и повтори действие.");
     error.code = "EDGE_TARGET_CLOSED";
@@ -1262,18 +1314,18 @@ async function edgeTargets() {
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const context = await getPlaywrightContext();
+      const context = await getPuppeteerContext();
       const pages = context.pages();
       const targets = [];
       for (const page of pages) {
-        const id = playwrightPageId(page);
+        const id = puppeteerPageId(page);
         targets.push({
           id, type: "page", url: page.url(), title: await page.title().catch(() => ""),
-          webSocketDebuggerUrl: "playwright-managed", playwrightPage: page
+          webSocketDebuggerUrl: "puppeteer-managed", puppeteerPage: page
         });
       }
-      for (const id of [...playwrightPageById.keys()]) {
-        if (!targets.some(target => target.id === id)) playwrightPageById.delete(id);
+      for (const id of [...puppeteerPageById.keys()]) {
+        if (!targets.some(target => target.id === id)) puppeteerPageById.delete(id);
       }
       if (activeBrowserTargetId && !targets.some(target => target.id === activeBrowserTargetId)) {
         activeBrowserTargetId = targets[0] && targets[0].id || null;
@@ -1281,7 +1333,7 @@ async function edgeTargets() {
       return targets;
     } catch (error) {
       lastError = error;
-      if (error && error.code === "PLAYWRIGHT_NOT_INSTALLED") throw error;
+      if (error && error.code === "PUPPETEER_NOT_INSTALLED") throw error;
       if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
     }
   }
@@ -1289,11 +1341,11 @@ async function edgeTargets() {
   const causeInfo = getErrorCauseChain(lastError);
   const cdpFailure = causeInfo.nativeCode === "ECONNREFUSED"
     ? "Порт 9222 не слушается (ECONNREFUSED): Edge запущен без доступного интерфейса отладки."
-    : "Не удалось подключить Playwright к Edge на порту 9222: " + String(lastError && lastError.message || lastError || "неизвестная ошибка");
+    : "Не удалось подключить Puppeteer к Edge на порту 9222: " + String(lastError && lastError.message || lastError || "неизвестная ошибка");
   const error = new Error(cdpFailure);
   error.code = "EDGE_CONNECTION_TIMEOUT";
   error.details = { endpoint: "127.0.0.1:9222", attempts: 3, nativeCode: causeInfo.nativeCode, errorChain: causeInfo.chain };
-  addDiagnosticLog("edge_playwright_unreachable", { ...error.details, message: error.message });
+  addDiagnosticLog("edge_puppeteer_unreachable", { ...error.details, message: error.message });
   throw error;
 }
 
@@ -1318,9 +1370,9 @@ async function waitForBrowserNavigation(targetId, previousUrl, expectedUrl, time
     error.details = { targetId, previousUrl: previousUrl || null, expectedUrl: expectedUrl || null };
     throw error;
   }
-  const page = getPlaywrightPage(target);
+  const page = getPuppeteerPage(target);
   try {
-    await page.waitForLoadState("domcontentloaded", { timeout: timeoutMs });
+    await page.waitForFunction(() => document.readyState === "interactive" || document.readyState === "complete", { timeout: timeoutMs });
     const url = page.url();
     await assertPublicBrowserUrl(url);
     const ready = await page.evaluate(() => document.readyState);
@@ -1333,7 +1385,7 @@ async function waitForBrowserNavigation(targetId, previousUrl, expectedUrl, time
       networkQuietWaitMs: network.waitedMs, networkQuietReason: network.reason || null
     };
   } catch (cause) {
-    const error = new Error("Playwright не подтвердил готовность вкладки за " + timeoutMs + " мс. Последний адрес: " + page.url() + ". " + String(cause && cause.message || cause));
+    const error = new Error("Puppeteer не подтвердил готовность вкладки за " + timeoutMs + " мс. Последний адрес: " + page.url() + ". " + String(cause && cause.message || cause));
     error.code = cause && cause.code === "EDGE_TARGET_CLOSED" ? "EDGE_TARGET_CLOSED" : "EDGE_NAVIGATION_TIMEOUT";
     error.details = { targetId, previousUrl: previousUrl || null, expectedUrl: expectedUrl || null, lastUrl: page.url(), timeoutMs, cause: String(cause && cause.message || cause).slice(0, 300) };
     throw error;
@@ -1355,14 +1407,14 @@ async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 15000) {
     if (target) return await waitForBrowserNavigation(target.id, "about:blank", expectedUrl, Math.max(1000, deadline - Date.now()));
     await new Promise(resolve => setTimeout(resolve, 350));
   }
-  const error = new Error("Playwright не обнаружил новую вкладку Edge или документ не завершил загрузку. " + String(lastError && lastError.message || ""));
+  const error = new Error("Puppeteer не обнаружил новую вкладку Edge или документ не завершил загрузку. " + String(lastError && lastError.message || ""));
   error.code = "EDGE_NAVIGATION_TIMEOUT";
   error.details = { expectedUrl, timeoutMs };
   throw error;
 }
 
 async function edgeEvaluate(target, expression) {
-  const page = getPlaywrightPage(target);
+  const page = getPuppeteerPage(target);
   const guardedExpression = "(async()=>{try{return {__cosmosEvalOk:true,value:await (" + expression + ")}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||" + JSON.stringify("Error") + ",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
   let timer;
   try {
@@ -1370,7 +1422,7 @@ async function edgeEvaluate(target, expression) {
       page.evaluate("() => (" + guardedExpression + ")"),
       new Promise((_, reject) => {
         timer = setTimeout(async () => {
-          const error = new Error("Истекло время ожидания Playwright после 20 секунд. Состояние страницы неизвестно: команда могла успеть выполниться; не повторяй её вслепую.");
+          const error = new Error("Истекло время ожидания Puppeteer после 20 секунд. Состояние страницы неизвестно: команда могла успеть выполниться; не повторяй её вслепую.");
           error.code = "EDGE_EVALUATE_TIMEOUT";
           error.details = { targetId: target.id, url: page.url(), method: "page.evaluate", timeoutMs: 20000, mayHaveCompleted: true, recovery: await getEdgeRecoveryContext(target.id) };
           reject(error);
@@ -1386,8 +1438,8 @@ async function edgeEvaluate(target, expression) {
     return envelope && envelope.__cosmosEvalOk === true ? envelope.value : envelope;
   } catch (error) {
     if (error && error.code) throw error;
-    const wrapped = new Error("Playwright не смог выполнить действие на странице: " + String(error && error.message || error).slice(0, 400));
-    wrapped.code = "EDGE_PLAYWRIGHT_EVALUATE_ERROR";
+    const wrapped = new Error("Puppeteer не смог выполнить действие на странице: " + String(error && error.message || error).slice(0, 400));
+    wrapped.code = "EDGE_PUPPETEER_EVALUATE_ERROR";
     wrapped.details = { targetId: target && target.id || null, url: page.url() };
     throw wrapped;
   } finally {
@@ -1397,19 +1449,19 @@ async function edgeEvaluate(target, expression) {
 
 async function edgeCommand(target, method, params) {
   params = params || {};
-  const page = getPlaywrightPage(target);
-  let session = playwrightSessions.get(page);
+  const page = getPuppeteerPage(target);
+  let session = puppeteerSessions.get(page);
   let timer;
   try {
     if (!session) {
-      session = await page.context().newCDPSession(page);
-      playwrightSessions.set(page, session);
+      session = await page.createCDPSession();
+      puppeteerSessions.set(page, session);
     }
     return await Promise.race([
       session.send(method, params),
       new Promise((_, reject) => {
         timer = setTimeout(() => {
-          const error = new Error("Истекло время ожидания команды Playwright CDP Session. Состояние страницы неизвестно; не повторяй действие вслепую.");
+          const error = new Error("Истекло время ожидания команды Puppeteer CDP Session. Состояние страницы неизвестно; не повторяй действие вслепую.");
           error.code = "EDGE_COMMAND_TIMEOUT";
           error.details = { targetId: target && target.id || null, url: page.url(), method, timeoutMs: 25000, mayHaveCompleted: true };
           reject(error);
@@ -1418,7 +1470,7 @@ async function edgeCommand(target, method, params) {
     ]);
   } catch (cause) {
     if (cause && cause.code) throw cause;
-    const error = new Error("Playwright CDP Session не смог выполнить команду " + method + ": " + String(cause && cause.message || cause).slice(0, 300));
+    const error = new Error("Puppeteer CDP Session не смог выполнить команду " + method + ": " + String(cause && cause.message || cause).slice(0, 300));
     error.code = "EDGE_DEVTOOLS_ERROR";
     error.details = { targetId: target && target.id || null, url: page.url(), method, cause: String(cause && cause.message || cause).slice(0, 300) };
     throw error;
@@ -1857,7 +1909,7 @@ async function openBrowserUrl(input) {
   if(!target)throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
   activeBrowserTargetId=target.id;
   const previousUrl=target.url||"about:blank";
-  const page=getPlaywrightPage(target);
+  const page=getPuppeteerPage(target);
   await page.goto(parsed.href,{waitUntil:"domcontentloaded",timeout:15000});
   const loaded=await waitForBrowserNavigation(target.id,previousUrl,parsed.href,15000);
   return {success:true,url:loaded.url,title:loaded.title,readyState:loaded.readyState,message:"Ссылка открыта; Edge подтвердил готовность документа. Новая вкладка не создавалась."};
@@ -1874,13 +1926,13 @@ async function listBrowserTabs() {
 
 async function openBrowserTab(input) {
   const targetUrl = await assertPublicBrowserUrl(input);
-  const context = await getPlaywrightContext();
+  const context = await getPuppeteerContext();
   const page = await context.newPage();
-  const id = playwrightPageId(page);
+  const id = puppeteerPageId(page);
   activeBrowserTargetId = id;
   await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
   const loaded=await waitForBrowserNavigation(id,"about:blank",targetUrl);
-  return { success: true, id: target.id, title: loaded.title, url: loaded.url, readyState: loaded.readyState, message: "Новая вкладка открыта; готовность документа проверена." };
+  return { success: true, id, title: loaded.title, url: loaded.url, readyState: loaded.readyState, message: "Новая вкладка открыта; готовность документа проверена." };
 }
 
 async function switchBrowserTab(targetId) {
@@ -1889,7 +1941,7 @@ async function switchBrowserTab(targetId) {
   const target = tabs.find(tab => tab.id === requested) || tabs[Number(requested)];
   if (!target) throw new Error("Вкладка не найдена. Сначала вызови list_browser_tabs.");
   activeBrowserTargetId = target.id;
-  await getPlaywrightPage(target).bringToFront();
+  await getPuppeteerPage(target).bringToFront();
   return { success: true, id: target.id, title: target.title || "", url: target.url || "", message: "Активная вкладка переключена." };
 }
 
@@ -1897,7 +1949,7 @@ async function closeBrowserTab(site, confirmed) {
   const target = await activeSiteTarget(site || "current");
   const state = await edgeEvaluate(target, "(()=>({dirty:[...document.querySelectorAll('input,textarea,select')].some(el=>{if(el.disabled||el.type==='hidden'||el.type==='password')return false;if(el.type==='checkbox'||el.type==='radio')return el.checked!==el.defaultChecked;return String(el.value||'')!==String(el.defaultValue||'')}),forms:document.forms.length}))()");
   if (state?.dirty && confirmed !== true) throw confirmationRequired("Закрытие вкладки может потерять незаполненные или изменённые данные и требует отдельного подтверждения.");
-  await getPlaywrightPage(target).close({ runBeforeUnload: false });
+  await getPuppeteerPage(target).close({ runBeforeUnload: false });
   const remaining = await edgeTargets().catch(() => []);
   activeBrowserTargetId = remaining[0]?.id || null;
   return { success: true, closedTargetId: target.id, activeTargetId: activeBrowserTargetId, message: "Вкладка закрыта." };
