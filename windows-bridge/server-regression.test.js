@@ -757,6 +757,36 @@ test("openBrowserSite does not launch a second Edge instance after an existing C
  });
 });
 
+test("Downloads is an explicit writable search root and API exposes its path",()=>{
+ assert.match(source,/const downloads = path\.join\(os\.homedir\(\), "Downloads"\)/);
+ assert.match(source,/fs\.mkdirSync\(downloads, \{ recursive: true \}\)/);
+ assert.match(source,/downloadsPath: path\.join\(os\.homedir\(\), "Downloads"\)/);
+});
+test("generated image pipeline auto-saves each verified image to Downloads as JPG",()=>{
+ assert.match(source,/generated_image_autosaved/);
+ assert.match(source,/generated_image_auto_save_failed/);
+ assert.match(source,/Cosmos_.*\.jpg/);
+ assert.match(source,/saveGeneratedImage\(name,autoTarget,true\)/);
+ assert.match(source,/savedToTarget:!!autoSave/);
+});
+test("image output defaults to JPEG and converts only when PNG is explicitly requested",()=>{
+ assert.match(source,/requestedExtension===".png"\\?"png":"jpg"/);
+ assert.match(source,/convertImageFormat\(real,target,outputFormat\)/);
+ assert.match(source,/outputFormat==="jpg"&&!jpg/);
+ assert.match(source,/outputFormat==="png"&&!png/);
+});
+test("Quick Access exposes a dedicated Downloads folder button",()=>{
+ assert.match(html,/id="openDownloads"/);
+ assert.match(html,/Открыть «Загрузки»/);
+ assert.match(html,/Изображения сохраняются сюда автоматически в JPG/);
+ assert.match(html,/\/api\/drives/);
+});
+test("agent prompt does not ask for filename before automatic image save",()=>{
+ assert.match(html,/автоматически сохраняет копию в пользовательскую папку Downloads/);
+ assert.match(html,/Не спрашивай имя файла для автоматической копии/);
+ assert.match(html,/PNG создавай только если пользователь явно попросил PNG/);
+});
+
 test("save_generated_image contract separates sourceName from destination filename",()=>{
  assert.match(source,/sourceName — ТОЛЬКО/);
  assert.match(source,/НИКОГДА не имя целевого файла/);
