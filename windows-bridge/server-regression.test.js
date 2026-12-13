@@ -586,7 +586,7 @@ test("GigaChat image download refreshes an expired bearer token once after HTTP 
 });
 
 test("model transport failure skips a second finalization request",()=>{
- const turn=source.slice(source.indexOf("async function runAssistantTurn"),source.indexOf("async function "));
+ const turn=extractFunction("runAssistantTurn",true);
  assert.match(turn,/state\.modelRequestFailed = true/);
  assert.match(turn,/if\(state\.modelRequestFailed\)/);
  assert.match(turn,/Повторный запрос для генерации отчёта не отправлялся/);
