@@ -1122,6 +1122,7 @@ async function getPlaywrightContext() {
     } catch (error) {
       const wrapped = new Error("Playwright не смог подключиться к существующей сессии Edge на 127.0.0.1:9222: " + String(error && error.message || error).slice(0, 300));
       wrapped.code = "EDGE_CONNECTION_TIMEOUT";
+      wrapped.cause = error;
       wrapped.details = { endpoint: "127.0.0.1:9222", cause: String(error && error.message || error).slice(0, 300) };
       throw wrapped;
     }
@@ -1208,11 +1209,26 @@ async function edgeTargets() {
   }
   activeBrowserTargetId = null;
   const causeInfo = getErrorCauseChain(lastError);
-  const error = new Error("Не удалось подключить Playwright к Edge на порту 9222: " + String(lastError && lastError.message || lastError || "неизвестная ошибка"));
+  const cdpFailure = causeInfo.nativeCode === "ECONNREFUSED"
+    ? "Порт 9222 не слушается (ECONNREFUSED): Edge запущен без доступного интерфейса отладки."
+    : "Не удалось подключить Playwright к Edge на порту 9222: " + String(lastError && lastError.message || lastError || "неизвестная ошибка");
+  const error = new Error(cdpFailure);
   error.code = "EDGE_CONNECTION_TIMEOUT";
   error.details = { endpoint: "127.0.0.1:9222", attempts: 3, nativeCode: causeInfo.nativeCode, errorChain: causeInfo.chain };
   addDiagnosticLog("edge_playwright_unreachable", { ...error.details, message: error.message });
   throw error;
+}
+
+async function waitForPageNetworkQuiet(target,quietMs=500,timeoutMs=4000,evaluate=edgeEvaluate,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+ const started=Date.now(),deadline=started+timeoutMs;let lastState=null;
+ while(Date.now()<deadline){
+  try{
+   lastState=await evaluate(target,"(()=>{const entries=performance.getEntriesByType('resource').filter(e=>Number(e.responseEnd)>0);const last=entries.reduce((max,e)=>Math.max(max,e.responseEnd),0);return {readyState:document.readyState,quietForMs:Math.max(0,Math.round(performance.now()-last)),resources:entries.length};})()");
+   if(lastState&&(lastState.readyState==="interactive"||lastState.readyState==="complete")&&lastState.quietForMs>=quietMs)return {quiet:true,waitedMs:Date.now()-started,resources:lastState.resources};
+  }catch(error){return {quiet:false,waitedMs:Date.now()-started,reason:String(error&&error.message||error).slice(0,240)};}
+  await sleep(150);
+ }
+ return {quiet:false,waitedMs:Date.now()-started,reason:"network_activity_or_document_readiness_timeout",resources:lastState&&lastState.resources||0,quietForMs:lastState&&lastState.quietForMs||0};
 }
 
 async function waitForBrowserNavigation(targetId, previousUrl, expectedUrl, timeoutMs = 15000) {
@@ -1252,7 +1268,7 @@ async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 15000) {
   while (Date.now() < deadline) {
     const tabs = await edgeTargets().catch(error => {
       lastError = error;
-      if (error && error.code === "EDGE_CONNECTION_TIMEOUT") throw error;
+      if (error?.code==="EDGE_CONNECTION_TIMEOUT") throw error;
       return [];
     });
     const target = tabs.find(item => item.url === expectedUrl) || tabs.find(item => {
@@ -1278,7 +1294,7 @@ async function edgeEvaluate(target, expression) {
         timer = setTimeout(() => {
           const error = new Error("Истекло время ожидания Playwright после 20 секунд. Состояние страницы неизвестно: команда могла успеть выполниться; не повторяй её вслепую.");
           error.code = "EDGE_EVALUATE_TIMEOUT";
-          error.details = { targetId: target.id, url: page.url(), method: "page.evaluate", timeoutMs: 20000, mayHaveCompleted: true };
+          error.details = { targetId: target.id, url: page.url(), method: "page.evaluate", timeoutMs: 20000, mayHaveCompleted: true, recovery: await getEdgeRecoveryContext(target.id) };
           reject(error);
         }, 20000);
       })
@@ -1301,20 +1317,35 @@ async function edgeEvaluate(target, expression) {
   }
 }
 
-async function edgeCommand(target, method, params = {}) {
+async function edgeCommand(target, method, params) {
+  params = params || {};
   const page = getPlaywrightPage(target);
   let session = playwrightSessions.get(page);
+  let timer;
   try {
     if (!session) {
       session = await page.context().newCDPSession(page);
       playwrightSessions.set(page, session);
     }
-    return await session.send(method, params);
+    return await Promise.race([
+      session.send(method, params),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const error = new Error("Истекло время ожидания команды Playwright CDP Session. Состояние страницы неизвестно; не повторяй действие вслепую.");
+          error.code = "EDGE_COMMAND_TIMEOUT";
+          error.details = { targetId: target && target.id || null, url: page.url(), method, timeoutMs: 25000, mayHaveCompleted: true };
+          reject(error);
+        }, 25000);
+      })
+    ]);
   } catch (cause) {
+    if (cause && cause.code) throw cause;
     const error = new Error("Playwright CDP Session не смог выполнить команду " + method + ": " + String(cause && cause.message || cause).slice(0, 300));
     error.code = "EDGE_DEVTOOLS_ERROR";
     error.details = { targetId: target && target.id || null, url: page.url(), method, cause: String(cause && cause.message || cause).slice(0, 300) };
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

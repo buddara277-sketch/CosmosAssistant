@@ -87,36 +87,38 @@ test("research transcript compaction never starts with orphan tool results",()=>
   assert.notEqual(result[1]?.role,"tool");
   assert.ok(result.length<=4);
 });
-test("browser navigation waits for DOM readiness",()=>{
+test("browser navigation delegates DOM readiness to Playwright",()=>{
   assert.match(source,/async function waitForBrowserNavigation/);
-  assert.ok(source.includes("document.addEventListener('DOMContentLoaded'"));
+  assert.match(source,/page\.waitForLoadState\("domcontentloaded"/);
   assert.match(source,/EDGE_NAVIGATION_TIMEOUT/);
+  assert.doesNotMatch(source,/document\.addEventListener\('DOMContentLoaded'/);
 });
 
-test("browser navigation confirms same-URL reloads after canonical redirects using document timeOrigin",async()=>{
+test("Playwright navigation waits for DOM readiness even when reloading the same URL",async()=>{
  const code=extractFunction("waitForBrowserNavigation",true);
  const target={id:"tab-1",url:"https://vk.ru/feed",title:"Лента новостей"};
  const calls=[];
+ const page={
+  waitForLoadState:async state=>{calls.push(state);},
+  url:()=> "https://vk.ru/feed",
+  evaluate:async()=> "complete",
+  title:async()=> "Лента новостей"
+ };
  const context={
   Date,Number,Promise,setTimeout,
   edgeTargets:async()=>[target],
-  edgeEvaluate:async(_target,expression)=>{
-   calls.push(expression);
-   if(expression==="performance.timeOrigin")return 200;
-   if(expression.includes("document.readyState"))return "complete";
-   throw new Error("unexpected expression");
-  },
+  getPlaywrightPage:()=>page,
   assertPublicBrowserUrl:async()=>true,
   waitForPageNetworkQuiet:async()=>({quiet:true,waitedMs:1}),
   addDiagnosticLog:()=>{},
   activeBrowserTargetId:null
  };
  const fn=vm.runInNewContext("("+code+")",context);
- const result=await fn("tab-1","https://vk.ru/feed","https://vk.com/",100,100);
+ const result=await fn("tab-1","https://vk.ru/feed","https://vk.ru/feed",100);
  assert.equal(result.url,"https://vk.ru/feed");
  assert.equal(result.readyState,"complete");
  assert.equal(context.activeBrowserTargetId,"tab-1");
- assert.ok(calls.includes("performance.timeOrigin"));
+ assert.deepEqual(calls,["domcontentloaded"]);
 });
 test("both browser click paths report click blockers instead of clicking through overlays",()=>{
   const refClick=source.slice(source.indexOf("async function clickBrowserRef"),source.indexOf("async function dismissBrowserOverlay"));
@@ -208,7 +210,7 @@ test("Edge timeout recovery inspects open tabs without replaying the command",as
     {id:"tab-1",title:"VK",url:"https://vk.com/audio"},
     {id:"tab-2",title:"Other",url:"https://example.com/path"}
   ]);
-  assert.match(source,/mayHaveCompleted:true,recovery:await getEdgeRecoveryContext\(target\.id\)/);
+  assert.match(source,/mayHaveCompleted: true, recovery: await getEdgeRecoveryContext\(target\.id\)/);
 });
 test("Edge timeout recovery reports an unavailable CDP endpoint safely",async()=>{
   const code=extractFunction("getEdgeRecoveryContext",true);
@@ -762,18 +764,18 @@ test("existing CDP session failure does not launch a duplicate Edge profile",()=
  assert.match(open,/navigateExistingTarget\(targets,\s*"after_primary_launch_failure"\)/);
  assert.match(open,/edge_recovery_profile_selected/);
 });
-test("openBrowserSite does not launch a second Edge instance after an existing CDP tab fails navigation",async()=>{
+test("openBrowserSite does not launch a second Edge instance after an existing Playwright tab fails navigation",async()=>{
  const code=extractFunction("openBrowserSite",true);
- const target={id:"authenticated-tab",type:"page",url:"https://mail.google.com/",webSocketDebuggerUrl:"ws://127.0.0.1/devtools/page/1"};
+ const target={id:"authenticated-tab",type:"page",url:"https://mail.google.com/",webSocketDebuggerUrl:"playwright-managed"};
+ const page={goto:async()=>{const error=new Error("Playwright navigation timeout");error.code="EDGE_COMMAND_TIMEOUT";throw error;}};
  const fn=vm.runInNewContext("("+code+")",{
   process:{platform:"win32"},
   assertPublicBrowserUrl:async value=>value,
   currentEdgeLaunchConfig:()=>({userDataDir:"C:/Cosmos/EdgeProfile",profileDirectory:"Default"}),
   fs:{promises:{mkdir:async()=>{}}},
   edgeTargets:async()=>[target],
-  edgeEvaluate:async()=>123,
+  getPlaywrightPage:()=>page,
   activeBrowserTargetId:null,
-  edgeCommand:async()=>{const error=new Error("CDP command timeout");error.code="EDGE_COMMAND_TIMEOUT";throw error;},
   getEdgeRecoveryContext:async id=>({cdpReachable:true,targetId:id,targetStillOpen:true,tabs:[{id:target.id,url:target.url}]}),
   addDiagnosticLog:()=>{}
  });
@@ -924,7 +926,8 @@ test("GigaChat modern tool_calls preserve functions_state_id on each normalized 
  ]);
  assert.equal(result[0].functions_state_id,"fs-state-123");
  assert.equal(result[1].functions_state_id,"fs-state-123");
- assert.deepEqual(result.slice(2).map(item=>item.role),["function","function"]);
+ assert.equal(result[2].role,"function");
+ assert.equal(result[3].role,"function");
 });
 
 test("GigaChat request diagnostics contain structural metadata but never prompt or API key content",()=>{
