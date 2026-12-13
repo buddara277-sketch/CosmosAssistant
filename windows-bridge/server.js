@@ -593,7 +593,7 @@ const LOCAL_FUNCTIONS = [
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint", "powershell", "cmd"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
   { name: "list_edge_profiles", description: "Показать имена доступных профилей Microsoft Edge без чтения паролей, cookie или токенов. Используй, когда пользователь просит работать в уже авторизованной сессии своего браузера.", parameters: { type: "object", properties: {} } },
-  { name: "select_edge_profile", description: "Выбрать профиль Microsoft Edge по directory из list_edge_profiles. Перед выбором убедись, что пользователь явно разрешил работу в своём профиле; обычные окна Edge должны быть закрыты.", parameters: { type: "object", properties: { directory: { type: "string", description: "Точное поле directory из list_edge_profiles; например Default" } }, required: ["directory"] } },
+  { name: "select_edge_profile", description: "Выбрать профиль Microsoft Edge по directory из list_edge_profiles. Перед выбором убедись, что пользователь явно разрешил работу в своём профиле. Bridge не закрывает обычные окна; для управления уже открытым пользовательским профилем требуется включённая удалённая отладка (CDP).", parameters: { type: "object", properties: { directory: { type: "string", description: "Точное поле directory из list_edge_profiles; например Default" } }, required: ["directory"] } },
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
   { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Проверяет сигнатуру, видимость и перекрытие в точке клика; безопасно восстанавливает только уникальный STALE_REF на той же вкладке и странице. Для рискованных действий нужно подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
   { name: "dismiss_browser_overlay", description: "Закрыть оверлей после CLICK_BLOCKED. Передавай только overlaySelector из blocker.overlay.selector в диагностике. Использует единственную явную кнопку закрытия или Escape и проверяет, что слой исчез.", parameters: { type: "object", properties: { site: { type: "string" }, overlaySelector: { type: "string" } }, required: ["site", "overlaySelector"] } },
@@ -1037,13 +1037,13 @@ async function openBrowserSite(input) {
     const processIds = profileOwners.map(item => Number(item.ProcessId || item.processId)).filter(Number.isFinite);
     addDiagnosticLog("edge_profile_busy_without_cdp", {
       profileMode: browserProfileSelection.mode, profileDirectory: primaryConfig.profileDirectory,
-      processIds, debuggingPort: 9222, duplicateLaunchPrevented: true
+      processIds, endpointSource: "selected-user-profile", duplicateLaunchPrevented: true
     });
     const error = new Error(
-      "Выбранный профиль Edge уже открыт, но CDP (порт 9222) недоступен. Второе окно и резервный профиль не запускались, чтобы сохранить текущую авторизованную сессию. Bridge не будет закрывать обычные окна Edge. Включи разрешение удалённой отладки для текущего экземпляра Edge и повтори команду."
+      "Выбранный профиль Edge уже используется обычным окном, но доступный CDP endpoint не найден. Второе окно и резервный профиль не запускались, чтобы сохранить авторизованную сессию. Bridge не будет закрывать обычные окна Edge. Для управления этой уже открытой сессией включи удалённую отладку в текущем экземпляре Edge либо выбери изолированный профиль Cosmos."
     );
     error.code = "EDGE_PROFILE_IN_USE_WITHOUT_CDP";
-    error.details = { processIds, profileDirectory: primaryConfig.profileDirectory, debuggingPort: 9222, duplicateLaunchPrevented: true };
+    error.details = { processIds, profileDirectory: primaryConfig.profileDirectory, endpointSource: "selected-user-profile", duplicateLaunchPrevented: true };
     throw error;
   }
 
@@ -1146,8 +1146,8 @@ async function openBrowserSite(input) {
     });
     const error = new Error(
       causeInfo === "ECONNREFUSED"
-        ? "Порт 9222 не слушается (ECONNREFUSED). CDP текущего экземпляра Edge недоступен. Обычные окна, профиль и авторизованные сессии не затрагивались. Включи разрешение удалённой отладки для текущего экземпляра Edge и повтори команду."
-        : "После двух попыток Cosmos Assistant не подтвердил CDP на 127.0.0.1:9222. Проверь, что Edge доступен, а профиль Bridge не занят другим экземпляром. Обычное ручное открытие сайта не восстанавливает CDP."
+        ? "Не удалось подключиться к CDP управляемого Edge (127.0.0.1:9222). Личный профиль и обычные окна не затрагивались. Для профиля Cosmos Bridge самостоятельно запускает Edge с удалённой отладкой; включать её вручную через edge://inspect не требуется."
+        : "После двух попыток Bridge не подтвердил CDP управляемого Edge на 127.0.0.1:9222. Личный профиль не затрагивался. Bridge использует изолированный профиль Cosmos и не просит закрывать обычные окна."
     );
     error.code = causeInfo === "ECONNREFUSED" ? "EDGE_CONNECTION_TIMEOUT" : (retryError.code || "EDGE_NAVIGATION_TIMEOUT");
     error.details = {
@@ -3016,9 +3016,39 @@ function summarizeProviderRequest(payload, body) {
     functionDefinitionCount: Array.isArray(payload && payload.functions) ? payload.functions.length : 0
   };
 }
+let providerFetchDispatcher = null;
+function getProviderFetchDispatcher() {
+  if (!providerFetchDispatcher) {
+    const { Agent } = require("undici");
+    providerFetchDispatcher = new Agent({ connect: { timeout: 30_000 } });
+  }
+  return providerFetchDispatcher;
+}
+
 function isRetryableProviderConnectionError(error) {
-  const causeInfo=getErrorCauseChain(error);
-  return ["UND_ERR_CONNECT_TIMEOUT","ETIMEDOUT","ECONNRESET","EAI_AGAIN"].includes(String(causeInfo.nativeCode||""));
+  const causeInfo = getErrorCauseChain(error);
+  return ["UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "ECONNRESET", "ETIMEDOUT"].includes(String(causeInfo.nativeCode || ""));
+}
+
+async function fetchWithNetworkRetry(url, options, retries = 1, fetchImpl = fetch, dispatcherFactory = getProviderFetchDispatcher, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  const dispatcher = dispatcherFactory();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchImpl(url, { ...options, dispatcher });
+    } catch (error) {
+      const causeInfo = getErrorCauseChain(error);
+      if (!isRetryableProviderConnectionError(error) || attempt >= retries) throw error;
+      const waitMs = 2500;
+      addDiagnosticLog("provider_network_retry", {
+        provider: modelConfig.provider, model: modelConfig.model,
+        stage: "chat_completion_request", attempt: attempt + 1,
+        nextAttempt: attempt + 2, maxAttempts: retries + 1,
+        nativeCode: causeInfo.nativeCode, waitMs,
+        errorChain: causeInfo.chain
+      });
+      await sleep(waitMs);
+    }
+  }
 }
 
 async function requestProvider(messages, includeFunctions) {
@@ -3062,24 +3092,21 @@ async function requestProvider(messages, includeFunctions) {
       try{headers.Authorization="Bearer "+await providerAuthorization("gigachat");}
       catch(error){addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"authorization_retry",errorCode:error.code||error.name||"AUTHORIZATION_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
     }
-    let networkAttempt=0;
-    while(true){
-      try {
-        response=await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
-          method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(90000)
-        });
-        break;
-      } catch(error) {
-        const causeInfo=getErrorCauseChain(error);
-        if(networkAttempt===0&&isRetryableProviderConnectionError(error)){
-          networkAttempt++;
-          addDiagnosticLog("provider_network_retry",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",attempt:networkAttempt+1,maxAttempts:2,nativeCode:causeInfo.nativeCode,delayMs:750,durationMs:Date.now()-startedAt,...requestDiagnostics});
-          await new Promise(resolve=>setTimeout(resolve,750));
-          continue;
-        }
-        addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",durationMs:Date.now()-startedAt,attempts:networkAttempt+1,errorCode:error.name||"NETWORK_ERROR",nativeCode:causeInfo.nativeCode,errorChain:causeInfo.chain,httpStatus:null,requestId:null,contentType:null,responseReceived:false,...requestDiagnostics,message:String(error.message||error).slice(0,500)});
-        throw error;
-      }
+    try {
+      response = await fetchWithNetworkRetry(providerUrl(modelConfig.provider, "/chat/completions"), {
+        method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(90000)
+      });
+    } catch (error) {
+      const causeInfo = getErrorCauseChain(error);
+      addDiagnosticLog("provider_request_failed", {
+        provider: modelConfig.provider, model: modelConfig.model,
+        stage: "chat_completion_request", durationMs: Date.now() - startedAt,
+        errorCode: error.name || "NETWORK_ERROR", nativeCode: causeInfo.nativeCode,
+        errorChain: causeInfo.chain, httpStatus: null, requestId: null,
+        contentType: null, responseReceived: false, ...requestDiagnostics,
+        message: String(error.message || error).slice(0, 500)
+      });
+      throw error;
     }
     if(modelConfig.provider!=="gigachat"||response.status!==401||authAttempt===1)break;
     gigaAccessToken="";gigaAccessTokenExpiresAt=0;
