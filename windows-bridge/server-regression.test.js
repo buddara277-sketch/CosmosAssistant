@@ -87,6 +87,34 @@ test("research transcript compaction never starts with orphan tool results",()=>
   assert.notEqual(result[1]?.role,"tool");
   assert.ok(result.length<=4);
 });
+test("Edge profile detection finds an already-running default profile and ignores child processes",()=>{
+ const normalize=vm.runInNewContext("("+extractFunction("normalizeEdgeProfilePath")+")",{path});
+ const find=vm.runInNewContext("("+extractFunction("findEdgeProcessesUsingProfile")+")",{
+  normalizeEdgeProfilePath:normalize,
+  EDGE_USER_DATA_DIR:"C:\\Users\\User1\\AppData\\Local\\Microsoft\\Edge\\User Data",
+  path
+ });
+ const processes=[
+  {ProcessId:10260,CommandLine:'"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe" --profile-directory=Default'},
+  {ProcessId:12828,CommandLine:'msedge.exe --type=renderer'},
+  {ProcessId:20000,CommandLine:'msedge.exe --user-data-dir="D:\\Cosmos\\EdgeProfile" --remote-debugging-port=9222'}
+ ];
+ assert.deepEqual(JSON.parse(JSON.stringify(find(processes,"C:\\Users\\User1\\AppData\\Local\\Microsoft\\Edge\\User Data"))),[processes[0]]);
+ assert.deepEqual(JSON.parse(JSON.stringify(find(processes,"D:\\Cosmos\\EdgeProfile"))),[processes[2]]);
+ assert.deepEqual(JSON.parse(JSON.stringify(find(processes,"D:\\OtherProfile"))),[]);
+});
+
+test("Edge launch refuses to create a recovery window when the selected profile is already running without CDP",()=>{
+ const start=source.indexOf("async function openBrowserSite");
+ const block=source.slice(start,source.indexOf("async function getEdgeRecoveryContext",start));
+ assert.match(block,/getRunningEdgeProcesses\(\)/);
+ assert.match(block,/findEdgeProcessesUsingProfile\(runningEdgeProcesses, primaryConfig\.userDataDir\)/);
+ assert.match(block,/EDGE_PROFILE_IN_USE_WITHOUT_CDP/);
+ assert.match(block,/duplicateLaunchPrevented:true/);
+ assert.ok(block.indexOf("EDGE_PROFILE_IN_USE_WITHOUT_CDP")<block.indexOf("const edge = findEdgeExecutable()"));
+ assert.match(block,/Закрой все окна Edge обычным способом/);
+});
+
 test("browser navigation delegates DOM readiness to Playwright",()=>{
   assert.match(source,/async function waitForBrowserNavigation/);
   assert.match(source,/page\.waitForLoadState\("domcontentloaded"/);
