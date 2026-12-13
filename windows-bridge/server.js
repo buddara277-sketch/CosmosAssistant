@@ -163,10 +163,12 @@ function localRoots() {
 function searchRoots() {
   if (process.platform !== "win32") return [os.homedir()];
   const desktop = path.join(os.homedir(), "Desktop");
+  const downloads = path.join(os.homedir(), "Downloads");
+  try { fs.mkdirSync(downloads, { recursive: true }); } catch {}
   const candidates = [
     desktop,
     path.join(os.homedir(), "Documents"),
-    path.join(os.homedir(), "Downloads"),
+    downloads,
     path.join(DATA_DIR, "downloads"),
     path.join(DATA_DIR, "screenshots"),
     ...customRoots,
@@ -575,7 +577,7 @@ const LOCAL_FUNCTIONS = [
   { name: "set_window_state", description: "Свернуть, развернуть, восстановить или штатно закрыть окно Windows по processId. Закрытие требует отдельного подтверждения.", parameters: { type: "object", properties: { processId: { type: "integer" }, state: { type: "string", enum: ["minimize", "maximize", "restore", "close"] } }, required: ["processId", "state"] } },
   { name: "send_keyboard_input", description: "Отправить комбинацию клавиш активному окну. Опасные сочетания закрытия/удаления требуют подтверждения.", parameters: { type: "object", properties: { keys: { type: "string" } }, required: ["keys"] } },
   { name: "click_screen_point", description: "Выполнить клик мышью по координатам основного экрана. Bridge сначала использует Windows UI Automation, затем MSAA fallback, чтобы определить процесс, окно, роль и имя элемента под курсором; неизвестная цель требует подтверждения.", parameters: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" }, button: { type: "string", enum: ["left", "right", "middle"] }, description: { type: "string" } }, required: ["x", "y", "button", "description"] } },
-  { name: "save_generated_image", description: "Скопировать последнее проверенное изображение из внутренней папки Bridge в разрешённую рабочую папку. sourceName — ТОЛЬКО \"latest\" или точное UUID-имя исходного JPG/PNG (например, UUID.jpg), НИКОГДА не имя целевого файла. targetPath — полный путь назначения ВМЕСТЕ с желаемым именем файла. После text2image сначала используй sourceName=\"latest\"; если latest недоступен, используй UUID из истории внутренних источников изображений. Перезапись существующего файла требует подтверждения.", parameters: { type: "object", properties: { sourceName: { type: "string", description: "latest для последнего проверенного изображения или точное UUID-имя файла" }, targetPath: { type: "string" } }, required: ["sourceName", "targetPath"] } },
+  { name: "save_generated_image", description: "Скопировать последнее проверенное изображение из внутренней папки Bridge в выбранную рабочую папку. sourceName — только latest или точное UUID-имя исходного JPG/PNG, не имя назначения. targetPath — полный путь с желаемым именем. По умолчанию результат сохраняется в JPG; если пользователь явно указал расширение .png, сохраняется PNG. Обычная генерация уже автоматически сохраняется Bridge в Downloads, поэтому вызывай этот инструмент только для дополнительной копии по явно указанному пользователем пути или имени. Перезапись существующего файла требует подтверждения.", parameters: { type: "object", properties: { sourceName: { type: "string", description: "latest для последнего проверенного изображения или точное UUID-имя файла" }, targetPath: { type: "string" } }, required: ["sourceName", "targetPath"] } },
   { name: "list_directory", description: "Показать содержимое указанной папки. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
   { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ из рабочих папок Cosmos. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
   { name: "write_project_file", description: "Создать или изменить текстовый файл внутри существующего Git-проекта в рабочих папках Cosmos. Перед перезаписью создаёт резервную копию. Разрешены только JS/JSON/HTML/CSS/Markdown/TXT/BAT/PS1/YAML.", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
@@ -2379,6 +2381,28 @@ async function executeLocalFunction(name, args, context = {}) {
   throw new Error("Инструмент не разрешён: " + name);
 }
 
+function convertImageFormat(sourcePath,targetPath,format) {
+  if(process.platform!=="win32")throw new Error("Преобразование изображений доступно только в Windows.");
+  const source64=Buffer.from(path.resolve(sourcePath),"utf8").toString("base64");
+  const target64=Buffer.from(path.resolve(targetPath),"utf8").toString("base64");
+  const script="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing; "+
+    "$src=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+source64+"')); "+
+    "$dst=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+target64+"')); "+
+    "$image=[System.Drawing.Image]::FromFile($src); "+
+    "try { if('"+format+"' -eq 'jpg') { "+
+    "$bitmap=[System.Drawing.Bitmap]::new($image.Width,$image.Height,[System.Drawing.Imaging.PixelFormat]::Format24bppRgb); "+
+    "$graphics=[System.Drawing.Graphics]::FromImage($bitmap); "+
+    "try { $graphics.Clear([System.Drawing.Color]::White); $graphics.DrawImage($image,0,0,$image.Width,$image.Height); "+
+    "$codec=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1; "+
+    "$params=[System.Drawing.Imaging.EncoderParameters]::new(1); "+
+    "$params.Param[0]=[System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality,[long]92); "+
+    "$bitmap.Save($dst,$codec,$params); $params.Dispose(); } finally { $graphics.Dispose(); $bitmap.Dispose(); } "+
+    "} else { $image.Save($dst,[System.Drawing.Imaging.ImageFormat]::Png); } } finally { $image.Dispose(); }";
+  const encoded=Buffer.from(script,"utf16le").toString("base64");
+  const result=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-EncodedCommand",encoded],{encoding:"utf8",timeout:60000,maxBuffer:1024*1024,windowsHide:true});
+  if(result.error)throw result.error;
+  if(result.status!==0)throw new Error(String(result.stderr||"Не удалось преобразовать изображение в "+format.toUpperCase()+".").trim().slice(0,1000));
+}
 async function saveGeneratedImage(sourceName,targetPath,confirmed=false) {
   let name=String(sourceName||"").trim();
   const generatedDir=path.join(DATA_DIR,"generated");
@@ -2402,19 +2426,37 @@ async function saveGeneratedImage(sourceName,targetPath,confirmed=false) {
   if(path.dirname(real)!==root)throw new Error("Исходное изображение находится вне папки generated.");
   const srcStat=await fs.promises.stat(real);
   if(!srcStat.isFile()||srcStat.size<=0)throw new Error("Исходное изображение отсутствует или пустое.");
-  const target=safePath(targetPath);
+  const rawTarget=safePath(targetPath);
+  const requestedExtension=path.extname(rawTarget).toLowerCase();
+  const outputFormat=requestedExtension===".png"?"png":"jpg";
+  const target=outputFormat==="png"
+    ? (requestedExtension===".png"?rawTarget:rawTarget+".png")
+    : (requestedExtension===".jpg"?rawTarget:rawTarget.slice(0,rawTarget.length-requestedExtension.length)+".jpg");
   if(!isInsideSearchRoots(path.dirname(target)))throw new Error("Целевая папка должна находиться в разрешённой рабочей папке Cosmos.");
   await fs.promises.mkdir(path.dirname(target),{recursive:true});
   if(!isInsideSearchRoots(await fs.promises.realpath(path.dirname(target))))throw new Error("Целевая папка вне разрешённых корней.");
   await requireOverwriteConfirmation(target,confirmed,"изображения");
-  await fs.promises.copyFile(real,target);
-  const stat=await fs.promises.stat(target);
-  const fd=await fs.promises.open(target,"r");const head=Buffer.alloc(8);try{await fd.read(head,0,8,0);}finally{await fd.close();}
-  const png=head.equals(Buffer.from([137,80,78,71,13,10,26,10]));const jpg=head[0]===255&&head[1]===216&&head[2]===255;
-  if(!stat.isFile()||stat.size<=0||(!png&&!jpg))throw new Error("Копия изображения не прошла проверку сигнатуры и размера.");
-  const mime=png?"image/png":"image/jpeg";
-  addDiagnosticLog("generated_image_copied",{source:name,sourceSelection:selectedLatest?"latest":"exact",target,bytes:stat.size,mime,verified:true});
-  return {success:true,path:target,name:path.basename(target),bytes:stat.size,mime,verified:true,message:"Изображение скопировано в рабочую папку и проверено по сигнатуре и размеру."};
+  const fd=await fs.promises.open(real,"r");
+  const sourceHead=Buffer.alloc(8);
+  try{await fd.read(sourceHead,0,8,0);}finally{await fd.close();}
+  const sourcePng=sourceHead.equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  const sourceJpg=sourceHead[0]===255&&sourceHead[1]===216&&sourceHead[2]===255;
+  if(!sourcePng&&!sourceJpg)throw new Error("Исходное изображение не прошло проверку JPEG/PNG сигнатуры.");
+  try {
+    if((outputFormat==="jpg"&&sourcePng)||(outputFormat==="png"&&sourceJpg))convertImageFormat(real,target,outputFormat);
+    else await fs.promises.copyFile(real,target);
+    const stat=await fs.promises.stat(target);
+    const outFd=await fs.promises.open(target,"r");const head=Buffer.alloc(8);try{await outFd.read(head,0,8,0);}finally{await outFd.close();}
+    const png=head.equals(Buffer.from([137,80,78,71,13,10,26,10]));
+    const jpg=head[0]===255&&head[1]===216&&head[2]===255;
+    if(!stat.isFile()||stat.size<=0||(outputFormat==="jpg"&&!jpg)||(outputFormat==="png"&&!png))throw new Error("Копия изображения не прошла проверку формата и размера.");
+    const mime=png?"image/png":"image/jpeg";
+    addDiagnosticLog("generated_image_copied",{source:name,sourceSelection:selectedLatest?"latest":"exact",target,bytes:stat.size,mime,outputFormat,verified:true});
+    return {success:true,path:target,name:path.basename(target),bytes:stat.size,mime,verified:true,message:"Изображение сохранено и проверено: "+target};
+  } catch(error) {
+    await fs.promises.unlink(target).catch(()=>{});
+    throw error;
+  }
 }
 
 function parseImageGenerationFailure(content) {
@@ -2500,9 +2542,22 @@ async function saveGeneratedImagesFromText(content, providerMeta = {}) {
       await fs.promises.writeFile(target,bytes,{flag:"wx"});
       const stat=await fs.promises.stat(target);
       if(!stat.isFile()||stat.size!==bytes.length)throw new Error("Размер записанного файла не совпал с ответом API.");
-      saved.push({name,mime,path:target,bytes:stat.size,verified:true,storedInternally:true,generated:true,savedToTarget:false});
       latestGeneratedImageNames.push(name);
       addDiagnosticLog("image_generated",{file:name,bytes:stat.size,mime,verified:true,provider:"gigachat",model:modelConfig.model,durationMs:Date.now()-startedAt});
+      let autoSave=null,autoSaveError=null;
+      try {
+        const downloadsDir=path.join(os.homedir(),"Downloads");
+        await fs.promises.mkdir(downloadsDir,{recursive:true});
+        if(!isInsideSearchRoots(downloadsDir))throw new Error("Папка Downloads не входит в разрешённые корни Bridge.");
+        const stamp=new Date().toISOString().replace(/[:.]/g,"-");
+        const autoTarget=path.join(downloadsDir,"Cosmos_"+stamp+"_"+crypto.randomUUID().slice(0,8)+".jpg");
+        autoSave=await saveGeneratedImage(name,autoTarget,true);
+        addDiagnosticLog("generated_image_autosaved",{source:name,target:autoSave.path,bytes:autoSave.bytes,mime:autoSave.mime,verified:autoSave.verified,format:"jpg"});
+      } catch(error) {
+        autoSaveError=String(error.message||error).slice(0,500);
+        addDiagnosticLog("generated_image_auto_save_failed",{source:name,targetDirectory:path.join(os.homedir(),"Downloads"),errorCode:error.code||"AUTO_SAVE_FAILED",message:autoSaveError});
+      }
+      saved.push({name,mime,path:target,bytes:stat.size,verified:true,storedInternally:true,generated:true,savedToTarget:!!autoSave,userPath:autoSave?.path||null,userBytes:autoSave?.bytes||0,userMime:autoSave?.mime||null,autoSaveError});
     } catch(error) {
       addDiagnosticLog("image_generation_failed",{stage:"local_save",provider:"gigachat",model:modelConfig.model,imageId:id,target,bytes:bytes.length,errorCode:error.code||"LOCAL_SAVE_ERROR",message:String(error.message||error).slice(0,500)});
       throw error;
