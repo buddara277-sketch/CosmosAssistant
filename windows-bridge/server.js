@@ -3049,13 +3049,15 @@ async function runAssistantTurn(messages, options = {}) {
     state.totalUsage.prompt_tokens += finalUsage.prompt_tokens;
     state.totalUsage.completion_tokens += finalUsage.completion_tokens;
     state.totalUsage.total_tokens += finalUsage.total_tokens;
-    const finalImages = await saveGeneratedImagesFromText(finalMessage.content || "", finalData.__cosmosProviderMeta || {});
+    const finalImages = await saveGeneratedImagesFromText(finalMessage.content || "", finalData.__cosmosProviderMeta || {}, requestedImageOutputFormat(state.transcript));
     state.images=(state.images||[]).concat(finalImages);
     state.files=(state.files||[]).concat(finalImages.map(image=>({path:image.path,name:image.name,operation:"created",kind:"generated_image",bytes:image.bytes})));
-    if(finalImages.length)state.actions.push({name:"text2image",ok:true,summary:"Изображение создано, сохранено во внутреннюю папку Bridge и проверено по сигнатуре/размеру."});
+    if(finalImages.length)state.actions.push({name:"text2image",ok:true,summary:finalImages.every(image=>image.savedToTarget===true)?"Изображение создано, проверено и автоматически сохранено в Downloads.":"Изображение создано и проверено; автоматическое сохранение в Downloads требует проверки.",details:finalImages.map(image=>({internalPath:image.path,userPath:image.userPath||null,savedToTarget:image.savedToTarget===true,verified:image.verified===true,error:image.autoSaveError||null}))});
     const finalText = String(finalMessage.content || fallbackFromTrace(state.actions)).replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
+    const finalSavedImagePaths=finalImages.filter(image=>image.savedToTarget===true&&image.verified===true).map(image=>image.userPath).filter(Boolean);
+    const finalImageSaveNotice=finalImages.length?(finalSavedImagePaths.length?"\n\nАвтоматически сохранено в «Загрузки»:\n"+finalSavedImagePaths.join("\n"):"\n\nАвтоматическое сохранение в «Загрузки» не подтверждено; проверь журнал Bridge."):"";
     return {
-      text: finalText + (state.stopReason ? "\n\n" + state.stopReason : ""),
+      text: finalText + finalImageSaveNotice + (state.stopReason ? "\n\n" + state.stopReason : ""),
       images: finalImages, files: state.files, serverSummary: await buildServerSummary(state,[]),
       functionsStateId: finalMessage.functions_state_id || null,
       model: finalData.model || modelConfig.model, usage: state.totalUsage,
