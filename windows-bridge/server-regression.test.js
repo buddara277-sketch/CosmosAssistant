@@ -930,7 +930,7 @@ test("Edge recovery reuses the latest persistent profile to preserve authenticat
   assert.doesNotMatch(open,/Recovery-.*Date\.now|crypto\.randomBytes/);
   assert.match(open,/ровно одна повторная попытка/i);
   assert.doesNotMatch(open,/taskkill|process\.kill|Stop-Process/i);
-  assert.match(open,/обычное ручное открытие сайта не восстанавливает CDP/i);
+  assert.match(open,/включать её вручную через edge:\/\/inspect не требуется/i);
 });
 test("waitForNewBrowserTarget does not disguise a dead CDP connection as navigation timeout",()=>{
   const wait=extractFunction("waitForNewBrowserTarget",true);
