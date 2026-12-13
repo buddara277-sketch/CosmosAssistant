@@ -765,7 +765,7 @@ test("Downloads is an explicit writable search root and API exposes its path",()
 test("generated image pipeline auto-saves each verified image to Downloads as JPG",()=>{
  assert.match(source,/generated_image_autosaved/);
  assert.match(source,/generated_image_auto_save_failed/);
- assert.match(source,/Cosmos_.*\.jpg/);
+ assert.match(source,/autoExtension=requestedFormat==="png"\?"\.png":"\.jpg"/);
  assert.match(source,/saveGeneratedImage\(name,autoTarget,true\)/);
  assert.match(source,/savedToTarget:!!autoSave/);
 });
