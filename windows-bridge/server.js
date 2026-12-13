@@ -2384,7 +2384,7 @@ async function executeLocalFunction(name, args, context = {}) {
 function requestedImageOutputFormat(prompt) {
   const value=String(prompt||"").toLowerCase();
   const explicitlyPng=/(?:в\s+(?:формате\s+)?png|формат(?:е)?\s*[:=]?\s*png|сохран(?:и|ить|яй)[^.\n]{0,100}\bpng\b|(?:сделай|создай|сгенерируй|выведи|отдай|экспортируй)[^.\n]{0,100}\bpng\b|именно\s+png|png[- ](?:файл|изображение)|\.png\b)/i.test(value);
-  const explicitlyNotPng=/(?:не|без)\s+(?:нужно\s+)?(?:в\s+формате\s+)?png\b/i.test(value);
+    const explicitlyNotPng=/(?:\bне\b(?:\s+(?:делай|создавай|сохраняй|используй|нужно|надо|в|формате)){0,2}\s+png\b|\bбез\b[^.\n]{0,20}\bpng\b)/i.test(value);
   return explicitlyPng&&!explicitlyNotPng?"png":"jpg";
 }
 
