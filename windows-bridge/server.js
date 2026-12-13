@@ -3391,6 +3391,7 @@ async function runAssistantTurn(messages, options = {}) {
       data = await requestProvider(compactTranscript(state.transcript), true);
     } catch (error) {
       state.stopReason = "Ошибка запроса к модели: " + String(error.message || error).slice(0, 500);
+      state.modelRequestFailed = true;
       addDiagnosticLog("model_request_error", { round: state.modelRounds, error: state.stopReason });
       break;
     }
@@ -3456,6 +3457,18 @@ async function runAssistantTurn(messages, options = {}) {
         toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget
       };
     }
+  }
+
+  if(state.modelRequestFailed){
+    const failureText=state.actions.length
+      ? fallbackFromTrace(state.actions)+"\n\n"+state.stopReason
+      : "Запрос не выполнен: "+state.stopReason+". Повторный запрос для генерации отчёта не отправлялся.";
+    return {
+      text:failureText,images:state.images||[],files:state.files,
+      serverSummary:await buildServerSummary(state,[]),
+      model:modelConfig.model,usage:state.totalUsage,provider:modelConfig.provider,
+      actions:state.actions,toolCallsUsed:state.toolCallsUsed,toolBudget:state.toolBudget
+    };
   }
 
   const finalTranscript = compactTranscript(state.transcript);
