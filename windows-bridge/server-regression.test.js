@@ -154,27 +154,27 @@ test("Puppeteer navigation waits for DOM readiness even when reloading the same 
 test("DevToolsActivePort yields only a validated local browser WebSocket endpoint",async()=>{
  const code=extractFunction("readEdgeDevToolsEndpoint",true);
  const fn=vm.runInNewContext("("+code+")",{path,Error,String,Number,RegExp});
- const fsOk={promises:{readFile:async()=> "9222\\r\\n/devtools/browser/5d66b17f-14d0-46f0-bb0d-566f759eeb3f\\r\\n"}};
+ const fsOk={promises:{readFile:async()=> "9222\r\n/devtools/browser/5d66b17f-14d0-46f0-bb0d-566f759eeb3f\r\n"}};
  const result=await fn("C:/Users/User1/AppData/Local/Microsoft/Edge/User Data",fsOk);
  assert.equal(result.port,9222);
  assert.equal(result.wsEndpoint,"ws://127.0.0.1:9222/devtools/browser/5d66b17f-14d0-46f0-bb0d-566f759eeb3f");
- const invalid={promises:{readFile:async()=> "9333\\n/devtools/browser/abc"}};
+ const invalid={promises:{readFile:async()=> "9333\n/devtools/browser/abc"}};
  await assert.rejects(()=>fn("C:/Edge",invalid),error=>error.code==="EDGE_DEVTOOLS_ENDPOINT_INVALID");
 });
 
 test("Puppeteer attaches through the DevToolsActivePort WebSocket and never closes the user browser",()=>{
- assert.match(source,/puppeteer\\.connect\\(\\{[\\s\\S]*?browserWSEndpoint: endpoint\\.wsEndpoint/);
- assert.match(source,/browser\\.browserContexts\\(\\)/);
- assert.match(source,/browser\\.disconnect\\(\\)/);
- assert.doesNotMatch(source,/browser\\.close\\(/);
- assert.match(source,/page\\.createCDPSession\\(\\)/);
- assert.doesNotMatch(source,/page\\.context\\(\\)\\.newCDPSession/);
+ assert.match(source,/puppeteer\.connect\(\{[\s\S]*?browserWSEndpoint: endpoint\.wsEndpoint/);
+ assert.match(source,/browser\.browserContexts\(\)/);
+ assert.match(source,/browser\.disconnect\(\)/);
+ assert.doesNotMatch(source,/browser\.close\(/);
+ assert.match(source,/page\.createCDPSession\(\)/);
+ assert.doesNotMatch(source,/page\.context\(\)\.newCDPSession/);
 });
 
 test("opening a new browser tab returns the generated tab id",()=>{
  const block=source.slice(source.indexOf("async function openBrowserTab"),source.indexOf("async function switchBrowserTab"));
- assert.match(block,/return \\{ success: true, id, title:/);
- assert.doesNotMatch(block,/id:\\s*target\\.id/);
+ assert.match(block,/return \{ success: true, id, title:/);
+ assert.doesNotMatch(block,/id:\s*target\.id/);
 });
 
 test("both browser click paths report click blockers instead of clicking through overlays",()=>{
