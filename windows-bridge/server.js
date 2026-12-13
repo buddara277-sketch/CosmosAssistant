@@ -1218,10 +1218,10 @@ async function readEdgeDevToolsEndpoint(userDataDir, fsImpl = fs) {
     error.details = { filePath, cause: String(cause && cause.message || cause).slice(0, 240) };
     throw error;
   }
-  const lines = String(raw).trim().split(/\\r?\\n/);
+  const lines = String(raw).trim().split(/\r?\n/);
   const port = Number(lines[0]);
   const websocketPath = String(lines[1] || "").trim();
-  if (port !== 9222 || !/^\\/devtools\\/browser\\/[A-Za-z0-9_-]+$/.test(websocketPath)) {
+  if (port !== 9222 || !/^\/devtools\/browser\/[A-Za-z0-9_-]+$/.test(websocketPath)) {
     const error = new Error("Файл DevToolsActivePort содержит недопустимый порт или WebSocket-путь. Разрешён только локальный порт 9222.");
     error.code = "EDGE_DEVTOOLS_ENDPOINT_INVALID";
     error.details = { filePath, port: Number.isFinite(port) ? port : null, websocketPath: websocketPath.slice(0, 160) };
@@ -1249,7 +1249,7 @@ async function getPuppeteerContext() {
       wrapped.code = "EDGE_CONNECTION_TIMEOUT";
       wrapped.cause = error;
       wrapped.details = {
-        endpoint: endpoint ? endpoint.wsEndpoint.replace(/\\/devtools\\/browser\\/.+$/, "/devtools/browser/[скрыто]") : "127.0.0.1:9222",
+        endpoint: endpoint ? endpoint.wsEndpoint.replace(/\/devtools\/browser\/.+$/, "/devtools/browser/[скрыто]") : "127.0.0.1:9222",
         endpointFile: endpoint && endpoint.filePath || error.details && error.details.filePath || null,
         cause: String(error && error.message || error).slice(0, 300)
       };
