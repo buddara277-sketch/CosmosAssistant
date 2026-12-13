@@ -846,3 +846,21 @@ test("latest generated image selection is limited to verified images from the cu
  assert.match(source,/Нет изображения, сгенерированного и проверенного в текущем сеансе Bridge/);
  assert.match(source,/saveGeneratedImagesFromText\(message\.content \|\| "", data\.__cosmosProviderMeta \|\| \{\}, requestedImageOutputFormat\(state\.transcript\)\)/);
 });
+
+test("GigaChat transcript strips OpenAI tool roles and converts tool calls to legacy function messages",()=>{
+ const fn=vm.runInNewContext("(" + extractFunction("normalizeGigaChatTranscript") + ")",{Array,Map,String,JSON});
+ const result=fn([
+  {role:"system",content:"rules",functions:[{name:"bad"}]},
+  {role:"assistant",content:"",tool_calls:[{id:"call-1",type:"function",function:{name:"open_website",arguments:"{}"}}]},
+  {role:"tool",tool_call_id:"call-1",content:"opened",thinking_functions:["bad"]},
+  {role:"user",content:"continue",tool_call_id:"invalid"}
+ ]);
+ assert.deepEqual(result,[
+  {role:"system",content:"rules"},
+  {role:"assistant",content:"",function_call:{name:"open_website",arguments:"{}"}},
+  {role:"function",name:"open_website",content:"opened"},
+  {role:"user",content:"continue"}
+ ]);
+ assert.ok(result.every(message=>["system","user","assistant","function"].includes(message.role)));
+ assert.ok(result.every(message=>!Object.hasOwn(message,"tool_calls")&&!Object.hasOwn(message,"tool_call_id")&&!Object.hasOwn(message,"functions")&&!Object.hasOwn(message,"thinking_functions")));
+});
