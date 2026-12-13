@@ -2643,7 +2643,8 @@ async function requestProvider(messages, includeFunctions) {
   }
   const headers = { Authorization: authorization, "Content-Type": "application/json" };
   if (modelConfig.provider === "gigachat") headers["User-Agent"] = "CosmosAssistant/0.3";
-  const providerMessages = modelConfig.provider === "gigachat" ? normalizeGigaChatTranscript(messages) : messages;\n  const payload = { model: modelConfig.model, messages: providerMessages, temperature: 0.3, stream: false };
+  const providerMessages = modelConfig.provider === "gigachat" ? normalizeGigaChatTranscript(messages) : messages;
+  const payload = { model: modelConfig.model, messages: providerMessages, temperature: 0.3, stream: false };
   if (includeFunctions) {
     if (modelConfig.provider === "gigachat") {
       payload.functions = [{ name: "text2image" }, ...LOCAL_FUNCTIONS];
