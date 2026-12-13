@@ -129,6 +129,62 @@ test("Cosmos attach never launches a duplicate when the isolated profile has a l
  assert.equal(launched,false);
 });
 
+test("Cosmos attach reports an owned launch PID when DevToolsActivePort never appears",async()=>{
+ const fn=vm.runInNewContext("("+extractFunction("launchCosmosEdgeForAttach",true)+")",{
+  process:{platform:"win32"},path,addDiagnosticLog:(event,data)=>logs.push({event,data}),
+  activeEdgeUserDataDir:null,BROWSER_PROFILE_DIR:"C:\\Cosmos\\EdgeProfile"
+ });
+ const logs=[];
+ let clock=0,launchCount=0;
+ await assert.rejects(fn({},{
+  profileMode:"cosmos",platform:"win32",userDataDir:"C:\\Cosmos\\EdgeProfile",
+  getRunningEdgeProcesses:()=>[],findEdgeProcessesUsingProfile:()=>[],
+  edgeExecutable:"msedge.exe",launchDetached:async()=>{launchCount++;return {pid:9876};},
+  readEdgeDevToolsEndpoint:async()=>{const e=new Error("ENOENT");e.code="ENOENT";throw e;},
+  isLocalTcpPortListening:async()=>false,
+  timeoutMs:500,now:()=>clock,sleep:async ms=>{clock+=ms;},
+  dispatcherFactory:()=>({})
+ }),error=>{
+  assert.equal(error.code,"EDGE_LAUNCH_ENDPOINT_TIMEOUT");
+  assert.equal(error.details.launchPid,9876);
+  assert.match(error.message,/PID 9876/);
+  return true;
+ });
+ assert.equal(launchCount,1);
+ const failure=logs.find(item=>item.event==="edge_launch_cdp_failed");
+ assert.equal(failure.data.launchPid,9876);
+ assert.equal(failure.data.code,"EDGE_LAUNCH_ENDPOINT_TIMEOUT");
+});
+
+test("a restarted Bridge reattaches to the persisted Cosmos Edge endpoint instead of launching another browser",async()=>{
+ const helper=extractFunction("connectToExistingEdgeProfile",true);
+ const getContext=extractFunction("getPuppeteerContext",true);
+ const calls={read:[],connect:[],launch:0,logs:[]};
+ const browser={browserContexts:()=>[{}],on:()=>{}};
+ const puppeteer={connect:async options=>{calls.connect.push(options);return browser;}};
+ const context={
+  path,Set,Map,WeakMap,Promise,Error,String,Number,Date,
+  puppeteerBrowser:null,puppeteerContext:null,puppeteerConnectPromise:null,
+  activeEdgeUserDataDir:null,activeBrowserTargetId:null,
+  puppeteerPageById:new Map(),puppeteerSessions:new WeakMap(),
+  browserProfileSelection:{mode:"cosmos"},EDGE_USER_DATA_DIR:"C:\\Edge\\Default",
+  loadPuppeteerCore:async()=>puppeteer,
+  currentEdgeLaunchConfig:()=>({userDataDir:"C:\\Cosmos\\EdgeProfile"}),
+  readEdgeDevToolsEndpoint:async dir=>{calls.read.push(dir);return {port:9444,wsEndpoint:"ws://127.0.0.1:9444/devtools/browser/persisted",filePath:dir+"\\DevToolsActivePort"};},
+  isLocalTcpPortListening:async port=>port===9444,
+  addDiagnosticLog:(event,data)=>calls.logs.push({event,data}),
+  launchCosmosEdgeForAttach:async()=>{calls.launch++;throw new Error("must not launch");}
+ };
+ const fn=vm.runInNewContext("(async()=>{const connectToExistingEdgeProfile=("+helper+");const getPuppeteerContext=("+getContext+");return await getPuppeteerContext();})()",context);
+ const result=await fn;
+ assert.ok(result);
+ assert.deepEqual(calls.read,["C:\\Cosmos\\EdgeProfile"]);
+ assert.equal(calls.connect.length,1);
+ assert.equal(calls.connect[0].browserWSEndpoint,"ws://127.0.0.1:9444/devtools/browser/persisted");
+ assert.equal(calls.launch,0);
+ assert.ok(calls.logs.some(item=>item.event==="edge_puppeteer_connected"&&item.data.endpointSource==="selected-profile"));
+});
+
 test("Cosmos auto-attach is disabled for a selected personal Edge profile",async()=>{
  const fn=vm.runInNewContext("("+extractFunction("launchCosmosEdgeForAttach",true)+")",{
   process:{platform:"win32"},path,addDiagnosticLog:()=>{},activeEdgeUserDataDir:null,
@@ -703,6 +759,59 @@ test("fetchWithNetworkRetry retries a connect timeout once with the Undici dispa
  assert.equal(logs.length,1);
  assert.equal(logs[0].event,"provider_network_retry");
  assert.equal(logs[0].data.maxAttempts,2);
+});
+
+test("provider Undici Agent is a module-scoped singleton",()=>{
+ let creations=0;
+ const fn=vm.runInNewContext("(()=>{let providerFetchDispatcher=null;"+extractFunction("getProviderFetchDispatcher")+";return getProviderFetchDispatcher;})()",{
+  require:name=>{assert.equal(name,"undici");return {Agent:class{constructor(options){creations++;this.options=options;}}};}
+ });
+ const first=fn(),second=fn();
+ assert.equal(first,second);
+ assert.equal(creations,1);
+ assert.deepEqual(JSON.parse(JSON.stringify(first.options)),{connect:{timeout:30000}});
+});
+
+test("requestProvider composes HTTP 401 refresh with a subsequent network retry",async()=>{
+ const logs=[],calls=[];
+ let authCalls=0,fetchCalls=0;
+ const response=(status,body)=>({
+  status,ok:status>=200&&status<300,text:async()=>JSON.stringify(body),
+  headers:{get:()=>null}
+ });
+ const context={
+  modelConfig:{provider:"gigachat",model:"GigaChat-3-Ultra"},
+  providerAuthorization:async()=>++authCalls===1?"initial-token":"refreshed-token",
+  providerUrl:()=>"https://api.giga.chat/chat/completions",
+  normalizeGigaChatTranscript:messages=>messages,
+  summarizeProviderRequest:()=>({messageCount:1}),
+  LOCAL_FUNCTIONS:[],AbortSignal,Buffer,Date,JSON,String,Number,Promise,
+  gigaAccessToken:"cached",gigaAccessTokenExpiresAt:999999,
+  getErrorCauseChain:error=>({nativeCode:error.cause?.code||error.code||null,chain:[]}),
+  isRetryableProviderConnectionError:error=>["UND_ERR_CONNECT_TIMEOUT","UND_ERR_SOCKET","ECONNRESET","ETIMEDOUT"].includes(error.cause?.code||error.code),
+  getProviderFetchDispatcher:()=>({id:"shared-agent"}),
+  addDiagnosticLog:(event,data)=>logs.push({event,data}),
+  imageResponseErrorDetails:()=>({message:"provider error"})
+ };
+ const fetchImpl=async(url,options)=>{
+  calls.push({url,authorization:options.headers.Authorization});
+  fetchCalls++;
+  if(fetchCalls===1)return response(401,{error:{message:"expired"}});
+  if(fetchCalls===2)throw Object.assign(new TypeError("fetch failed"),{cause:{code:"UND_ERR_CONNECT_TIMEOUT"}});
+  return response(200,{model:"GigaChat-3-Ultra",choices:[{message:{content:"ok"}}],usage:{prompt_tokens:12,completion_tokens:3,total_tokens:15}});
+ };
+ const fetchFn=extractFunction("fetchWithNetworkRetry",true);
+ const requestFn=extractFunction("requestProvider",true);
+ const run=vm.runInNewContext("(async()=>{const fetchWithNetworkRetry=("+fetchFn+");const requestProvider=("+requestFn+");return await requestProvider([{role:'user',content:'test'}],false);})()",{...context,fetch:fetchImpl});
+ const result=await run;
+ assert.equal(result.choices[0].message.content,"ok");
+ assert.equal(authCalls,2);
+ assert.equal(fetchCalls,3);
+ assert.equal(calls[0].authorization,"initial-token");
+ assert.equal(calls[1].authorization,"Bearer refreshed-token");
+ assert.equal(calls[2].authorization,"Bearer refreshed-token");
+ assert.ok(logs.some(item=>item.event==="gigachat_token_refresh"));
+ assert.equal(logs.filter(item=>item.event==="provider_network_retry").length,1);
 });
 
 test("fetchWithNetworkRetry does not retry non-connection errors",async()=>{
