@@ -379,6 +379,24 @@ test("buildServerSummary is top-level and callable from runAssistantTurn",()=>{a
 test("screen risk classifier requires confirmation for a messenger send button regardless of neutral purpose",()=>{const fn=vm.runInNewContext("("+extractFunction("classifyScreenPointRisk")+")");const result=fn({processName:"Telegram",windowTitle:"Telegram",role:"button",name:"Send"},"checking window title");assert.equal(result.required,true);});
 test("screen risk classifier defaults unknown UIA role to confirmation",()=>{const fn=vm.runInNewContext("("+extractFunction("classifyScreenPointRisk")+")");assert.equal(fn({processName:"msedge",role:"unknown",name:""},"checking title").required,true);});
 test("screen risk classifier allows neutral navigation in a known browser",()=>{const fn=vm.runInNewContext("("+extractFunction("classifyScreenPointRisk")+")");assert.equal(fn({processName:"msedge",role:"link",name:"Open report"},"checking title").required,false);});
+test("server summary counts directory listings and document reads as file operations",async()=>{
+ const fn=vm.runInNewContext("("+extractFunction("buildServerSummary",true)+")",{
+  fs:{promises:{stat:async()=>{throw new Error("unexpected file stat");}}},
+  path,Buffer,MAX_TOOL_ROUNDS:100
+ });
+ const result=await fn({
+  actions:[
+   {name:"list_directory",ok:true},
+   {name:"read_pc_document",ok:true},
+   {name:"read_pc_document",ok:true}
+  ],
+  files:[],toolCallsUsed:3,toolBudget:100
+ },[]);
+ assert.equal(result.files.calls,3);
+ assert.equal(result.files.successfulCalls,3);
+ assert.equal(result.files.verified,2);
+ assert.equal(result.files.unverified,0);
+});
 test("server summary marks a successful tool response with a missing file as unverified",async()=>{const fn=vm.runInNewContext("("+extractFunction("buildServerSummary",true)+")",{fs:{promises:{stat:async()=>{const e=new Error("missing");e.code="ENOENT";throw e;}}},path,Buffer,MAX_TOOL_ROUNDS:100});const result=await fn({actions:[{name:"create_or_edit_document",ok:true}],files:[{path:"C:/missing.docx",name:"missing.docx"}],toolCallsUsed:1,toolBudget:100},[]);assert.equal(result.files.successfulCalls,1);assert.equal(result.files.verified,0);assert.equal(result.files.unverified,1);assert.equal(result.files.items[0].verified,false);});
 test("screen click confirmation ignores model-supplied confirmed argument",()=>{assert.match(source,/clickScreenPoint\(args\.x, args\.y, args\.button, args\.description, userConfirmed, expectedScreenTarget\)/);assert.doesNotMatch(source,/clickScreenPoint\([^;]*args\.confirmed/);});
 
