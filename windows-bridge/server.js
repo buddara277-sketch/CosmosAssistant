@@ -1291,7 +1291,7 @@ async function edgeEvaluate(target, expression) {
     const envelope = await Promise.race([
       page.evaluate("() => (" + guardedExpression + ")"),
       new Promise((_, reject) => {
-        timer = setTimeout(() => {
+        timer = setTimeout(async () => {
           const error = new Error("Истекло время ожидания Playwright после 20 секунд. Состояние страницы неизвестно: команда могла успеть выполниться; не повторяй её вслепую.");
           error.code = "EDGE_EVALUATE_TIMEOUT";
           error.details = { targetId: target.id, url: page.url(), method: "page.evaluate", timeoutMs: 20000, mayHaveCompleted: true, recovery: await getEdgeRecoveryContext(target.id) };
