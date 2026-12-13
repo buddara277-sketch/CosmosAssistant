@@ -781,6 +781,7 @@ test("image output format defaults to JPG and switches to PNG only on explicit r
  assert.equal(fn("Нужен файл .png"),"png");
  assert.equal(fn("Сделай картинку в PNG"),"png");
  assert.equal(fn("Не PNG, а JPG"),"jpg");
+ assert.equal(fn("Не делай PNG, сделай JPG"),"jpg");
 });
 
 test("image output defaults to JPEG and converts only when PNG is explicitly requested",()=>{
