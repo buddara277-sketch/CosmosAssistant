@@ -929,7 +929,7 @@ function findEdgeProcessesUsingProfile(processes, userDataDir, defaultUserDataDi
   return (Array.isArray(processes) ? processes : []).filter(item => {
     const commandLine = String(item?.CommandLine || item?.commandLine || "");
     if (!commandLine || /(?:^|\s)--type=/i.test(commandLine)) return false;
-    const normalizedCommand = commandLine.replace(/["\']/g, "").replace(/[\\/]+/g, "\\").toLowerCase();
+    const normalizedCommand = commandLine.replaceAll("\"", "").replaceAll("'", "").replace(/[\\/]+/g, "\\").toLowerCase();
     const explicitProfile = normalizedCommand.includes("--user-data-dir=" + requested);
     const implicitDefaultProfile = requested === defaultDir && !/--user-data-dir(?:=|\s)/i.test(commandLine);
     return explicitProfile || implicitDefaultProfile;
