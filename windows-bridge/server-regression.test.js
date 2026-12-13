@@ -860,7 +860,8 @@ test("latest generated image selection is limited to verified images from the cu
 });
 
 test("GigaChat transcript converts tool calls to native function messages with object arguments",()=>{
- const fn=vm.runInNewContext("(" + extractFunction("normalizeGigaChatTranscript") + ")",{Array,Map,String,JSON});
+ const argumentNormalizer=vm.runInNewContext("(" + extractFunction("normalizeGigaChatFunctionArguments") + ")",{JSON});
+ const fn=vm.runInNewContext("(" + extractFunction("normalizeGigaChatTranscript") + ")",{Array,Map,String,JSON,normalizeGigaChatFunctionArguments:argumentNormalizer});
  const result=fn([
   {role:"system",content:"rules",functions:[{name:"bad"}]},
   {role:"assistant",content:"",tool_calls:[{id:"call-1",type:"function",function:{name:"open_website",arguments:"{\"url\":\"https://vk.ru\"}"}}]},
