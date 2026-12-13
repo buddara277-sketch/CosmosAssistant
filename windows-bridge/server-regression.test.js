@@ -1039,6 +1039,24 @@ test("Edge CDP attach checks the selected profile first and only uses the live p
  assert.match(block,/wrapped\.code = cause && cause\.code \|\| "EDGE_CONNECTION_FAILED"/);
  assert.doesNotMatch(block,/wrapped\.code = "EDGE_CONNECTION_TIMEOUT"/);
 });
+test("Edge CDP attach ignores stale DevToolsActivePort files when the port is not listening",()=>{
+ const block=extractFunction("getPuppeteerContext",true);
+ assert.match(block,/isLocalTcpPortListening\(candidateEndpoint\.port\)/);
+ assert.match(block,/EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
+ assert.match(block,/staleEndpointIgnored:\s*true/);
+ assert.match(block,/edge_cdp_not_listening/);
+ assert.match(block,/не будет закрывать окна/);
+});
+test("ECONNREFUSED is not retried as a transient Edge target failure",()=>{
+ const block=extractFunction("isRetryableEdgeTargetsError",true);
+ assert.match(block,/code === "ECONNREFUSED"/);
+ assert.match(block,/EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
+});
+test("Edge user-profile failure never instructs the user to close normal Edge windows",()=>{
+ assert.doesNotMatch(source,/Закрой все окна Edge/);
+ assert.doesNotMatch(source,/закрой Edge обычным способом/);
+ assert.match(source,/Bridge не будет закрывать обычные окна Edge/);
+});
 test("Edge target enumeration preserves the original CDP error code after retries",()=>{
  const block=source.slice(source.indexOf("async function edgeTargets"),source.indexOf("async function waitForPageNetworkQuiet"));
  assert.match(block,/if \(!error\.code\) error\.code = "EDGE_CONNECTION_FAILED"/);
