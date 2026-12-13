@@ -19,10 +19,12 @@ Branch: `cosmos-agent-0.8`
 - The final model call receives the stop reason and must report confirmed work and failures without retrying the blocked path.
 
 ### Image generation and saving
-- The first image-result processing path now receives provider HTTP status, request ID, content type, and response metadata.
-- `sourceName: "latest"` selects only images generated and verified during the current Bridge process session, not an arbitrary older file from the generated folder.
-- If no current-session image exists, saving fails explicitly rather than copying an unrelated image.
-- The copy operation still verifies the saved file signature and size.
+
+- Every successful generated image is automatically copied to the user's `Downloads` folder.
+- JPEG is the default output format. PNG is used only when the user's latest image request explicitly asks for PNG.
+- The Bridge exposes `Downloads` as an allowed workspace root and the Quick Access panel has a dedicated **Открыть «Загрузки»** button.
+- PNG/JPEG conversion is verified by file signature and size; transparent PNG backgrounds are composited onto white when converting to JPEG.
+- Automatic-save success/failure and the final path are recorded in the journal and returned to the chat.
 
 ### File-operation summary and spreadsheet instruction
 - Directory listings and document reads are included in file-operation counters.
