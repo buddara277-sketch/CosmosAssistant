@@ -3016,6 +3016,11 @@ function summarizeProviderRequest(payload, body) {
     functionDefinitionCount: Array.isArray(payload && payload.functions) ? payload.functions.length : 0
   };
 }
+function isRetryableProviderConnectionError(error) {
+  const causeInfo=getErrorCauseChain(error);
+  return ["UND_ERR_CONNECT_TIMEOUT","ETIMEDOUT","ECONNRESET","EAI_AGAIN"].includes(String(causeInfo.nativeCode||""));
+}
+
 async function requestProvider(messages, includeFunctions) {
   let authorization;
   try{authorization=await providerAuthorization(modelConfig.provider);}catch(error){
@@ -3057,14 +3062,24 @@ async function requestProvider(messages, includeFunctions) {
       try{headers.Authorization="Bearer "+await providerAuthorization("gigachat");}
       catch(error){addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"authorization_retry",errorCode:error.code||error.name||"AUTHORIZATION_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
     }
-    try {
-      response=await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
-        method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(90000)
-      });
-    } catch(error) {
-      const causeInfo=getErrorCauseChain(error);
-      addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",nativeCode:causeInfo.nativeCode,errorChain:causeInfo.chain,httpStatus:null,requestId:null,contentType:null,responseReceived:false,...requestDiagnostics,message:String(error.message||error).slice(0,500)});
-      throw error;
+    let networkAttempt=0;
+    while(true){
+      try {
+        response=await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
+          method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(90000)
+        });
+        break;
+      } catch(error) {
+        const causeInfo=getErrorCauseChain(error);
+        if(networkAttempt===0&&isRetryableProviderConnectionError(error)){
+          networkAttempt++;
+          addDiagnosticLog("provider_network_retry",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",attempt:networkAttempt+1,maxAttempts:2,nativeCode:causeInfo.nativeCode,delayMs:750,durationMs:Date.now()-startedAt,...requestDiagnostics});
+          await new Promise(resolve=>setTimeout(resolve,750));
+          continue;
+        }
+        addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",durationMs:Date.now()-startedAt,attempts:networkAttempt+1,errorCode:error.name||"NETWORK_ERROR",nativeCode:causeInfo.nativeCode,errorChain:causeInfo.chain,httpStatus:null,requestId:null,contentType:null,responseReceived:false,...requestDiagnostics,message:String(error.message||error).slice(0,500)});
+        throw error;
+      }
     }
     if(modelConfig.provider!=="gigachat"||response.status!==401||authAttempt===1)break;
     gigaAccessToken="";gigaAccessTokenExpiresAt=0;
