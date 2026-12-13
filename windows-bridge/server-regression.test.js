@@ -793,7 +793,8 @@ test("requestProvider composes HTTP 401 refresh with a subsequent network retry"
   getProviderFetchDispatcher:()=>({id:"shared-agent"}),
   setTimeout:fn=>{fn();return 0;},
   addDiagnosticLog:(event,data)=>logs.push({event,data}),
-  imageResponseErrorDetails:()=>({message:"provider error"}),\n  parseImageGenerationFailure:()=>null
+  imageResponseErrorDetails:()=>({message:"provider error"}),
+  parseImageGenerationFailure:()=>null
  };
  const fetchImpl=async(url,options)=>{
   calls.push({url,authorization:options.headers.Authorization});
