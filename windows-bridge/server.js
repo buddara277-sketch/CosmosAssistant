@@ -1342,13 +1342,47 @@ async function launchCosmosEdgeForAttach(puppeteer, deps) {
     await sleep(250);
   }
   const error = new Error("Bridge запустил управляемый Edge, но не получил рабочий DevToolsActivePort за " + timeoutMs + " мс. Личный профиль и обычные окна не затрагивались.");
-  error.code = "EDGE_COSMOS_LAUNCH_CDP_TIMEOUT";
+  error.code = "EDGE_LAUNCH_ENDPOINT_TIMEOUT";
   error.details = {
     userDataDir: profileDir, launchPid: processInfo?.pid || null,
     timeoutMs, cause: String(lastError?.message || lastError || "DevToolsActivePort unavailable").slice(0, 400)
   };
   addDiagnosticLog("edge_launch_cdp_failed", { code: error.code, ...error.details });
   throw error;
+}
+
+async function connectToExistingEdgeProfile(puppeteer, userDataDir, source, deps) {
+  deps = deps || {};
+  const readEndpoint = deps.readEdgeDevToolsEndpoint || readEdgeDevToolsEndpoint;
+  const isListening = deps.isLocalTcpPortListening || isLocalTcpPortListening;
+  const connect = deps.connect || ((endpoint) => puppeteer.connect({
+    browserWSEndpoint: endpoint.wsEndpoint, timeout: 7000, protocolTimeout: 15000
+  }));
+  const endpoint = await readEndpoint(userDataDir);
+  if (!(await isListening(endpoint.port))) {
+    const error = new Error(
+      "DevToolsActivePort найден, но порт 127.0.0.1:" + endpoint.port +
+      " не слушается. Текущая сессия Edge не подключена к CDP; обычные окна и профиль не затрагивались."
+    );
+    error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
+    error.details = {
+      endpointFile: endpoint.filePath, endpointSource: source,
+      port: endpoint.port, profileMode: deps.profileMode || browserProfileSelection.mode,
+      staleEndpointIgnored: true
+    };
+    (deps.addDiagnosticLog || addDiagnosticLog)("edge_cdp_not_listening", error.details);
+    throw error;
+  }
+  let browser;
+  try {
+    browser = await connect(endpoint);
+  } catch (cause) {
+    const error = cause instanceof Error ? cause : new Error(String(cause));
+    error.edgeEndpoint = endpoint;
+    error.edgeEndpointSource = source;
+    throw error;
+  }
+  return { browser, endpoint, endpointSource: source };
 }
 
 async function getPuppeteerContext() {
@@ -1373,30 +1407,17 @@ async function getPuppeteerContext() {
       const userDataDir = candidate.userDataDir;
       if (!userDataDir || seen.has(path.resolve(userDataDir))) continue;
       seen.add(path.resolve(userDataDir));
-      let candidateEndpoint;
-      try { candidateEndpoint = await readEdgeDevToolsEndpoint(userDataDir); }
-      catch (error) { endpointErrors.push(error); continue; }
-      if (!(await isLocalTcpPortListening(candidateEndpoint.port))) {
-        const unavailable = new Error(
-          "DevToolsActivePort найден, но порт 127.0.0.1:" + candidateEndpoint.port +
-          " не слушается. Текущая сессия Edge не подключена к CDP; обычные окна и профиль не затрагивались."
-        );
-        unavailable.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
-        unavailable.details = {
-          endpointFile: candidateEndpoint.filePath, endpointSource: candidate.source,
-          port: candidateEndpoint.port, profileMode: browserProfileSelection.mode,
-          staleEndpointIgnored: true
-        };
-        unavailableEndpoints.push(unavailable);
-        addDiagnosticLog("edge_cdp_not_listening", unavailable.details);
-        continue;
-      }
       try {
-        browser = await puppeteer.connect({ browserWSEndpoint: candidateEndpoint.wsEndpoint, timeout: 7000, protocolTimeout: 15000 });
-        endpoint = candidateEndpoint;
-        endpointSource = candidate.source;
+        const attached = await connectToExistingEdgeProfile(puppeteer, userDataDir, candidate.source);
+        browser = attached.browser;
+        endpoint = attached.endpoint;
+        endpointSource = attached.endpointSource;
         break;
-      } catch (error) { connectErrors.push({ error, endpoint: candidateEndpoint, source: candidate.source }); }
+      } catch (error) {
+        if (error.code === "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE") unavailableEndpoints.push(error);
+        else if (error.edgeEndpoint) connectErrors.push({ error, endpoint: error.edgeEndpoint, source: error.edgeEndpointSource || candidate.source });
+        else endpointErrors.push(error);
+      }
     }
     let autoLaunchError = null;
     if (!browser && browserProfileSelection.mode === "cosmos") {
