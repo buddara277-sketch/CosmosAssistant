@@ -735,6 +735,27 @@ test("existing CDP session failure does not launch a duplicate Edge profile",()=
  assert.match(open,/navigateExistingTarget\(targets,\s*"after_primary_launch_failure"\)/);
  assert.match(open,/edge_recovery_profile_selected/);
 });
+test("openBrowserSite does not launch a second Edge instance after an existing CDP tab fails navigation",async()=>{
+ const code=extractFunction("openBrowserSite",true);
+ const target={id:"authenticated-tab",type:"page",url:"https://mail.google.com/",webSocketDebuggerUrl:"ws://127.0.0.1/devtools/page/1"};
+ const fn=vm.runInNewContext("("+code+")",{
+  process:{platform:"win32"},
+  assertPublicBrowserUrl:async value=>value,
+  currentEdgeLaunchConfig:()=>({userDataDir:"C:/Cosmos/EdgeProfile",profileDirectory:"Default"}),
+  fs:{promises:{mkdir:async()=>{}}},
+  edgeTargets:async()=>[target],
+  activeBrowserTargetId:null,
+  edgeCommand:async()=>{const error=new Error("CDP command timeout");error.code="EDGE_COMMAND_TIMEOUT";throw error;},
+  getEdgeRecoveryContext:async id=>({cdpReachable:true,targetId:id,targetStillOpen:true,tabs:[{id:target.id,url:target.url}]}),
+  addDiagnosticLog:()=>{}
+ });
+ await assert.rejects(()=>fn("https://vk.com/feed"),error=>{
+  assert.equal(error.code,"EDGE_COMMAND_TIMEOUT");
+  assert.equal(error.details.duplicateLaunchPrevented,true);
+  return true;
+ });
+});
+
 test("latest generated image selection is limited to verified images from the current Bridge session",()=>{
  assert.match(source,/let latestGeneratedImageNames = \[\]/);
  assert.match(source,/latestGeneratedImageNames = \[\]/);
