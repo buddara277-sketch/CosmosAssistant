@@ -249,7 +249,7 @@ test("confirmed actions are recorded and repeated confirmed failures stop",()=>{
 test("Edge timeout recovery inspects open tabs without replaying the command",async()=>{
   const code=extractFunction("getEdgeRecoveryContext",true);
   const fn=vm.runInNewContext("("+code+")",{
-    URL,AbortSignal:{timeout:ms=>({timeout:ms})},activeBrowserTargetId:"tab-1"
+    URL,AbortSignal:{timeout:ms=>({timeout:ms})},activeBrowserTargetId:"tab-1",puppeteerBrowser:null,puppeteerContext:null
   });
   const result=await fn("tab-1",async(url,options)=>{
     assert.equal(url,"http://127.0.0.1:9222/json/list");
@@ -272,7 +272,7 @@ test("Edge timeout recovery inspects open tabs without replaying the command",as
 test("Edge timeout recovery reports an unavailable CDP endpoint safely",async()=>{
   const code=extractFunction("getEdgeRecoveryContext",true);
   const fn=vm.runInNewContext("("+code+")",{
-    URL,AbortSignal:{timeout:()=>({})},activeBrowserTargetId:null
+    URL,AbortSignal:{timeout:()=>({})},activeBrowserTargetId:null,puppeteerBrowser:null,puppeteerContext:null
   });
   const result=await fn("missing",async()=>{throw new Error("connection refused")});
   assert.equal(result.cdpReachable,false);
@@ -1016,10 +1016,10 @@ test("browser driver uses Puppeteer for Edge attachment, page navigation and eva
  assert.doesNotMatch(targets,/fetch\(["']http:\/\/127\.0\.0\.1:9222\/json\/list/);
  assert.match(evaluate,/page\.evaluate/);
  assert.doesNotMatch(evaluate,/new WebSocket/);
- assert.match(command,/newCDPSession/);
+ assert.match(command,/page\.createCDPSession\(\)/);
  assert.doesNotMatch(command,/new WebSocket/);
- assert.match(wait,/page\.waitForLoadState\(["']domcontentloaded/);
- assert.match(source,/chromium\.connectOverCDP\(["']http:\/\/127\.0\.0\.1:9222/);
+ assert.match(wait,/page\.waitForFunction\(\(\) => document\.readyState/);
+ assert.match(source,/puppeteer\.connect\(\{[\s\S]*?browserWSEndpoint: endpoint\.wsEndpoint/);
  assert.match(source,/page\.goto\(targetUrl, \{ waitUntil: "domcontentloaded"/);
  assert.match(source,/context\.newPage\(\)/);
  assert.match(source,/bringToFront\(\)/);
