@@ -802,6 +802,22 @@ test("agent prompt does not ask for filename before automatic image save",()=>{
  assert.match(html,/PNG создавай только если пользователь явно попросил PNG/);
 });
 
+test("natural image-edit requests with an existing chat image route to image editing",()=>{
+ assert.match(html,/function isImageEditRequest/);
+ assert.match(html,/loadLastGeneratedImageForEdit/);
+ assert.match(html,/generatedImageSources/);
+ assert.match(html,/Перегенерацию вместо редактирования я не запускаю/);
+ assert.match(source,/поуютнее\|уютнее\|красивее\|лежак\|шезлонг/);
+ assert.match(source,/api\.openai\.com\/v1\/images\/edits/);
+});
+test("image edit provider failures preserve stage, HTTP status, request ID and error code",()=>{
+ assert.match(source,/image_edit_request_started/);
+ assert.match(source,/stage:"request"/);
+ assert.match(source,/stage:"provider_result"/);
+ assert.match(source,/requestId/);
+ assert.match(source,/errorCode:data\.error\?\.code/);
+});
+
 test("image edit endpoint also auto-saves to Downloads as JPEG",()=>{assert.match(source,/provider:"openai"\}\);/);assert.match(source,/generated_image_autosaved/);assert.match(source,/image_edited.*savedToTarget/);});
 test("text2image response reports actual automatic Downloads paths",()=>{assert.match(source,/Автоматически сохранено в «Загрузки»/);assert.match(source,/savedImagePaths/);});
 
