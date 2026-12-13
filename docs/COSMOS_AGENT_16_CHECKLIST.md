@@ -185,3 +185,11 @@
 - GitHub Actions run `49117139514`: `node-check` — success; `npm test` — **133/133, 0 failures**; `windows-office-script-check` — success.
 - Дополнительный run `49117139542`: `bridge-syntax` — success.
 - Это подтверждает синтаксис и автоматические регрессии. Реальный повторный запрос GigaChat с ответом провайдера, attach к текущему Edge, чтение вкладки и VK playback всё ещё требуют E2E-проверки на Windows.
+
+
+## Дополнительный дефект Edge — 13.12.2026
+
+- **Причина подтверждена в исходнике ветки:** `edgeTargets()` вызывала `context.pages()` без `await`, после чего передавала Promise в `for...of`. В Puppeteer Core `BrowserContext.pages()` асинхронна; это непосредственно объясняет `TypeError: pages is not iterable`.
+- **Исправление внесено:** `const pages = await context.pages();`.
+- **Регрессия добавлена:** отдельный тест подменяет `context.pages()` асинхронной функцией, которая возвращает Promise с массивом вкладок, и проверяет, что `edgeTargets()` дожидается результата и возвращает вкладку.
+- **Статус:** код исправлен в ветке `cosmos-agent-0.8-edge-fix`; автоматический CI и живой Windows/Edge E2E ещё не подтверждены. Пункт нельзя считать закрытым до проверки на Windows.
