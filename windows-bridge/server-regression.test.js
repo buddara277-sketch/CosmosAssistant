@@ -756,6 +756,14 @@ test("openBrowserSite does not launch a second Edge instance after an existing C
  });
 });
 
+test("save_generated_image contract separates sourceName from destination filename",()=>{
+ assert.match(source,/sourceName — ТОЛЬКО/);
+ assert.match(source,/НИКОГДА не имя целевого файла/);
+ assert.match(html,/sourceName — это ИСТОЧНИК, а не имя назначения/);
+ assert.match(html,/никогда не передавай туда имя вроде/);
+ assert.match(html,/имя файла и папка указываются только в targetPath/);
+});
+
 test("latest generated image selection is limited to verified images from the current Bridge session",()=>{
  assert.match(source,/let latestGeneratedImageNames = \[\]/);
  assert.match(source,/latestGeneratedImageNames = \[\]/);
