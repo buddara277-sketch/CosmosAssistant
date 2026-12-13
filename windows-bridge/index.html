@@ -286,7 +286,7 @@ $("openDownloads").onclick=async()=>{const b=$("openDownloads");b.disabled=true;
 $("addRoot").onclick=async()=>{const b=$("addRoot");b.disabled=true;b.textContent="Ожидаю выбор папки…";try{const d=await api("/api/assistant/roots/select",{method:"POST"});if(d.cancelled)addMessage("ai","Выбор рабочей папки отменён.");else{await loadRoots();addMessage("ai","Добавлена рабочая папка: "+d.path)}}catch(e){addMessage("ai","Не удалось добавить папку: "+e.message)}finally{b.disabled=false;b.textContent="Добавить рабочую папку…"}};
 $("send").onclick=()=>send();$("prompt").addEventListener("input",resizePrompt);$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}});resizePrompt();
 function isImageEditRequest(prompt){
- return /(?:поуютнее|уютнее|красивее|улучш|поправ|отредакт|измени|изменить|сделай|сделать|добавь|добавить|убери|убрать|поверни|разверни|перемести|переставь|лежак|шезлонг|ракурс|фон|пусть.*(?:смотрит|стоит|лежит)|смотрит.*(?:море|воду|океан))/i.test(String(prompt||""));
+ return /(?:поуютнее|уютнее|красивее|улучш\w*|поправ\w*|отредакт\w*|измен\w*|добав\w*|убер\w*|поверни|разверни|перемести|переставь|лежак|шезлонг|ракурс|фон|пусть.*(?:смотрит|стоит|лежит)|смотрит.*(?:море|воду|океан)|сделай.{0,40}(?:картин|изображ|фото|уют|красив))/i.test(String(prompt||""));
 }
 async function loadLastGeneratedImageForEdit(){
  const messages=[...$("chat").querySelectorAll(".msg.ai")].reverse();
