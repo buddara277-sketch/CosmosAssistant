@@ -114,7 +114,8 @@ test("tool budget is bounded and counts actual tool invocations",()=>{
   assert.equal(normalize(75),75);
   assert.equal(normalize(1000),100);
   assert.ok(source.includes("state.toolCallsUsed++"));
-  assert.ok(source.includes("state.consecutiveFailureCount >= 3"));
+  assert.ok(source.includes("registerToolFailure(state,callName,errorCode)"));
+  assert.match(source,/function registerToolFailure/);
 });
 test("working folders include Desktop Ai and validate saved output",()=>{
   assert.ok(source.includes("    desktop,"));
@@ -147,7 +148,8 @@ test("long research retains older site results in compact form",()=>{
 });
 
 test("confirmed actions are recorded and repeated confirmed failures stop",()=>{
-  const record=vm.runInNewContext("("+extractFunction("recordConfirmedAction")+")",{Map});
+  const register=vm.runInNewContext("("+extractFunction("registerToolFailure")+")",{String,Number,Map,addDiagnosticLog:()=>{}});
+  const record=vm.runInNewContext("("+extractFunction("recordConfirmedAction")+")",{Map,registerToolFailure:register});
   const state={actions:[],repeatedFailures:new Map(),consecutiveFailureCount:0,lastFailureKey:null,stopReason:""};
   record(state,"click_browser_element",{ok:true,data:{message:"Clicked and verified"}});
   assert.equal(state.actions[0].ok,true);
@@ -726,7 +728,7 @@ test("tool retry guard still stops three identical consecutive errors",()=>{
 });
 test("existing CDP session failure does not launch a duplicate Edge profile",()=>{
  const open=extractFunction("openBrowserSite",true);
- assert.match(open,/duplicateLaunchPrevented:true/);
+ assert.match(open,/duplicateLaunchPrevented:\s*true/);
  assert.match(open,/CDP уже подключён к существующей сессии Edge/);
  assert.match(open,/Повторный запуск другого профиля отменён/);
  assert.match(open,/recovery\.cdpReachable === true && Array\.isArray\(recovery\.tabs\) && recovery\.tabs\.length/);
