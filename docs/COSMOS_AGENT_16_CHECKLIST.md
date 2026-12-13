@@ -198,7 +198,17 @@
 ### Дополнительная защита Edge retry — 13.12.2026
 
 - Исправлена политика повторов в `edgeTargets()`: программные ошибки (включая `TypeError: pages is not iterable`), отсутствие/некорректность DevTools endpoint, отсутствие Puppeteer и отсутствие browser context больше не запускают бессмысленные повторные попытки.
-- Повтор разрешён только для временных ошибок соединения: `EDGE_CONNECTION_FAILED`, `EDGE_CONNECTION_TIMEOUT`, `ECONNRESET`, `ECONNREFUSED`, `ETIMEDOUT`, `EPIPE`, `EHOSTUNREACH`, `ENETUNREACH`, `ERR_SOCKET_CLOSED` и явно распознаваемых WebSocket/connection timeout/reset.
+- Повтор разрешён только для временных ошибок соединения: `EDGE_CONNECTION_FAILED`, `EDGE_CONNECTION_TIMEOUT`, `ECONNRESET`, `ETIMEDOUT`, `EPIPE`, `EHOSTUNREACH`, `ENETUNREACH`, `ERR_SOCKET_CLOSED` и явно распознаваемых WebSocket/connection timeout/reset. `ECONNREFUSED` и `EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE` не повторяются: сначала проверяется TCP-listener, устаревший `DevToolsActivePort` игнорируется.
 - Добавлены регрессии на отказ повторять TypeError и на классификацию временной ошибки соединения.
 - Обновлён workflow: для PR в `cosmos-agent-0.8` запускаются установка зависимостей, проверка JS/inline scripts, полный `npm test` и Windows Office script check. Ранее workflow для этой ветки выполнял только syntax checks, поэтому новый полный тестовый прогон обязателен.
 - Статус до завершения CI: ожидает полного автоматического прогона; реальная проверка Edge остаётся Windows E2E.
+
+
+### Уточнение Edge CDP при отказе подключения — 13.12.2026
+
+- Перед `puppeteer.connect()` Bridge проверяет TCP-listener по фактическому порту из `DevToolsActivePort`, а не полагается на наличие файла.
+- Если порт не слушается, endpoint помечается как устаревший (`staleEndpointIgnored: true`), записывается `edge_cdp_not_listening`, возвращается `EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE`. В этом сценарии Bridge не делает повторных попыток к заведомо закрытому порту.
+- Ошибка `ECONNREFUSED` также исключена из retry-классификатора: это отказ соединения, а не повод повторять запрос три раза.
+- Инструкции панели и сообщения об ошибке больше не предлагают закрывать обычные окна Edge. Bridge не завершает пользовательские процессы, не перезапускает личный профиль и не открывает дублирующее окно ради чтения текущих вкладок.
+- Для чтения уже открытой вкладки требуется активная CDP/remote-debugging сессия Edge. Если listener отсутствует, Bridge сообщает точную причину и сохраняет текущие окна/профиль без изменений.
+- GitHub Actions на HEAD `09dee21739f7a4b5568f1537924677b0de494ee3`: `node-check` — success; `windows-office-script-check` — success; отдельный `bridge-syntax` — success. Живой attach и чтение вкладки на Windows всё ещё ожидают проверки.
