@@ -2381,6 +2381,13 @@ async function executeLocalFunction(name, args, context = {}) {
   throw new Error("Инструмент не разрешён: " + name);
 }
 
+function requestedImageOutputFormat(prompt) {
+  const value=String(prompt||"").toLowerCase();
+  const explicitlyPng=/(?:в\s+формате\s+png|формат(?:е)?\s*[:=]?\s*png|сохран(?:и|ить|яй)[^.\n]{0,100}\bpng\b|именно\s+png|png[- ](?:файл|изображение)|\.png\b)/i.test(value);
+  const explicitlyNotPng=/(?:не|без)\s+(?:нужно\s+)?(?:в\s+формате\s+)?png\b/i.test(value);
+  return explicitlyPng&&!explicitlyNotPng?"png":"jpg";
+}
+
 function convertImageFormat(sourcePath,targetPath,format) {
   if(process.platform!=="win32")throw new Error("Преобразование изображений доступно только в Windows.");
   const source64=Buffer.from(path.resolve(sourcePath),"utf8").toString("base64");
@@ -2489,7 +2496,7 @@ function imageResponseErrorDetails(rawText) {
   }
 }
 
-async function saveGeneratedImagesFromText(content, providerMeta = {}) {
+async function saveGeneratedImagesFromText(content, providerMeta = {}, requestedFormat = "jpg") {
   if (modelConfig.provider !== "gigachat") return [];
   const ids = [...String(content || "").matchAll(/<img\b[^>]*\bsrc=["']([0-9a-f-]{36})["'][^>]*>/gi)].map(match => match[1]);
   if (!ids.length) return [];
@@ -2550,9 +2557,10 @@ async function saveGeneratedImagesFromText(content, providerMeta = {}) {
         await fs.promises.mkdir(downloadsDir,{recursive:true});
         if(!isInsideSearchRoots(downloadsDir))throw new Error("Папка Downloads не входит в разрешённые корни Bridge.");
         const stamp=new Date().toISOString().replace(/[:.]/g,"-");
-        const autoTarget=path.join(downloadsDir,"Cosmos_"+stamp+"_"+crypto.randomUUID().slice(0,8)+".jpg");
+        const autoExtension=requestedFormat==="png"?".png":".jpg";
+        const autoTarget=path.join(downloadsDir,"Cosmos_"+stamp+"_"+crypto.randomUUID().slice(0,8)+autoExtension);
         autoSave=await saveGeneratedImage(name,autoTarget,true);
-        addDiagnosticLog("generated_image_autosaved",{source:name,target:autoSave.path,bytes:autoSave.bytes,mime:autoSave.mime,verified:autoSave.verified,format:"jpg"});
+        addDiagnosticLog("generated_image_autosaved",{source:name,target:autoSave.path,bytes:autoSave.bytes,mime:autoSave.mime,verified:autoSave.verified,format:requestedFormat});
       } catch(error) {
         autoSaveError=String(error.message||error).slice(0,500);
         addDiagnosticLog("generated_image_auto_save_failed",{source:name,targetDirectory:path.join(os.homedir(),"Downloads"),errorCode:error.code||"AUTO_SAVE_FAILED",message:autoSaveError});
@@ -2949,7 +2957,7 @@ async function runAssistantTurn(messages, options = {}) {
     const modernCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
     const legacyCall = message.function_call || null;
     if (!modernCalls.length && !legacyCall) {
-      const images = await saveGeneratedImagesFromText(message.content || "", data.__cosmosProviderMeta || {});
+      const images = await saveGeneratedImagesFromText(message.content || "", data.__cosmosProviderMeta || {}, requestedImageOutputFormat(state.transcript));
       state.images=(state.images||[]).concat(images);
       state.files=(state.files||[]).concat(images.map(image=>({path:image.path,name:image.name,operation:"created",kind:"generated_image",bytes:image.bytes})));
       if(images.length)state.actions.push({name:"text2image",ok:true,summary:images.every(image=>image.savedToTarget===true)?"Изображение создано, проверено и автоматически сохранено в Downloads.":"Изображение создано и проверено; автоматическое сохранение в Downloads требует проверки.",details:images.map(image=>({internalPath:image.path,userPath:image.userPath||null,savedToTarget:image.savedToTarget===true,verified:image.verified===true,error:image.autoSaveError||null}))});
@@ -3132,9 +3140,11 @@ const server = http.createServer(async (req, res) => {
           await fs.promises.mkdir(downloadsDir,{recursive:true});
           if(!isInsideSearchRoots(downloadsDir))throw new Error("Папка Downloads не входит в разрешённые корни Bridge.");
           const stamp=new Date().toISOString().replace(/[:.]/g,"-");
-          const autoTarget=path.join(downloadsDir,"Cosmos_"+stamp+"_"+crypto.randomUUID().slice(0,8)+".jpg");
+          const outputFormat=requestedImageOutputFormat(prompt);
+          const autoExtension=outputFormat==="png"?".png":".jpg";
+          const autoTarget=path.join(downloadsDir,"Cosmos_"+stamp+"_"+crypto.randomUUID().slice(0,8)+autoExtension);
           autoSave=await saveGeneratedImage(name,autoTarget,true);
-          addDiagnosticLog("generated_image_autosaved",{source:name,target:autoSave.path,bytes:autoSave.bytes,mime:autoSave.mime,verified:autoSave.verified,format:"jpg",provider:"openai"});
+          addDiagnosticLog("generated_image_autosaved",{source:name,target:autoSave.path,bytes:autoSave.bytes,mime:autoSave.mime,verified:autoSave.verified,format:outputFormat,provider:"openai"});
         } catch(error) {
           autoSaveError=String(error.message||error).slice(0,500);
           addDiagnosticLog("generated_image_auto_save_failed",{source:name,targetDirectory:path.join(os.homedir(),"Downloads"),errorCode:error.code||"AUTO_SAVE_FAILED",message:autoSaveError,provider:"openai"});
