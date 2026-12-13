@@ -692,3 +692,52 @@ test("waitForNewBrowserTarget does not disguise a dead CDP connection as navigat
   assert.match(wait,/error\?\.code===\"EDGE_CONNECTION_TIMEOUT\"\) throw error/);
   assert.match(wait,/EDGE_NAVIGATION_TIMEOUT/);
 });
+
+
+test("tool retry guard stops after repeated failures even when error codes alternate",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("registerToolFailure")+")",{
+  String,Number,Map,addDiagnosticLog:()=>{}
+ });
+ const state={repeatedFailures:new Map(),failuresByTool:new Map(),totalToolFailures:0,lastFailureKey:null,consecutiveFailureCount:0,stopReason:""};
+ for(let i=0;i<5;i++)fn(state,"list_directory","ERR_"+i);
+ assert.equal(state.totalToolFailures,5);
+ assert.equal(state.failuresByTool.get("list_directory"),5);
+ assert.match(state.stopReason,/пяти ошибок за один запрос/);
+});
+test("tool retry guard applies a cumulative eight-failure limit across different tools",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("registerToolFailure")+")",{
+  String,Number,Map,addDiagnosticLog:()=>{}
+ });
+ const state={repeatedFailures:new Map(),failuresByTool:new Map(),totalToolFailures:0,lastFailureKey:null,consecutiveFailureCount:0,stopReason:""};
+ const sequence=[["tool_a","A1"],["tool_b","B1"],["tool_a","A2"],["tool_b","B2"],["tool_a","A3"],["tool_b","B3"],["tool_a","A4"],["tool_b","B4"]];
+ for(const [name,code] of sequence)fn(state,name,code);
+ assert.equal(state.totalToolFailures,8);
+ assert.match(state.stopReason,/общий предел восьми/);
+});
+test("tool retry guard still stops three identical consecutive errors",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("registerToolFailure")+")",{
+  String,Number,Map,addDiagnosticLog:()=>{}
+ });
+ const state={repeatedFailures:new Map(),failuresByTool:new Map(),totalToolFailures:0,lastFailureKey:null,consecutiveFailureCount:0,stopReason:""};
+ fn(state,"open_website","EDGE_NAVIGATION_TIMEOUT");
+ fn(state,"open_website","EDGE_NAVIGATION_TIMEOUT");
+ fn(state,"open_website","EDGE_NAVIGATION_TIMEOUT");
+ assert.match(state.stopReason,/три раза подряд/);
+});
+test("existing CDP session failure does not launch a duplicate Edge profile",()=>{
+ const open=extractFunction("openBrowserSite",true);
+ assert.match(open,/duplicateLaunchPrevented:true/);
+ assert.match(open,/CDP уже подключён к существующей сессии Edge/);
+ assert.match(open,/Повторный запуск другого профиля отменён/);
+ assert.match(open,/recovery\.cdpReachable === true && Array\.isArray\(recovery\.tabs\) && recovery\.tabs\.length/);
+ assert.match(open,/navigateExistingTarget\(targets,"after_primary_launch_failure"\)/);
+ assert.match(open,/edge_recovery_profile_selected/);
+});
+test("latest generated image selection is limited to verified images from the current Bridge session",()=>{
+ assert.match(source,/let latestGeneratedImageNames = \[\]/);
+ assert.match(source,/latestGeneratedImageNames = \[\]/);
+ assert.match(source,/latestGeneratedImageNames\.push\(name\)/);
+ assert.match(source,/latestGeneratedImageNames\.slice\(\)\.reverse\(\)/);
+ assert.match(source,/Нет изображения, сгенерированного и проверенного в текущем сеансе Bridge/);
+ assert.match(source,/saveGeneratedImagesFromText\(message\.content \|\| "", data\.__cosmosProviderMeta \|\| \{\}\)/);
+});
