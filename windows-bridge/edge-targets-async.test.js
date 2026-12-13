@@ -69,8 +69,9 @@ test("edgeTargets does not iterate a Promise or report a false connection failur
 });
 
 test("Edge target retries are limited to transient connection failures", () => {
-  const code = extractAsyncFunction("isRetryableEdgeTargetsError");
-  const isRetryable = vm.runInNewContext("(" + code + ")");
+  const match = source.match(/function isRetryableEdgeTargetsError\\(error\\) \\{[\\s\\S]*?\\n\\}/);
+  assert.ok(match, "Missing isRetryableEdgeTargetsError");
+  const isRetryable = vm.runInNewContext("(" + match[0] + ")", { TypeError });
   assert.equal(isRetryable(new TypeError("pages is not iterable")), false);
   assert.equal(isRetryable(Object.assign(new Error("socket reset"), { code: "ECONNRESET" })), true);
   assert.equal(isRetryable(Object.assign(new Error("invalid DevToolsActivePort"), { code: "EDGE_DEVTOOLS_ENDPOINT_INVALID" })), false);
