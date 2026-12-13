@@ -3290,7 +3290,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/assistant/roots/select") return send(res, 200, selectWorkingFolder());
     if (req.method === "GET" && url.pathname === "/api/assistant/roots") return send(res, 200, { roots: searchRoots(), customRoots });
-    if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots(), searchRoots: searchRoots() });
+    if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots(), searchRoots: searchRoots(), downloadsPath: path.join(os.homedir(), "Downloads") });
     if (req.method === "GET" && url.pathname === "/api/github-monitor/status") {
       return send(res, 200, githubMonitor.status());
     }
