@@ -585,6 +585,22 @@ test("GigaChat image download refreshes an expired bearer token once after HTTP 
  assert.match(source,/gigachat_token_refresh/);
 });
 
+test("GigaChat provider retries only transient connection failures once",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("isRetryableProviderConnectionError")+")",{
+  getErrorCauseChain:error=>({nativeCode:error.nativeCode||error.code||error.cause?.code||null})
+ });
+ assert.equal(fn({nativeCode:"UND_ERR_CONNECT_TIMEOUT"}),true);
+ assert.equal(fn({code:"ETIMEDOUT"}),true);
+ assert.equal(fn({code:"ECONNRESET"}),true);
+ assert.equal(fn({code:"EAI_AGAIN"}),true);
+ assert.equal(fn({code:"ECONNREFUSED"}),false);
+ assert.equal(fn({code:"ENOTFOUND"}),false);
+ const request=source.slice(source.indexOf("async function requestProvider"),source.indexOf("function normalizeTranscript"));
+ assert.match(request,/networkAttempt===0&&isRetryableProviderConnectionError\(error\)/);
+ assert.match(request,/provider_network_retry/);
+ assert.match(request,/maxAttempts:2/);
+});
+
 test("network failures have stable DNS, timeout, connection and HTTP classifications",()=>{
  const fn=vm.runInNewContext("("+extractFunction("classifyNetworkFailure")+")");
  assert.equal(fn({code:"ENOTFOUND",message:"dns"}).code,"DNS_RESOLUTION_FAILED");
@@ -759,6 +775,15 @@ test("CDP diagnostics preserve nested native errors such as ECONNREFUSED",()=>{
   assert.match(source,/wrapped/);
   assert.match(source,/errorChain: causeInfo\.chain/);
 });
+test("current request scope prevents replaying unrelated historical tasks",()=>{
+ assert.match(html,/последняя реплика пользователя в текущем запросе определяет единственное поручение/);
+ assert.match(html,/не возобновляй, не повторяй и не выполняй старые поручения/);
+ assert.match(html,/Отчёт, список действий, файлы и изображения учитывай только из текущего запроса/);
+ assert.match(html,/\.slice\(-12\)/);
+ assert.match(html,/x\.dataset\.generatedImageSources&&\/сохранить\|сохрани\|переместить\|скопировать\/i/);
+ assert.doesNotMatch(html,/x\.dataset\.functionsStateId\?\{functions_state_id/);
+});
+
 test("assistant prompt forbids closing ordinary Edge windows to recover CDP",()=>{
  const ui=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
  assert.match(ui,/Никогда не советуй закрывать обычные окна Edge/);
