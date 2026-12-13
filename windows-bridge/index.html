@@ -290,8 +290,9 @@ function isImageEditRequest(prompt){
  if(!text)return false;
  const explicitReference=/(?:последн\w*\s+(?:созданн\w*\s+)?(?:картинк\w*|изображен\w*|фото)|предыдущ\w*\s+(?:картинк\w*|изображен\w*|фото)|(?:эту|этот|это)\s+(?:картинк\w*|изображен\w*|фото|снимок)|на\s+(?:этой\s+)?(?:фото|фотограф\w*|картинк\w*|изображен\w*)|исходник|референс|снимок)/i.test(text);
  const editAction=/(?:измени|изменить|отредакт\w*|поправ\w*|улучш\w*|добав\w*|убери|удали|замени|перенеси|поверни|разверни|перемести|сделай|пусть)/i.test(text);
- const specificVisualEdit=/(?:поуютнее|уютнее|красивее|лежак|шезлонг|ракурс|освещен\w*|цветов\w*|смотрит\s+(?:в|на)|пусть\s+(?:смотрит|стоит|лежит))/i.test(text);
- return (explicitReference&&editAction)||(specificVisualEdit&&/(?:лежак|шезлонг|ракурс|освещен\w*|смотрит\s+(?:в|на)|пусть\s+(?:смотрит|стоит|лежит))/i.test(text));
+ const visualTarget=/(?:лежак|шезлонг|ракурс|освещен\w*|цветов\w*|смотрит\s+(?:в|на)|пусть\s+(?:смотрит|стоит|лежит))/i.test(text);
+ const visualChange=/(?:поуютнее|уютнее|красивее|улучш\w*|поправ\w*|отредакт\w*|измени|изменить|добав\w*|убери|удали|замени|перенеси|поверни|разверни|перемести|сделай|пусть)/i.test(text);
+ return (explicitReference&&editAction)||(visualTarget&&visualChange);
 }
 async function loadLastGeneratedImageForEdit(){
  const messages=[...$("chat").querySelectorAll(".msg.ai")].reverse();
