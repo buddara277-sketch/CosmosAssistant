@@ -859,20 +859,24 @@ test("latest generated image selection is limited to verified images from the cu
  assert.match(source,/saveGeneratedImagesFromText\(message\.content \|\| "", data\.__cosmosProviderMeta \|\| \{\}, requestedImageOutputFormat\(state\.transcript\)\)/);
 });
 
-test("GigaChat transcript strips OpenAI tool roles and converts tool calls to legacy function messages",()=>{
+test("GigaChat transcript converts tool calls to native function messages with object arguments",()=>{
  const fn=vm.runInNewContext("(" + extractFunction("normalizeGigaChatTranscript") + ")",{Array,Map,String,JSON});
  const result=fn([
   {role:"system",content:"rules",functions:[{name:"bad"}]},
-  {role:"assistant",content:"",tool_calls:[{id:"call-1",type:"function",function:{name:"open_website",arguments:"{}"}}]},
-  {role:"tool",tool_call_id:"call-1",content:"opened",thinking_functions:["bad"]},
+  {role:"assistant",content:"",tool_calls:[{id:"call-1",type:"function",function:{name:"open_website",arguments:"{\"url\":\"https://vk.ru\"}"}}]},
+  {role:"tool",tool_call_id:"call-1",content:"{\"ok\":false,\"error\":\"navigation timeout\"}",thinking_functions:["bad"]},
   {role:"user",content:"continue",tool_call_id:"invalid"}
  ]);
  assert.deepEqual(JSON.parse(JSON.stringify(result)),[
   {role:"system",content:"rules"},
-  {role:"assistant",content:"",function_call:{name:"open_website",arguments:"{}"}},
-  {role:"function",name:"open_website",content:"opened"},
+  {role:"assistant",content:"",function_call:{name:"open_website",arguments:{url:"https://vk.ru"}}},
+  {role:"function",name:"open_website",content:"{\"ok\":false,\"error\":\"navigation timeout\"}"},
   {role:"user",content:"continue"}
  ]);
  assert.ok(result.every(message=>["system","user","assistant","function"].includes(message.role)));
  assert.ok(result.every(message=>!Object.hasOwn(message,"tool_calls")&&!Object.hasOwn(message,"tool_call_id")&&!Object.hasOwn(message,"functions")&&!Object.hasOwn(message,"thinking_functions")));
+});
+test("GigaChat transcript rejects malformed function arguments before sending a provider request",()=>{
+ const fn=vm.runInNewContext("(" + extractFunction("normalizeGigaChatTranscript") + ")",{Array,Map,String,JSON});
+ assert.throws(()=>fn([{role:"assistant",function_call:{name:"open_website",arguments:"{bad json"}}]),/некорректные JSON-аргументы/);
 });
