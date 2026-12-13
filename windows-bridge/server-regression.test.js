@@ -771,6 +771,7 @@ test("openBrowserSite does not launch a second Edge instance after an existing C
   currentEdgeLaunchConfig:()=>({userDataDir:"C:/Cosmos/EdgeProfile",profileDirectory:"Default"}),
   fs:{promises:{mkdir:async()=>{}}},
   edgeTargets:async()=>[target],
+  edgeEvaluate:async()=>123,
   activeBrowserTargetId:null,
   edgeCommand:async()=>{const error=new Error("CDP command timeout");error.code="EDGE_COMMAND_TIMEOUT";throw error;},
   getEdgeRecoveryContext:async id=>({cdpReachable:true,targetId:id,targetStillOpen:true,tabs:[{id:target.id,url:target.url}]}),
