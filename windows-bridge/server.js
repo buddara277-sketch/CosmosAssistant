@@ -1264,6 +1264,92 @@ async function isLocalTcpPortListening(port, timeoutMs = 500) {
   });
 }
 
+async function launchCosmosEdgeForAttach(puppeteer, deps = {}) {
+  const profileMode = deps.profileMode || browserProfileSelection.mode;
+  if (profileMode !== "cosmos") return null;
+  const platform = deps.platform || process.platform;
+  if (platform !== "win32") {
+    const error = new Error("Автозапуск управляемого Edge для attach доступен только в Windows.");
+    error.code = "EDGE_AUTO_LAUNCH_UNSUPPORTED";
+    throw error;
+  }
+
+  const profileDir = deps.userDataDir || BROWSER_PROFILE_DIR;
+  const getProcesses = deps.getRunningEdgeProcesses || getRunningEdgeProcesses;
+  const findOwners = deps.findEdgeProcessesUsingProfile || findEdgeProcessesUsingProfile;
+  let processes;
+  try {
+    processes = getProcesses();
+  } catch (cause) {
+    const error = new Error("Не удалось проверить владельца профиля Cosmos; запуск Edge отменён, чтобы не создать дубликат.");
+    error.code = "EDGE_PROCESS_CHECK_FAILED";
+    error.cause = cause;
+    throw error;
+  }
+  const owners = findOwners(processes, profileDir);
+  if (owners.length) {
+    const error = new Error("Изолированный профиль Cosmos уже используется запущенным процессом Edge, но его CDP endpoint недоступен. Bridge не запустит второй экземпляр.");
+    error.code = "EDGE_COSMOS_PROFILE_IN_USE";
+    error.details = {
+      processIds: owners.map(item => Number(item.ProcessId || item.processId)).filter(Number.isFinite),
+      profileDir, duplicateLaunchPrevented: true
+    };
+    throw error;
+  }
+
+  const launch = deps.launchDetached || launchDetached;
+  const executable = deps.edgeExecutable || findEdgeExecutable();
+  const readEndpoint = deps.readEdgeDevToolsEndpoint || readEdgeDevToolsEndpoint;
+  const isListening = deps.isLocalTcpPortListening || isLocalTcpPortListening;
+  const connect = deps.connect || ((endpoint) => puppeteer.connect({
+    browserWSEndpoint: endpoint.wsEndpoint, timeout: 7000, protocolTimeout: 15000
+  }));
+  const sleep = deps.sleep || (ms => new Promise(resolve => setTimeout(resolve, ms)));
+  const now = deps.now || Date.now;
+  const timeoutMs = Number.isFinite(deps.timeoutMs) ? deps.timeoutMs : 15000;
+  const args = [
+    "--user-data-dir=" + profileDir,
+    "--remote-debugging-port=0",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "about:blank"
+  ];
+
+  addDiagnosticLog("edge_launch_requested", {
+    executable: path.basename(executable), profileMode: "cosmos-auto-attach",
+    userDataDir: profileDir, debuggingPort: 0, targetOrigin: "about:blank"
+  });
+  activeEdgeUserDataDir = profileDir;
+  const processInfo = await launch(executable, args);
+  const deadline = now() + timeoutMs;
+  let lastError = null;
+  while (now() < deadline) {
+    let endpoint = null;
+    try {
+      endpoint = await readEndpoint(profileDir);
+      if (await isListening(endpoint.port)) {
+        const browser = await connect(endpoint);
+        addDiagnosticLog("edge_launch_cdp_ready", {
+          pid: processInfo?.pid || null, debuggingPort: endpoint.port,
+          endpointSource: "cosmos-auto-attach", userDataDir: profileDir
+        });
+        return { browser, endpoint, endpointSource: "cosmos-auto-attach" };
+      }
+    } catch (error) {
+      lastError = error;
+    }
+    await sleep(250);
+  }
+  const error = new Error("Bridge запустил управляемый Edge, но не получил рабочий DevToolsActivePort за " + timeoutMs + " мс. Личный профиль и обычные окна не затрагивались.");
+  error.code = "EDGE_COSMOS_LAUNCH_CDP_TIMEOUT";
+  error.details = {
+    userDataDir: profileDir, launchPid: processInfo?.pid || null,
+    timeoutMs, cause: String(lastError?.message || lastError || "DevToolsActivePort unavailable").slice(0, 400)
+  };
+  addDiagnosticLog("edge_launch_cdp_failed", { code: error.code, ...error.details });
+  throw error;
+}
+
 async function getPuppeteerContext() {
   if (puppeteerBrowser && puppeteerContext) return puppeteerContext;
   if (puppeteerConnectPromise) return await puppeteerConnectPromise;
@@ -1311,7 +1397,25 @@ async function getPuppeteerContext() {
         break;
       } catch (error) { connectErrors.push({ error, endpoint: candidateEndpoint, source: candidate.source }); }
     }
+    let autoLaunchError = null;
+    if (!browser && browserProfileSelection.mode === "cosmos") {
+      try {
+        const launched = await launchCosmosEdgeForAttach(puppeteer);
+        if (launched) {
+          browser = launched.browser;
+          endpoint = launched.endpoint;
+          endpointSource = launched.endpointSource;
+        }
+      } catch (error) {
+        autoLaunchError = error;
+        addDiagnosticLog("edge_auto_attach_launch_failed", {
+          code: error.code || null, message: String(error.message || error).slice(0, 400),
+          details: error.details || null
+        });
+      }
+    }
     if (!browser) {
+      if (autoLaunchError) throw autoLaunchError;
       if (connectErrors.length) {
         const failed = connectErrors[connectErrors.length - 1];
         const cause = failed.error;
