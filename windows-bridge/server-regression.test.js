@@ -774,6 +774,7 @@ test("image output format defaults to JPG and switches to PNG only on explicit r
  assert.equal(fn("Сгенерируй космический пляж"),"jpg");
  assert.equal(fn("Сохрани изображение в формате PNG"),"png");
  assert.equal(fn("Нужен файл .png"),"png");
+ assert.equal(fn("Сделай картинку в PNG"),"png");
  assert.equal(fn("Не PNG, а JPG"),"jpg");
 });
 
