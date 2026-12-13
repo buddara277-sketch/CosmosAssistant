@@ -92,6 +92,32 @@ test("browser navigation waits for DOM readiness",()=>{
   assert.ok(source.includes("document.addEventListener('DOMContentLoaded'"));
   assert.match(source,/EDGE_NAVIGATION_TIMEOUT/);
 });
+
+test("browser navigation confirms same-URL reloads after canonical redirects using document timeOrigin",async()=>{
+ const code=extractFunction("waitForBrowserNavigation",true);
+ const target={id:"tab-1",url:"https://vk.ru/feed",title:"Лента новостей"};
+ const calls=[];
+ const context={
+  Date,Number,Promise,setTimeout,
+  edgeTargets:async()=>[target],
+  edgeEvaluate:async(_target,expression)=>{
+   calls.push(expression);
+   if(expression==="performance.timeOrigin")return 200;
+   if(expression.includes("document.readyState"))return "complete";
+   throw new Error("unexpected expression");
+  },
+  assertPublicBrowserUrl:async()=>true,
+  waitForPageNetworkQuiet:async()=>({quiet:true,waitedMs:1}),
+  addDiagnosticLog:()=>{},
+  activeBrowserTargetId:null
+ };
+ const fn=vm.runInNewContext("("+code+")",context);
+ const result=await fn("tab-1","https://vk.ru/feed","https://vk.com/",100,100);
+ assert.equal(result.url,"https://vk.ru/feed");
+ assert.equal(result.readyState,"complete");
+ assert.equal(context.activeBrowserTargetId,"tab-1");
+ assert.ok(calls.includes("performance.timeOrigin"));
+});
 test("both browser click paths report click blockers instead of clicking through overlays",()=>{
   const refClick=source.slice(source.indexOf("async function clickBrowserRef"),source.indexOf("async function dismissBrowserOverlay"));
   const textClick=source.slice(source.indexOf("async function clickBrowserElement"),source.indexOf("async function typeBrowserText"));
