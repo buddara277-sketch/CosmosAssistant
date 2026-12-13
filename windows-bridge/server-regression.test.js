@@ -601,7 +601,7 @@ test("browser navigation waits for at least 500ms of resource quiet after DOM re
  const result=await fn({id:"tab"},500,4000,async()=>({readyState:"complete",quietForMs:620,resources:8}),async()=>{});
  assert.equal(result.quiet,true);
  assert.equal(result.resources,8);
- assert.match(source,/waitForPageNetworkQuiet\(target,\\s*500,\\s*4000\)/);
+ assert.ok(source.includes("waitForPageNetworkQuiet(target, 500, 4000)"));
  assert.match(source,/browser_network_quiet_timeout/);
 });
 
