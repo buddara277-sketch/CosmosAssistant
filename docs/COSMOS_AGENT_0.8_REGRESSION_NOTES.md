@@ -74,3 +74,11 @@ GitHub Actions also runs the Windows Office script validation job. Passing CI do
 2. With the Cosmos profile selected and a personal Edge instance already exposing CDP, verify the fallback attaches to the existing session only when its `DevToolsActivePort` port is listening; confirm the Journal identifies the source.
 3. With no DevTools file, verify the error remains `EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE` rather than a generic timeout.
 4. Run “Открой ВК и включи Кукушку”; verify tab URL/title, media element state (`paused` / `currentTime`) and `verified` playback result. Do not treat model prose alone as proof.
+
+
+## CI result for the GigaChat / Edge CDP regression
+
+- Verified HEAD: `4a973cded780b14b3a24c088d7df2860a888a93c`.
+- GitHub Actions run `49117139514`: `node-check` success; `npm test` **133/133 passed, 0 failed**; `windows-office-script-check` success.
+- Additional run `49117139542`: `bridge-syntax` success.
+- These results validate syntax and automated regression tests only. A live GigaChat function-call replay, attachment to the user's running Edge session, page read-back and VK media playback still require Windows E2E acceptance.
