@@ -3100,7 +3100,7 @@ const server = http.createServer(async (req, res) => {
       if (!attachments.length || attachments.length > 10) return send(res, 400, { error: "Прикрепи от 1 до 10 файлов." });
       const prompt = String(body.prompt || "Проанализируй прикреплённые файлы и сравни их.").trim().slice(0, 12000);
       const imageOnly = attachments.every(item => ["image/jpeg", "image/png", "image/webp"].includes(String(item.mime || "").toLowerCase()));
-      const editIntent = /(?:перенес|перенести|примен|скопир|возьми.*стил|стиль|референс|референсу|объедин|совмести|соедини|сделай.*одну.*картин|создай.*картин|измен.*изображ|отредакт|замени.*фон|убери.*фон|добавь.*на фото|добавь.*в изображ)/i.test(prompt);
+      const editIntent = /(?:перенес|перенести|примен|скопир|возьми.*стил|стиль|референс|объедин|совмести|соедини|сделай.*одну.*картин|создай.*картин|измен|отредакт|улучш|поуютнее|уютнее|красивее|лежак|шезлонг|смотрит.*(?:море|воду|океан)|поверни|разверни|перемести|добавь|убери|замени.*фон|фон)/i.test(prompt);
       if (editIntent && imageOnly) {
         if (!imageEditApiKey) return send(res, 400, { error: "Для редактирования по референсу и объединения фотографий нужен отдельный OpenAI API key. Добавь его в настройках «Ключ редактирования изображений (OpenAI)». Анализ и сравнение фото по-прежнему выполняются через GigaChat." });
         const form = new FormData();
@@ -3118,18 +3118,28 @@ const server = http.createServer(async (req, res) => {
           form.append("image[]", new Blob([bytes], { type: mime }), safeName);
         }
         const editStarted = Date.now();
-        const response = await fetch("https://api.openai.com/v1/images/edits", {
-          method: "POST", headers: { Authorization: "Bearer " + imageEditApiKey }, body: form,
-          signal: AbortSignal.timeout(240000)
-        });
+        const outputFormat=requestedImageOutputFormat(prompt);
+        addDiagnosticLog("image_edit_request_started",{provider:"openai",model:"gpt-image-2.6-flare",count:attachments.length,outputFormat,promptLength:prompt.length});
+        let response;
+        try {
+          response = await fetch("https://api.openai.com/v1/images/edits", {
+            method: "POST", headers: { Authorization: "Bearer " + imageEditApiKey }, body: form,
+            signal: AbortSignal.timeout(240000)
+          });
+        } catch(error) {
+          const message=String(error.message||error).slice(0,500);
+          addDiagnosticLog("image_edit_error",{stage:"request",provider:"openai",errorCode:error.cause?.code||error.name||"NETWORK_ERROR",message,count:attachments.length,durationMs:Date.now()-editStarted});
+          return send(res,502,{error:"Не удалось связаться с OpenAI Images API: "+message,stage:"request",provider:"openai",errorCode:error.cause?.code||error.name||"NETWORK_ERROR"});
+        }
         const data = await response.json().catch(() => ({}));
+        const requestId=response.headers.get("x-request-id")||response.headers.get("request-id")||null;
         if (!response.ok) {
           const message = data.error?.message || ("OpenAI Images API вернул HTTP " + response.status);
-          addDiagnosticLog("image_edit_error", { status: response.status, message: String(message).slice(0, 500), count: attachments.length, durationMs: Date.now() - editStarted });
-          return send(res, response.status, { error: message });
+          addDiagnosticLog("image_edit_error", { stage:"provider_result",provider:"openai",status: response.status,requestId,errorCode:data.error?.code||data.error?.type||null,contentType:response.headers.get("content-type")||"",message: String(message).slice(0, 500), count: attachments.length, durationMs: Date.now() - editStarted });
+          return send(res, response.status, { error: message,stage:"provider_result",provider:"openai",httpStatus:response.status,requestId,errorCode:data.error?.code||data.error?.type||null });
         }
         const encoded = data.data?.[0]?.b64_json;
-        if (!encoded) return send(res, 502, { error: "OpenAI Images API не вернул готовое изображение." });
+        if (!encoded) { addDiagnosticLog("image_edit_error",{stage:"provider_result",provider:"openai",status:502,requestId,errorCode:"EMPTY_IMAGE_RESULT",message:"OpenAI Images API не вернул готовое изображение.",durationMs:Date.now()-editStarted}); return send(res,502,{error:"OpenAI Images API не вернул готовое изображение.",stage:"provider_result",provider:"openai",httpStatus:502,requestId,errorCode:"EMPTY_IMAGE_RESULT"}); }
         const bytes = Buffer.from(encoded, "base64");
         if (!bytes.length || bytes.length > 25 * 1024 * 1024) return send(res, 502, { error: "Результат редактирования пустой или слишком большой." });
         const directory = path.join(DATA_DIR, "generated");
