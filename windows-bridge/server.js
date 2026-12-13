@@ -94,6 +94,7 @@ let imageEditApiKey = "";
 let gigaAccessToken = "";
 let gigaAccessTokenExpiresAt = 0;
 let activeBrowserTargetId = null;
+let latestGeneratedImageNames = [];
 const browserSnapshots = new Map();
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -2383,15 +2384,14 @@ async function saveGeneratedImage(sourceName,targetPath,confirmed=false) {
   const generatedDir=path.join(DATA_DIR,"generated");
   let selectedLatest=false;
   if(/^latest$/i.test(name)){
-    const entries=await fs.promises.readdir(generatedDir,{withFileTypes:true}).catch(error=>error.code==="ENOENT"?[]:Promise.reject(error));
     const candidates=[];
-    for(const entry of entries){
-      if(!entry.isFile()||!/^[0-9a-f-]{36}\.(?:jpg|png)$/i.test(entry.name))continue;
-      const candidatePath=path.join(generatedDir,entry.name);
-      try{const stat=await fs.promises.stat(candidatePath);if(stat.isFile()&&stat.size>0)candidates.push({name:entry.name,mtimeMs:stat.mtimeMs});}catch{}
+    for(const candidateName of latestGeneratedImageNames.slice().reverse()){
+      if(!/^[0-9a-f-]{36}\.(?:jpg|png)$/i.test(candidateName))continue;
+      const candidatePath=path.join(generatedDir,candidateName);
+      try{const stat=await fs.promises.stat(candidatePath);if(stat.isFile()&&stat.size>0)candidates.push({name:candidateName,mtimeMs:stat.mtimeMs});}catch{}
     }
     candidates.sort((a,b)=>b.mtimeMs-a.mtimeMs);
-    if(!candidates.length)throw new Error("В папке generated нет проверенного изображения для сохранения.");
+    if(!candidates.length)throw new Error("Нет изображения, сгенерированного и проверенного в текущем сеансе Bridge. Не буду выбирать произвольный старый файл из папки generated.");
     name=candidates[0].name;
     selectedLatest=true;
   }
@@ -2451,6 +2451,7 @@ async function saveGeneratedImagesFromText(content, providerMeta = {}) {
   if (modelConfig.provider !== "gigachat") return [];
   const ids = [...String(content || "").matchAll(/<img\b[^>]*\bsrc=["']([0-9a-f-]{36})["'][^>]*>/gi)].map(match => match[1]);
   if (!ids.length) return [];
+  latestGeneratedImageNames = [];
   addDiagnosticLog("image_generation_result_received",{provider:modelConfig.provider,model:modelConfig.model,imageCount:Math.min(ids.length,4),stage:"provider_result",httpStatus:providerMeta.httpStatus??null,requestId:providerMeta.requestId||null,contentType:providerMeta.contentType||null,responseReceived:providerMeta.responseReceived===true});
   const directory = path.join(DATA_DIR, "generated");
   try{await fs.promises.mkdir(directory, { recursive: true });}catch(error){addDiagnosticLog("image_generation_failed",{stage:"local_prepare",provider:"gigachat",model:modelConfig.model,errorCode:error.code||"LOCAL_DIRECTORY_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
@@ -2500,6 +2501,7 @@ async function saveGeneratedImagesFromText(content, providerMeta = {}) {
       const stat=await fs.promises.stat(target);
       if(!stat.isFile()||stat.size!==bytes.length)throw new Error("Размер записанного файла не совпал с ответом API.");
       saved.push({name,mime,path:target,bytes:stat.size,verified:true,storedInternally:true,generated:true,savedToTarget:false});
+      latestGeneratedImageNames.push(name);
       addDiagnosticLog("image_generated",{file:name,bytes:stat.size,mime,verified:true,provider:"gigachat",model:modelConfig.model,durationMs:Date.now()-startedAt});
     } catch(error) {
       addDiagnosticLog("image_generation_failed",{stage:"local_save",provider:"gigachat",model:modelConfig.model,imageId:id,target,bytes:bytes.length,errorCode:error.code||"LOCAL_SAVE_ERROR",message:String(error.message||error).slice(0,500)});
@@ -2892,7 +2894,7 @@ async function runAssistantTurn(messages, options = {}) {
     const modernCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
     const legacyCall = message.function_call || null;
     if (!modernCalls.length && !legacyCall) {
-      const images = await saveGeneratedImagesFromText(message.content || "");
+      const images = await saveGeneratedImagesFromText(message.content || "", data.__cosmosProviderMeta || {});
       state.images=(state.images||[]).concat(images);
       state.files=(state.files||[]).concat(images.map(image=>({path:image.path,name:image.name,operation:"created",kind:"generated_image",bytes:image.bytes})));
       if(images.length)state.actions.push({name:"text2image",ok:true,summary:"Изображение создано, сохранено во внутреннюю папку Bridge и проверено по сигнатуре/размеру."});
