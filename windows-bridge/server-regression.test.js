@@ -151,19 +151,18 @@ test("Puppeteer navigation waits for DOM readiness even when reloading the same 
  assert.equal(calls[0].timeout,100);
  assert.match(calls[0].ready,/interactive/);
 });
-test("DevToolsActivePort yields only a validated local browser WebSocket endpoint",async()=>{
+test("DevToolsActivePort accepts Edge's actual local port and validates the WebSocket path",async()=>{
  const code=extractFunction("readEdgeDevToolsEndpoint",true);
  const fn=vm.runInNewContext("("+code+")",{path,Error,String,Number,RegExp});
- const fsOk={promises:{readFile:async()=> "9222\r\n/devtools/browser/5d66b17f-14d0-46f0-bb0d-566f759eeb3f\r\n"}};
+ const fsOk={promises:{readFile:async()=> "9333\r\n/devtools/browser/5d66b17f-14d0-46f0-bb0d-566f759eeb3f\r\n"}};
  const result=await fn("C:/Users/User1/AppData/Local/Microsoft/Edge/User Data",fsOk);
- assert.equal(result.port,9222);
- assert.equal(result.wsEndpoint,"ws://127.0.0.1:9222/devtools/browser/5d66b17f-14d0-46f0-bb0d-566f759eeb3f");
- const invalid={promises:{readFile:async()=> "9333\n/devtools/browser/abc"}};
+ assert.equal(result.port,9333);
+ assert.equal(result.wsEndpoint,"ws://127.0.0.1:9333/devtools/browser/5d66b17f-14d0-46f0-bb0d-566f759eeb3f");
+ const invalid={promises:{readFile:async()=> "70000\n/devtools/browser/abc"}};
  await assert.rejects(()=>fn("C:/Edge",invalid),error=>error.code==="EDGE_DEVTOOLS_ENDPOINT_INVALID");
 });
-
 test("Puppeteer attaches through the DevToolsActivePort WebSocket and never closes the user browser",()=>{
- assert.match(source,/puppeteer\.connect\(\{[\s\S]*?browserWSEndpoint: endpoint\.wsEndpoint/);
+ assert.match(source,/puppeteer\.connect\(\{[\s\S]*?browserWSEndpoint: candidateEndpoint\.wsEndpoint/);
  assert.match(source,/browser\.browserContexts\(\)/);
  assert.match(source,/browser\.disconnect\(\)/);
  assert.doesNotMatch(source,/browser\.close\(/);
@@ -745,7 +744,7 @@ test("CDP diagnostics preserve nested native errors such as ECONNREFUSED",()=>{
   const result=helper({name:"TypeError",message:"fetch failed",cause:{name:"Error",code:"ECONNREFUSED",message:"connect ECONNREFUSED 127.0.0.1:9222"}});
   assert.equal(result.nativeCode,"ECONNREFUSED");
   assert.equal(result.chain.length,2);
-  assert.match(source,/Порт 9222 не слушается \(ECONNREFUSED\)/);
+  assert.match(source,/wrapped\.code = cause && cause\\.code/);
   assert.match(source,/errorChain: causeInfo\.chain/);
 });
 test("assistant prompt forbids invented directory results and distinguishes provider text2image",()=>{
@@ -777,7 +776,7 @@ test("Edge recovery reuses the latest persistent profile to preserve authenticat
 });
 test("waitForNewBrowserTarget does not disguise a dead CDP connection as navigation timeout",()=>{
   const wait=extractFunction("waitForNewBrowserTarget",true);
-  assert.match(wait,/error\?\.code===\"EDGE_CONNECTION_TIMEOUT\"\) throw error/);
+  assert.match(wait,/EDGE_(?:CONNECTION|DEVTOOLS_ENDPOINT)/);
   assert.match(wait,/EDGE_NAVIGATION_TIMEOUT/);
 });
 
@@ -970,36 +969,41 @@ test("GigaChat transcript rejects malformed function arguments before sending a 
 });
 
 
-test("GigaChat modern tool_calls preserve functions_state_id on each normalized assistant function message",()=>{
+test("GigaChat functions_state_id is excluded from messages and extracted for the request envelope",()=>{
  const argumentNormalizer=vm.runInNewContext("(" + extractFunction("normalizeGigaChatFunctionArguments") + ")",{JSON});
- const fn=vm.runInNewContext("(" + extractFunction("normalizeGigaChatTranscript") + ")",{Array,Map,String,JSON,normalizeGigaChatFunctionArguments:argumentNormalizer});
- const result=fn([
-  {role:"assistant",content:"",functions_state_id:"fs-state-123",tool_calls:[
+ const normalize=vm.runInNewContext("(" + extractFunction("normalizeGigaChatTranscript") + ")",{Array,Map,String,JSON,normalizeGigaChatFunctionArguments:argumentNormalizer});
+ const extract=vm.runInNewContext("(" + extractFunction("extractGigaChatFunctionsStateId") + ")",{Array,String});
+ const input=[
+  {role:"assistant",content:"",functions_state_id:"fs-state-old",tool_calls:[
    {id:"call-a",type:"function",function:{name:"open_website",arguments:"{\"url\":\"https://vk.ru\"}"}},
    {id:"call-b",type:"function",function:{name:"read_page",arguments:"{}"}}
   ]},
   {role:"tool",tool_call_id:"call-a",content:"{\"ok\":true}"},
-  {role:"tool",tool_call_id:"call-b",content:"{\"ok\":true}"}
- ]);
- assert.equal(result[0].functions_state_id,"fs-state-123");
- assert.equal(result[1].functions_state_id,"fs-state-123");
- assert.equal(result[2].role,"function");
+  {role:"tool",tool_call_id:"call-b",content:"{\"ok\":true}"},
+  {role:"assistant",content:"continued",functions_state_id:"fs-state-current"}
+ ];
+ const result=normalize(input);
+ assert.equal(extract(input),"fs-state-current");
+ assert.ok(result.every(message=>!Object.hasOwn(message,"functions_state_id")));
+ assert.equal(result[1].function_call.name,"open_website");
+ assert.equal(result[2].function_call.name,"read_page");
  assert.equal(result[3].role,"function");
+ assert.equal(result[4].role,"function");
 });
-
 test("GigaChat request diagnostics contain structural metadata but never prompt or API key content",()=>{
  const fn=vm.runInNewContext("(" + extractFunction("summarizeProviderRequest") + ")",{
   Buffer,crypto:require("node:crypto"),Object,Array,String
  });
  const payload={model:"GigaChat-3-Ultra",messages:[
   {role:"system",content:"private prompt"},
-  {role:"assistant",content:"",functions_state_id:"opaque-id",function_call:{name:"open_website",arguments:{url:"https://vk.ru"}}},
+  {role:"assistant",content:"",function_call:{name:"open_website",arguments:{url:"https://vk.ru"}}},
   {role:"function",name:"open_website",content:"private tool result"}
- ],functions:[{name:"open_website"}]};
+ ],functions:[{name:"open_website"}],functions_state_id:"opaque-id"};
  const body=JSON.stringify(payload);
  const diagnostic=fn(payload,body);
  assert.equal(diagnostic.messageCount,3);
- assert.deepEqual(JSON.parse(JSON.stringify(diagnostic.functionsStateIdMessageIndexes)),[1]);
+ assert.equal(diagnostic.functionsStateIdPresent,true);
+ assert.deepEqual(JSON.parse(JSON.stringify(diagnostic.functionsStateIdMessageIndexes)),[]);
  assert.deepEqual(JSON.parse(JSON.stringify(diagnostic.functionCallNames)),["open_website"]);
  assert.equal(JSON.stringify(diagnostic).includes("private prompt"),false);
  assert.equal(JSON.stringify(diagnostic).includes("opaque-id"),false);
@@ -1019,8 +1023,24 @@ test("browser driver uses Puppeteer for Edge attachment, page navigation and eva
  assert.match(command,/page\.createCDPSession\(\)/);
  assert.doesNotMatch(command,/new WebSocket/);
  assert.match(wait,/page\.waitForFunction\(\(\) => document\.readyState/);
- assert.match(source,/puppeteer\.connect\(\{[\s\S]*?browserWSEndpoint: endpoint\.wsEndpoint/);
+ assert.match(source,/puppeteer\.connect\(\{[\s\S]*?browserWSEndpoint: candidateEndpoint\.wsEndpoint/);
  assert.match(source,/page\.goto\(targetUrl, \{ waitUntil: "domcontentloaded"/);
  assert.match(source,/context\.newPage\(\)/);
  assert.match(source,/bringToFront\(\)/);
+});
+
+test("Edge CDP attach checks the selected profile first and only uses the live personal Edge fallback in Cosmos mode",()=>{
+ const block=extractFunction("getPuppeteerContext",true);
+ assert.match(block,/activeEdgeUserDataDir/);
+ assert.match(block,/launchConfig\.userDataDir/);
+ assert.match(block,/browserProfileSelection\.mode === "cosmos"/);
+ assert.match(block,/isLocalTcpPortListening\(candidateEndpoint\.port\)/);
+ assert.match(block,/existing-user-edge-fallback/);
+ assert.match(block,/wrapped\.code = cause && cause\.code \|\| "EDGE_CONNECTION_FAILED"/);
+ assert.doesNotMatch(block,/wrapped\.code = "EDGE_CONNECTION_TIMEOUT"/);
+});
+test("Edge target enumeration preserves the original CDP error code after retries",()=>{
+ const block=source.slice(source.indexOf("async function edgeTargets"),source.indexOf("async function waitForPageNetworkQuiet"));
+ assert.match(block,/if \(!error\.code\) error\.code = "EDGE_CONNECTION_FAILED"/);
+ assert.doesNotMatch(block,/error\.code = "EDGE_CONNECTION_TIMEOUT"/);
 });

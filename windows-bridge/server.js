@@ -1223,8 +1223,8 @@ async function readEdgeDevToolsEndpoint(userDataDir, fsImpl = fs) {
   const lines = String(raw).trim().split(/\r?\n/);
   const port = Number(lines[0]);
   const websocketPath = String(lines[1] || "").trim();
-  if (port !== 9222 || !/^\/devtools\/browser\/[A-Za-z0-9_-]+$/.test(websocketPath)) {
-    const error = new Error("Файл DevToolsActivePort содержит недопустимый порт или WebSocket-путь. Разрешён только локальный порт 9222.");
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^\/devtools\/browser\/[A-Za-z0-9_-]+$/.test(websocketPath)) {
+    const error = new Error("Файл DevToolsActivePort содержит недопустимый TCP-порт или WebSocket-путь.");
     error.code = "EDGE_DEVTOOLS_ENDPOINT_INVALID";
     error.details = { filePath, port: Number.isFinite(port) ? port : null, websocketPath: websocketPath.slice(0, 160) };
     throw error;
@@ -1232,30 +1232,68 @@ async function readEdgeDevToolsEndpoint(userDataDir, fsImpl = fs) {
   return { port, websocketPath, filePath, wsEndpoint: "ws://127.0.0.1:" + port + websocketPath };
 }
 
+async function isLocalTcpPortListening(port, timeoutMs = 500) {
+  return await new Promise(resolve => {
+    let settled = false;
+    const socket = net.createConnection({ host: "127.0.0.1", port });
+    const finish = value => { if (settled) return; settled = true; socket.destroy(); resolve(value); };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+  });
+}
+
 async function getPuppeteerContext() {
   if (puppeteerBrowser && puppeteerContext) return puppeteerContext;
   if (puppeteerConnectPromise) return await puppeteerConnectPromise;
   puppeteerConnectPromise = (async () => {
     const puppeteer = await loadPuppeteerCore();
-    let browser;
-    let endpoint;
-    try {
-      endpoint = await readEdgeDevToolsEndpoint(activeEdgeUserDataDir || currentEdgeLaunchConfig().userDataDir);
-      browser = await puppeteer.connect({
-        browserWSEndpoint: endpoint.wsEndpoint,
-        timeout: 7000,
-        protocolTimeout: 15000
-      });
-    } catch (error) {
-      const wrapped = new Error("Puppeteer не смог подключиться к существующей сессии Edge через DevToolsActivePort: " + String(error && error.message || error).slice(0, 300));
-      wrapped.code = "EDGE_CONNECTION_TIMEOUT";
-      wrapped.cause = error;
-      wrapped.details = {
-        endpoint: endpoint ? endpoint.wsEndpoint.replace(/\/devtools\/browser\/.+$/, "/devtools/browser/[скрыто]") : "127.0.0.1:9222",
-        endpointFile: endpoint && endpoint.filePath || error.details && error.details.filePath || null,
-        cause: String(error && error.message || error).slice(0, 300)
-      };
-      throw wrapped;
+    const launchConfig = currentEdgeLaunchConfig();
+    const candidates = [
+      { userDataDir: activeEdgeUserDataDir, source: "active-session", fallback: false },
+      { userDataDir: launchConfig.userDataDir, source: "selected-profile", fallback: false }
+    ];
+    if (browserProfileSelection.mode === "cosmos") candidates.push({ userDataDir: EDGE_USER_DATA_DIR, source: "existing-user-edge-fallback", fallback: true });
+    const seen = new Set();
+    const endpointErrors = [];
+    const connectErrors = [];
+    let browser = null;
+    let endpoint = null;
+    let endpointSource = null;
+    for (const candidate of candidates) {
+      const userDataDir = candidate.userDataDir;
+      if (!userDataDir || seen.has(path.resolve(userDataDir))) continue;
+      seen.add(path.resolve(userDataDir));
+      let candidateEndpoint;
+      try { candidateEndpoint = await readEdgeDevToolsEndpoint(userDataDir); }
+      catch (error) { endpointErrors.push(error); continue; }
+      if (candidate.fallback && !(await isLocalTcpPortListening(candidateEndpoint.port))) continue;
+      try {
+        browser = await puppeteer.connect({ browserWSEndpoint: candidateEndpoint.wsEndpoint, timeout: 7000, protocolTimeout: 15000 });
+        endpoint = candidateEndpoint;
+        endpointSource = candidate.source;
+        break;
+      } catch (error) { connectErrors.push({ error, endpoint: candidateEndpoint, source: candidate.source }); }
+    }
+    if (!browser) {
+      if (connectErrors.length) {
+        const failed = connectErrors[connectErrors.length - 1];
+        const cause = failed.error;
+        const wrapped = new Error("Puppeteer не смог подключиться к существующей сессии Edge через DevToolsActivePort: " + String(cause && cause.message || cause).slice(0, 300));
+        wrapped.code = cause && cause.code || "EDGE_CONNECTION_FAILED";
+        wrapped.cause = cause;
+        wrapped.details = {
+          endpoint: failed.endpoint.wsEndpoint.replace(/\/devtools\/browser\/.+$/, "/devtools/browser/[скрыто]"),
+          endpointFile: failed.endpoint.filePath, endpointSource: failed.source,
+          causeCode: cause && cause.code || null, cause: String(cause && cause.message || cause).slice(0, 300)
+        };
+        throw wrapped;
+      }
+      if (endpointErrors.length) throw endpointErrors[0];
+      const error = new Error("Не найден активный DevTools endpoint Edge: порт не слушается или файл DevToolsActivePort отсутствует.");
+      error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
+      throw error;
     }
     const contexts = browser.browserContexts();
     if (!contexts.length) {
@@ -1264,6 +1302,7 @@ async function getPuppeteerContext() {
       error.code = "EDGE_CONTEXT_UNAVAILABLE";
       throw error;
     }
+    addDiagnosticLog("edge_puppeteer_connected", { endpointSource, endpointFile: endpoint.filePath, port: endpoint.port, profileMode: browserProfileSelection.mode });
     puppeteerBrowser = browser;
     puppeteerContext = contexts[0];
     browser.on("disconnected", () => {
@@ -1279,13 +1318,9 @@ async function getPuppeteerContext() {
     });
     return puppeteerContext;
   })();
-  try {
-    return await puppeteerConnectPromise;
-  } finally {
-    puppeteerConnectPromise = null;
-  }
+  try { return await puppeteerConnectPromise; }
+  finally { puppeteerConnectPromise = null; }
 }
-
 function puppeteerPageId(page) {
   let id = puppeteerPageIds.get(page);
   if (!id) {
@@ -1342,13 +1377,10 @@ async function edgeTargets() {
   }
   activeBrowserTargetId = null;
   const causeInfo = getErrorCauseChain(lastError);
-  const cdpFailure = causeInfo.nativeCode === "ECONNREFUSED"
-    ? "Порт 9222 не слушается (ECONNREFUSED): Edge запущен без доступного интерфейса отладки."
-    : "Не удалось подключить Puppeteer к Edge на порту 9222: " + String(lastError && lastError.message || lastError || "неизвестная ошибка");
-  const error = new Error(cdpFailure);
-  error.code = "EDGE_CONNECTION_TIMEOUT";
-  error.details = { endpoint: "127.0.0.1:9222", attempts: 3, nativeCode: causeInfo.nativeCode, errorChain: causeInfo.chain };
-  addDiagnosticLog("edge_puppeteer_unreachable", { ...error.details, message: error.message });
+  const error = lastError instanceof Error ? lastError : new Error(String(lastError || "Неизвестная ошибка подключения Edge."));
+  error.details = Object.assign({}, error.details && typeof error.details === "object" ? error.details : {}, { attempts: 3, nativeCode: causeInfo.nativeCode, errorChain: causeInfo.chain });
+  if (!error.code) error.code = "EDGE_CONNECTION_FAILED";
+  addDiagnosticLog("edge_puppeteer_unreachable", { code: error.code, ...error.details, message: error.message });
   throw error;
 }
 
@@ -1401,7 +1433,7 @@ async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 15000) {
   while (Date.now() < deadline) {
     const tabs = await edgeTargets().catch(error => {
       lastError = error;
-      if (error?.code==="EDGE_CONNECTION_TIMEOUT") throw error;
+      if (error?.code && /^EDGE_(?:CONNECTION|DEVTOOLS_ENDPOINT)/.test(error.code)) throw error;
       return [];
     });
     const target = tabs.find(item => item.url === expectedUrl) || tabs.find(item => {
@@ -2884,8 +2916,7 @@ function normalizeGigaChatTranscript(input) {
         normalized.push({
           role: "assistant",
           content: String(message.content || ""),
-          function_call: { name: String(fn.name), arguments: normalizeGigaChatFunctionArguments(fn.arguments) },
-          ...(message.functions_state_id ? { functions_state_id: String(message.functions_state_id) } : {})
+          function_call: { name: String(fn.name), arguments: normalizeGigaChatFunctionArguments(fn.arguments) }
         });
       }
       continue;
@@ -2900,23 +2931,26 @@ function normalizeGigaChatTranscript(input) {
         arguments: normalizeGigaChatFunctionArguments(message.function_call.arguments)
       };
     }
-    if (message.role === "assistant" && message.functions_state_id) item.functions_state_id = message.functions_state_id;
     normalized.push(item);
   }
   return normalized;
 }
 
+function extractGigaChatFunctionsStateId(messages) {
+  const source = Array.isArray(messages) ? messages : [];
+  for (let index = source.length - 1; index >= 0; index--) {
+    const message = source[index];
+    if (message && message.role === "assistant" && typeof message.functions_state_id === "string" && message.functions_state_id.trim()) return message.functions_state_id.trim().slice(0, 200);
+  }
+  return null;
+}
+
 function summarizeProviderRequest(payload, body) {
   const messages = Array.isArray(payload && payload.messages) ? payload.messages : [];
-  const stateMessages = [];
   const functionNames = [];
-  for (let index = 0; index < messages.length; index++) {
-    const message = messages[index] || {};
-    if (message.role === "assistant" && message.functions_state_id) stateMessages.push(index);
+  for (const message of messages) {
     if (message.function_call && message.function_call.name) functionNames.push(String(message.function_call.name));
-    if (Array.isArray(message.tool_calls)) {
-      for (const call of message.tool_calls) if (call && call.function && call.function.name) functionNames.push(String(call.function.name));
-    }
+    if (Array.isArray(message.tool_calls)) for (const call of message.tool_calls) if (call && call.function && call.function.name) functionNames.push(String(call.function.name));
   }
   return {
     requestBytes: Buffer.byteLength(body, "utf8"),
@@ -2924,12 +2958,12 @@ function summarizeProviderRequest(payload, body) {
     payloadKeys: Object.keys(payload || {}),
     messageCount: messages.length,
     messageRoles: messages.map(message => String(message && message.role || "unknown")),
-    functionsStateIdMessageIndexes: stateMessages,
+    functionsStateIdPresent: typeof (payload && payload.functions_state_id) === "string" && Boolean(payload.functions_state_id),
+    functionsStateIdMessageIndexes: [],
     functionCallNames: [...new Set(functionNames)].slice(0, 30),
     functionDefinitionCount: Array.isArray(payload && payload.functions) ? payload.functions.length : 0
   };
 }
-
 async function requestProvider(messages, includeFunctions) {
   let authorization;
   try{authorization=await providerAuthorization(modelConfig.provider);}catch(error){
@@ -2942,6 +2976,8 @@ async function requestProvider(messages, includeFunctions) {
   const payload = { model: modelConfig.model, messages: providerMessages, temperature: 0.3, stream: false };
   if (includeFunctions) {
     if (modelConfig.provider === "gigachat") {
+      const functionsStateId = extractGigaChatFunctionsStateId(messages);
+      if (functionsStateId) payload.functions_state_id = functionsStateId;
       payload.functions = [{ name: "text2image" }, ...LOCAL_FUNCTIONS];
       payload.function_call = "auto";
     } else {

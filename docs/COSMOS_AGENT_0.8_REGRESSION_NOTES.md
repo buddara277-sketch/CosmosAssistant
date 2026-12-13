@@ -58,3 +58,19 @@ GitHub Actions also runs the Windows Office script validation job. Passing CI do
 - CI verifies syntax, regression tests, and Windows Office script checks; it does not operate the user's local Edge process.
 - The user must verify authenticated VK behavior and actual image generation/save on their Windows machine.
 - Do not claim a browser navigation, image generation, file save, or playback succeeded without the corresponding tool result and independent state check.
+
+
+## GigaChat function state and Edge CDP endpoint regression (13.12.2026)
+
+- GigaChat legacy function calling: `functions_state_id` is extracted from the latest assistant transcript message and serialized at the request-envelope level only. Normalized `messages[]` entries never contain this field. Request diagnostics include payload keys, state-field presence, function names, message count, byte count and SHA-256; they do not include the state value or message content.
+- Edge CDP: the bridge reads the actual port written to `DevToolsActivePort` instead of requiring 9222. The endpoint remains restricted to `127.0.0.1` and a validated `/devtools/browser/...` path. Attach order is active session, selected profile, then (only in Cosmos profile mode) an existing personal Edge session whose DevTools port is live.
+- Missing/invalid endpoint-file errors retain `EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE` / `EDGE_DEVTOOLS_ENDPOINT_INVALID`. Only a failed Puppeteer connection is wrapped, with the original error code retained when present. `edgeTargets` no longer replaces all failures with `EDGE_CONNECTION_TIMEOUT`.
+- Exact refusal phrase search found no hard-coded match in `server.js` or `index.html`. The no-tool-call condition should therefore be diagnosed from the request summary and the actual model context rather than treated as a Bridge-generated status.
+- `openxml.test.js` already verifies DOCX and XLSX creation plus read-back without Microsoft Word/Excel. Windows filesystem and external-editor acceptance remain separate manual checks.
+
+## Manual acceptance after CI
+
+1. Run a GigaChat request that invokes a local function and verify the second provider request has top-level `functions_state_id`, no occurrence of that key inside any `messages[]` item, and a valid response.
+2. With the Cosmos profile selected and a personal Edge instance already exposing CDP, verify the fallback attaches to the existing session only when its `DevToolsActivePort` port is listening; confirm the Journal identifies the source.
+3. With no DevTools file, verify the error remains `EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE` rather than a generic timeout.
+4. Run “Открой ВК и включи Кукушку”; verify tab URL/title, media element state (`paused` / `currentTime`) and `verified` playback result. Do not treat model prose alone as proof.
