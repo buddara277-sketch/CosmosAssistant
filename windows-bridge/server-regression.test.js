@@ -732,7 +732,7 @@ test("existing CDP session failure does not launch a duplicate Edge profile",()=
  assert.match(open,/CDP уже подключён к существующей сессии Edge/);
  assert.match(open,/Повторный запуск другого профиля отменён/);
  assert.match(open,/recovery\.cdpReachable === true && Array\.isArray\(recovery\.tabs\) && recovery\.tabs\.length/);
- assert.match(open,/navigateExistingTarget\(targets,"after_primary_launch_failure"\)/);
+ assert.match(open,/navigateExistingTarget\(targets,\s*"after_primary_launch_failure"\)/);
  assert.match(open,/edge_recovery_profile_selected/);
 });
 test("latest generated image selection is limited to verified images from the current Bridge session",()=>{
