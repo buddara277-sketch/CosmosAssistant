@@ -2589,6 +2589,19 @@ function normalizeTokenUsage(source) {
   return {prompt_tokens:prompt,completion_tokens:completion,total_tokens:reportedTotal||prompt+completion};
 }
 
+function normalizeGigaChatFunctionArguments(value) {
+  if (value == null || value === "") return {};
+  if (typeof value === "object" && !Array.isArray(value)) return value;
+  if (typeof value !== "string") throw new Error("GigaChat function_call.arguments должен быть JSON-объектом.");
+  let parsed;
+  try { parsed = JSON.parse(value); }
+  catch { throw new Error("GigaChat вернул некорректные JSON-аргументы функции; запрос не отправлен повторно."); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("GigaChat function_call.arguments должен содержать JSON-объект.");
+  }
+  return parsed;
+}
+
 function normalizeGigaChatTranscript(input) {
   const source = Array.isArray(input) ? input : [];
   const functionNames = new Map();
@@ -2614,7 +2627,7 @@ function normalizeGigaChatTranscript(input) {
         normalized.push({
           role: "assistant",
           content: String(message.content || ""),
-          function_call: { name: String(fn.name), arguments: typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments || {}) }
+          function_call: { name: String(fn.name), arguments: normalizeGigaChatFunctionArguments(fn.arguments) }
         });
       }
       continue;
@@ -2626,7 +2639,7 @@ function normalizeGigaChatTranscript(input) {
     if (message.role === "assistant" && message.function_call) {
       item.function_call = {
         name: String(message.function_call.name || ""),
-        arguments: typeof message.function_call.arguments === "string" ? message.function_call.arguments : JSON.stringify(message.function_call.arguments || {})
+        arguments: normalizeGigaChatFunctionArguments(message.function_call.arguments)
       };
     }
     if (message.role === "assistant" && message.functions_state_id) item.functions_state_id = message.functions_state_id;
