@@ -1,0 +1,36 @@
+name: Windows Bridge checks
+on:
+  push:
+    branches:
+      - cosmos-agent-0.8
+  pull_request:
+    branches:
+      - cosmos-pc-bridge
+  workflow_dispatch:
+jobs:
+  node-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node --check windows-bridge/server.js
+      - run: node --check windows-bridge/check-inline-scripts.js
+      - run: node windows-bridge/check-inline-scripts.js
+      - run: node --check windows-bridge/dropbox-client.js
+      - run: node --check windows-bridge/dropbox-runner.js
+      - run: node --check windows-bridge/dropbox-runner.test.js
+      - run: node --check windows-bridge/check-office-scripts.js
+      - run: node --check windows-bridge/server-regression.test.js
+      - run: npm test
+        working-directory: windows-bridge
+
+  windows-office-script-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node windows-bridge/check-office-scripts.js
