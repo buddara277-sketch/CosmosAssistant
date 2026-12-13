@@ -5,6 +5,7 @@ const fs=require("node:fs");
 const vm=require("node:vm");
 const path=require("node:path");
 const source=fs.readFileSync(path.join(__dirname,"server.js"),"utf8");
+const html=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
 function extractFunction(name,isAsync=false){
   const signature=(isAsync?"async ":"")+"function "+name+"(";
   const start=source.indexOf(signature);
