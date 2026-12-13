@@ -18,8 +18,12 @@ Branch: `cosmos-agent-0.8`
 - The guard state is retained when a task resumes after confirmation or a tool-budget continuation.
 - The final model call receives the stop reason and must report confirmed work and failures without retrying the blocked path.
 
-### Image generation and saving
+### Image generation, editing and saving
 
+- A follow-up edit request automatically reuses the latest generated image retained in the current chat, instead of silently switching to text-to-image generation.
+- Natural edit instructions (for example, make the scene cozier or turn a lounger toward the sea) route attached images to the OpenAI Images edit workflow.
+- If no source image is available, the UI asks the user to attach one; it does not silently regenerate a different image.
+- OpenAI edit failures are logged with request/provider stage, HTTP status, request ID, error code, and message when available.
 - Every successful generated image is automatically copied to the user's `Downloads` folder.
 - JPEG is the default output format. PNG is used only when the user's latest image request explicitly asks for PNG.
 - The Bridge exposes `Downloads` as an allowed workspace root and the Quick Access panel has a dedicated **Открыть «Загрузки»** button.
