@@ -1264,7 +1264,8 @@ async function isLocalTcpPortListening(port, timeoutMs = 500) {
   });
 }
 
-async function launchCosmosEdgeForAttach(puppeteer, deps = {}) {
+async function launchCosmosEdgeForAttach(puppeteer, deps) {
+  deps = deps || {};
   const profileMode = deps.profileMode || browserProfileSelection.mode;
   if (profileMode !== "cosmos") return null;
   const platform = deps.platform || process.platform;
