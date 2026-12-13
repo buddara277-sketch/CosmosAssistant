@@ -246,13 +246,18 @@ test("confirmed actions are recorded and repeated confirmed failures stop",()=>{
   assert.match(failed.stopReason,/три раза подряд/);
 });
 
-test("Edge timeout recovery inspects open tabs without replaying the command",async()=>{
+test("Edge timeout recovery uses the actual DevToolsActivePort instead of hardcoded 9222",async()=>{
   const code=extractFunction("getEdgeRecoveryContext",true);
   const fn=vm.runInNewContext("("+code+")",{
-    URL,AbortSignal:{timeout:ms=>({timeout:ms})},activeBrowserTargetId:"tab-1",puppeteerBrowser:null,puppeteerContext:null
+    URL,AbortSignal:{timeout:ms=>({timeout:ms})},path,activeBrowserTargetId:"tab-1",
+    puppeteerBrowser:null,puppeteerContext:null,activeEdgeUserDataDir:null,
+    browserProfileSelection:{mode:"user"},EDGE_USER_DATA_DIR:"C:/Cosmos/Edge",
+    currentEdgeLaunchConfig:()=>({userDataDir:"C:/Users/User1/AppData/Local/Microsoft/Edge/User Data"}),
+    readEdgeDevToolsEndpoint:async()=>({port:9333,filePath:"C:/Users/User1/AppData/Local/Microsoft/Edge/User Data/DevToolsActivePort"}),
+    isLocalTcpPortListening:async port=>port===9333
   });
   const result=await fn("tab-1",async(url,options)=>{
-    assert.equal(url,"http://127.0.0.1:9222/json/list");
+    assert.equal(url,"http://127.0.0.1:9333/json/list");
     assert.equal(options.signal.timeout,3000);
     return {ok:true,json:async()=>[
       {id:"tab-1",type:"page",title:"VK",url:"https://vk.com/audio?token=private#player"},
@@ -272,7 +277,11 @@ test("Edge timeout recovery inspects open tabs without replaying the command",as
 test("Edge timeout recovery reports an unavailable CDP endpoint safely",async()=>{
   const code=extractFunction("getEdgeRecoveryContext",true);
   const fn=vm.runInNewContext("("+code+")",{
-    URL,AbortSignal:{timeout:()=>({})},activeBrowserTargetId:null,puppeteerBrowser:null,puppeteerContext:null
+    URL,AbortSignal:{timeout:()=>({})},path,activeBrowserTargetId:null,puppeteerBrowser:null,puppeteerContext:null,
+    activeEdgeUserDataDir:null,browserProfileSelection:{mode:"user"},EDGE_USER_DATA_DIR:"C:/Cosmos/Edge",
+    currentEdgeLaunchConfig:()=>({userDataDir:"C:/Edge/User Data"}),
+    readEdgeDevToolsEndpoint:async()=>{throw new Error("DevToolsActivePort missing");},
+    isLocalTcpPortListening:async()=>false
   });
   const result=await fn("missing",async()=>{throw new Error("connection refused")});
   assert.equal(result.cdpReachable,false);
@@ -747,6 +756,11 @@ test("CDP diagnostics preserve nested native errors such as ECONNREFUSED",()=>{
   assert.equal(result.chain.length,2);
   assert.match(source,/wrapped/);
   assert.match(source,/errorChain: causeInfo\.chain/);
+});
+test("assistant prompt forbids closing ordinary Edge windows to recover CDP",()=>{
+ const ui=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
+ assert.match(ui,/Никогда не советуй закрывать обычные окна Edge/);
+ assert.match(ui,/включить remote debugging в текущем экземпляре/);
 });
 test("assistant prompt forbids invented directory results and distinguishes provider text2image",()=>{
   const ui=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
