@@ -802,6 +802,15 @@ test("agent prompt does not ask for filename before automatic image save",()=>{
  assert.match(html,/PNG создавай только если пользователь явно попросил PNG/);
 });
 
+test("automatic image-edit detection is specific and does not attach images to generic creation requests",()=>{
+ const match=html.match(/function isImageEditRequest\(prompt\)\s*\{[\s\S]*?\n\}/);
+ assert.ok(match,"image edit intent helper exists");
+ const fn=vm.runInNewContext("("+match[0]+")");
+ assert.equal(fn("Сделай новый документ"),false);
+ assert.equal(fn("Сделай поуютнее и лежак пусть смотрит в море"),true);
+ assert.equal(fn("Поверни шезлонг к океану"),true);
+});
+
 test("natural image-edit requests with an existing chat image route to image editing",()=>{
  assert.match(html,/function isImageEditRequest/);
  assert.match(html,/loadLastGeneratedImageForEdit/);
