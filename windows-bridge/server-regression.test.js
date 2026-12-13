@@ -1183,6 +1183,41 @@ test("natural image-edit requests with an existing chat image route to image edi
  assert.match(source,/поуютнее\|уютнее\|красивее\|лежак\|шезлонг/);
  assert.match(source,/api\.openai\.com\/v1\/images\/edits/);
 });
+test("GigaChat image-edit requests without a separate OpenAI key fail with an explicit instruction",()=>{
+ const start=source.indexOf('if (req.method === "POST" && url.pathname === "/api/assistant/vision")');
+ assert.notEqual(start,-1);
+ const route=source.slice(start,start+5200);
+ assert.match(route,/if \(editIntent && imageOnly\)/);
+ assert.match(route,/if \(!imageEditApiKey\) return send\(res, 400/);
+ assert.match(route,/отдельный OpenAI API key/);
+ assert.match(route,/Анализ и сравнение фото по-прежнему выполняются через GigaChat/);
+ assert.match(route,/api\.openai\.com\/v1\/images\/edits/);
+});
+
+test("control_browser_media succeeds only with verified playback or pause state",async()=>{
+ const fn=vm.runInNewContext("("+extractFunction("controlBrowserMedia",true)+")",{
+  activeSiteTarget:async()=>({id:"vk-tab",url:"https://vk.com/music"}),
+  edgeEvaluate:async(_target,expression)=>vm.runInNewContext(expression,{
+   document:{querySelectorAll:selector=>selector==="audio,video"?[media]:[]},
+   getComputedStyle:()=>({visibility:"visible",display:"block"}),
+   setTimeout,Promise,URL,Number,String
+  })
+ });
+ const media={
+  paused:true,ended:false,readyState:4,currentTime:0,duration:180,
+  currentSrc:"https://cdn.example.test/song.mp3",src:"",play:async function(){this.paused=false;this.currentTime=1;},
+  pause:function(){this.paused=true;}
+ };
+ const play=await fn("current","play");
+ assert.equal(play.ok,true);
+ assert.equal(play.verified,true);
+ assert.equal(play.paused,false);
+ const pause=await fn("current","pause");
+ assert.equal(pause.ok,true);
+ assert.equal(pause.verified,true);
+ assert.equal(pause.paused,true);
+});
+
 test("image edit provider failures preserve stage, HTTP status, request ID and error code",()=>{
  assert.match(source,/image_edit_request_started/);
  assert.match(source,/stage:"request"/);
