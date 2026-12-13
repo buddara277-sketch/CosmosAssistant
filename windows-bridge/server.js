@@ -1341,7 +1341,7 @@ async function launchCosmosEdgeForAttach(puppeteer, deps) {
     }
     await sleep(250);
   }
-  const error = new Error("Bridge запустил управляемый Edge, но не получил рабочий DevToolsActivePort за " + timeoutMs + " мс. Личный профиль и обычные окна не затрагивались.");
+  const error = new Error("Bridge запустил управляемый Edge, но не получил рабочий DevToolsActivePort за " + timeoutMs + " мс. Процесс Bridge (PID " + String(processInfo?.pid || "неизвестен") + ") оставлен запущенным; при необходимости его можно завершить вручную по PID. Личный профиль и обычные окна не затрагивались.");
   error.code = "EDGE_LAUNCH_ENDPOINT_TIMEOUT";
   error.details = {
     userDataDir: profileDir, launchPid: processInfo?.pid || null,
