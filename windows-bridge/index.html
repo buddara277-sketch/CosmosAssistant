@@ -410,7 +410,7 @@ async function loadJournal(){
  try{
   const d=await api("/api/assistant/logs");
   const entries=d.entries||[];
-  const totals=summarizeJournalUsage(entries)
+  const totals=summarizeJournalUsage(entries);
   const balanceText=d.balance?.available?"Баланс: "+(d.balance.entries||[]).map(x=>String(x.usage||"Пакет")+": "+String(x.value)).join(", "): (d.balance?.message||"Баланс не получен");
   summary.textContent="Записей: "+entries.length+" · Токены: "+totals.total+" (вход: "+totals.prompt+", выход: "+totals.completion+") · "+balanceText;
   box.textContent="";
