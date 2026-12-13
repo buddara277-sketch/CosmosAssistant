@@ -802,13 +802,23 @@ test("agent prompt does not ask for filename before automatic image save",()=>{
  assert.match(html,/PNG создавай только если пользователь явно попросил PNG/);
 });
 
-test("automatic image-edit detection is specific and does not attach images to generic creation requests",()=>{
+test("automatic image-edit detection requires a visual edit intent and ignores ordinary messages",()=>{
  const match=html.match(/function isImageEditRequest\(prompt\)\s*\{[\s\S]*?\n\}/);
  assert.ok(match,"image edit intent helper exists");
  const fn=vm.runInNewContext("("+match[0]+")");
  assert.equal(fn("Сделай новый документ"),false);
+ assert.equal(fn("Добавь строку в таблицу"),false);
+ assert.equal(fn("Что ты изменил в коде?"),false);
+ assert.equal(fn("Измени фон на этой фотографии"),true);
  assert.equal(fn("Сделай поуютнее и лежак пусть смотрит в море"),true);
  assert.equal(fn("Поверни шезлонг к океану"),true);
+});
+test("automatically recovered image stays local to the current request and cannot leak into later messages",()=>{
+ assert.match(html,/const requestAttachments=attachedFiles\.slice\(\)/);
+ assert.match(html,/requestAttachments\.push\(image\)/);
+ assert.doesNotMatch(html,/attachedFiles\.push\(image\)/);
+ assert.match(html,/api\("\/api\/assistant\/vision"[\s\S]*?attachments:requestAttachments\.map/);
+ assert.match(html,/if\(requestAttachments\.length&&!autoAttachedName\)/);
 });
 
 test("natural image-edit requests with an existing chat image route to image editing",()=>{
