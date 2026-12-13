@@ -787,6 +787,9 @@ test("agent prompt does not ask for filename before automatic image save",()=>{
  assert.match(html,/PNG создавай только если пользователь явно попросил PNG/);
 });
 
+test("image edit endpoint also auto-saves to Downloads as JPEG",()=>{assert.match(source,/provider:"openai"\}\);/);assert.match(source,/generated_image_autosaved/);assert.match(source,/image_edited.*savedToTarget/);});
+test("text2image response reports actual automatic Downloads paths",()=>{assert.match(source,/Автоматически сохранено в «Загрузки»/);assert.match(source,/savedImagePaths/);});
+
 test("save_generated_image contract separates sourceName from destination filename",()=>{
  assert.match(source,/sourceName — только latest/);
  assert.match(source,/НИКОГДА не имя целевого файла/);
