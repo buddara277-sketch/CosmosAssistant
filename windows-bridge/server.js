@@ -938,7 +938,7 @@ function findEdgeProcessesUsingProfile(processes, userDataDir, defaultUserDataDi
 
 function getRunningEdgeProcesses() {
   if (process.platform !== "win32") return [];
-  const script = "$ErrorActionPreference='Stop'; $items=Get-CimInstance Win32_Process -Filter \\"name='msedge.exe'\\" | Select-Object ProcessId,CommandLine; if($null -eq $items){'[]'}else{@($items) | ConvertTo-Json -Compress}";
+  const script = "$ErrorActionPreference='Stop'; $items=Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'msedge.exe' } | Select-Object ProcessId,CommandLine; if($null -eq $items){'[]'}else{@($items) | ConvertTo-Json -Compress}";
   const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
     encoding: "utf8", timeout: 10000, windowsHide: true, maxBuffer: 1024 * 1024
   });
