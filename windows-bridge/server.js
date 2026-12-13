@@ -882,7 +882,7 @@ async function setEdgeProfile(directory) {
     success: true, selected: browserProfileSelection,
     message: browserProfileSelection.mode === "cosmos"
       ? "Выбран изолированный профиль Cosmos Assistant."
-      : "Выбран профиль Edge «" + requested + "». Перед запуском закрой все обычные окна Edge, чтобы браузер открылся с удалённой отладкой. Пароли и cookie не извлекаются."
+      : "Выбран профиль Edge «" + requested + "». Для управления уже открытыми вкладками требуется активная удалённая отладка (CDP). Bridge не закрывает обычные окна и не запускает дубликат профиля. Пароли и cookie не извлекаются."
   };
 }
 try {
@@ -1024,7 +1024,7 @@ async function openBrowserSite(input) {
         duplicateLaunchPrevented: true
       });
       const wrapped = new Error(
-        "Не удалось безопасно проверить, занят ли выбранный профиль Edge. Чтобы не создавать второе окно и не затрагивать авторизацию, запуск отменён. Закрой Edge обычным способом и повтори команду."
+        "Не удалось безопасно проверить, занят ли выбранный профиль Edge. Чтобы не создавать второе окно и не затрагивать авторизацию, запуск отменён. Текущие окна Edge оставлены без изменений; проверь доступность удалённой отладки."
       );
       wrapped.code = "EDGE_PROCESS_CHECK_FAILED";
       wrapped.details = { duplicateLaunchPrevented: true, cause: String(error.message || error).slice(0, 400) };
@@ -1040,7 +1040,7 @@ async function openBrowserSite(input) {
       processIds, debuggingPort: 9222, duplicateLaunchPrevented: true
     });
     const error = new Error(
-      "Выбранный профиль Edge уже открыт обычным браузером, но CDP (порт 9222) недоступен. Второе окно и резервный профиль не запускались, чтобы сохранить текущую авторизованную сессию. Закрой все окна Edge обычным способом (не через диспетчер задач), затем повтори команду: CosmosAssistant запустит тот же профиль с CDP."
+      "Выбранный профиль Edge уже открыт, но CDP (порт 9222) недоступен. Второе окно и резервный профиль не запускались, чтобы сохранить текущую авторизованную сессию. Bridge не будет закрывать обычные окна Edge. Включи разрешение удалённой отладки для текущего экземпляра Edge и повтори команду."
     );
     error.code = "EDGE_PROFILE_IN_USE_WITHOUT_CDP";
     error.details = { processIds, profileDirectory: primaryConfig.profileDirectory, debuggingPort: 9222, duplicateLaunchPrevented: true };
@@ -1146,7 +1146,7 @@ async function openBrowserSite(input) {
     });
     const error = new Error(
       causeInfo === "ECONNREFUSED"
-        ? "После двух попыток порт 9222 не слушается (ECONNREFUSED). Edge не запустил CDP: возможно, экземпляр с выбранным профилем уже работает и передал ему ссылку без флага отладки. Резервный изолированный запуск также не подтвердил CDP. Закрой только зависший процесс Cosmos Edge, затем повтори запуск; обычные окна Edge не завершай принудительно."
+        ? "Порт 9222 не слушается (ECONNREFUSED). CDP текущего экземпляра Edge недоступен. Обычные окна, профиль и авторизованные сессии не затрагивались. Включи разрешение удалённой отладки для текущего экземпляра Edge и повтори команду."
         : "После двух попыток Cosmos Assistant не подтвердил CDP на 127.0.0.1:9222. Проверь, что Edge доступен, а профиль Bridge не занят другим экземпляром. Обычное ручное открытие сайта не восстанавливает CDP."
     );
     error.code = causeInfo === "ECONNREFUSED" ? "EDGE_CONNECTION_TIMEOUT" : (retryError.code || "EDGE_NAVIGATION_TIMEOUT");
@@ -1257,6 +1257,7 @@ async function getPuppeteerContext() {
     if (browserProfileSelection.mode === "cosmos") candidates.push({ userDataDir: EDGE_USER_DATA_DIR, source: "existing-user-edge-fallback", fallback: true });
     const seen = new Set();
     const endpointErrors = [];
+    const unavailableEndpoints = [];
     const connectErrors = [];
     let browser = null;
     let endpoint = null;
@@ -1268,7 +1269,21 @@ async function getPuppeteerContext() {
       let candidateEndpoint;
       try { candidateEndpoint = await readEdgeDevToolsEndpoint(userDataDir); }
       catch (error) { endpointErrors.push(error); continue; }
-      if (candidate.fallback && !(await isLocalTcpPortListening(candidateEndpoint.port))) continue;
+      if (!(await isLocalTcpPortListening(candidateEndpoint.port))) {
+        const unavailable = new Error(
+          "DevToolsActivePort найден, но порт 127.0.0.1:" + candidateEndpoint.port +
+          " не слушается. Текущая сессия Edge не подключена к CDP; обычные окна и профиль не затрагивались."
+        );
+        unavailable.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
+        unavailable.details = {
+          endpointFile: candidateEndpoint.filePath, endpointSource: candidate.source,
+          port: candidateEndpoint.port, profileMode: browserProfileSelection.mode,
+          staleEndpointIgnored: true
+        };
+        unavailableEndpoints.push(unavailable);
+        addDiagnosticLog("edge_cdp_not_listening", unavailable.details);
+        continue;
+      }
       try {
         browser = await puppeteer.connect({ browserWSEndpoint: candidateEndpoint.wsEndpoint, timeout: 7000, protocolTimeout: 15000 });
         endpoint = candidateEndpoint;
@@ -1290,8 +1305,13 @@ async function getPuppeteerContext() {
         };
         throw wrapped;
       }
+      if (unavailableEndpoints.length) {
+        const error = unavailableEndpoints[0];
+        error.message += " Чтобы читать уже открытую вкладку, включи разрешение удалённой отладки для текущего экземпляра Edge. Bridge не будет закрывать окна, перезапускать личный профиль или открывать второе окно.";
+        throw error;
+      }
       if (endpointErrors.length) throw endpointErrors[0];
-      const error = new Error("Не найден активный DevTools endpoint Edge: порт не слушается или файл DevToolsActivePort отсутствует.");
+      const error = new Error("Не найден активный DevTools endpoint Edge: порт не слушается или файл DevToolsActivePort отсутствует. Bridge не закрывает окна и не запускает второй экземпляр автоматически.");
       error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
       throw error;
     }
@@ -1352,14 +1372,17 @@ function isRetryableEdgeTargetsError(error) {
   if (!error || error instanceof TypeError) return false;
   const code = String(error.code || "");
   if (/^(?:PUPPETEER_NOT_INSTALLED|EDGE_DEVTOOLS_ENDPOINT_INVALID|EDGE_CONTEXT_UNAVAILABLE|EDGE_TARGET_CLOSED)$/.test(code)) return false;
-  if (/^(?:EDGE_CONNECTION_FAILED|EDGE_CONNECTION_TIMEOUT|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EHOSTUNREACH|ENETUNREACH|ERR_SOCKET_CLOSED)$/.test(code)) return true;
+  if (/^(?:EDGE_CONNECTION_FAILED|EDGE_CONNECTION_TIMEOUT|ECONNRESET|ETIMEDOUT|EPIPE|EHOSTUNREACH|ENETUNREACH|ERR_SOCKET_CLOSED)$/.test(code)) return true;
+  if (code === "ECONNREFUSED" || code === "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE") return false;
   const message = String(error.message || error);
   return /(?:websocket|connection).*(?:closed|reset|refused|timeout|timed out)|(?:closed|reset|refused|timeout|timed out).*(?:websocket|connection)/i.test(message);
 }
 
 async function edgeTargets() {
   let lastError = null;
+  let attempts = 0;
   for (let attempt = 0; attempt < 3; attempt++) {
+    attempts++;
     try {
       const context = await getPuppeteerContext();
       const pages = await context.pages();
@@ -1387,7 +1410,7 @@ async function edgeTargets() {
   activeBrowserTargetId = null;
   const causeInfo = getErrorCauseChain(lastError);
   const error = lastError instanceof Error ? lastError : new Error(String(lastError || "Неизвестная ошибка подключения Edge."));
-  error.details = Object.assign({}, error.details && typeof error.details === "object" ? error.details : {}, { attempts: 3, nativeCode: causeInfo.nativeCode, errorChain: causeInfo.chain });
+  error.details = Object.assign({}, error.details && typeof error.details === "object" ? error.details : {}, { attempts, nativeCode: causeInfo.nativeCode, errorChain: causeInfo.chain });
   if (!error.code) error.code = "EDGE_CONNECTION_FAILED";
   addDiagnosticLog("edge_puppeteer_unreachable", { code: error.code, ...error.details, message: error.message });
   throw error;
