@@ -812,5 +812,5 @@ test("latest generated image selection is limited to verified images from the cu
  assert.match(source,/latestGeneratedImageNames\.push\(name\)/);
  assert.match(source,/latestGeneratedImageNames\.slice\(\)\.reverse\(\)/);
  assert.match(source,/Нет изображения, сгенерированного и проверенного в текущем сеансе Bridge/);
- assert.match(source,/saveGeneratedImagesFromText\(message\.content \|\| "", data\.__cosmosProviderMeta \|\| \{\}\)/);
+ assert.match(source,/saveGeneratedImagesFromText\(message\.content \|\| "", data\.__cosmosProviderMeta \|\| \{\}, requestedImageOutputFormat\(state\.transcript\)\)/);
 });
