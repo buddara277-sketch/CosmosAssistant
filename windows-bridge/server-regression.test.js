@@ -790,6 +790,7 @@ test("requestProvider composes HTTP 401 refresh with a subsequent network retry"
   getErrorCauseChain:error=>({nativeCode:error.cause?.code||error.code||null,chain:[]}),
   isRetryableProviderConnectionError:error=>["UND_ERR_CONNECT_TIMEOUT","UND_ERR_SOCKET","ECONNRESET","ETIMEDOUT"].includes(error.cause?.code||error.code),
   getProviderFetchDispatcher:()=>({id:"shared-agent"}),
+  setTimeout:fn=>{fn();return 0;},
   addDiagnosticLog:(event,data)=>logs.push({event,data}),
   imageResponseErrorDetails:()=>({message:"provider error"})
  };
