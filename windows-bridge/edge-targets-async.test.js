@@ -67,3 +67,33 @@ test("edgeTargets does not iterate a Promise or report a false connection failur
   assert.doesNotMatch(code, /const pages = context\.pages\(\)/);
   assert.match(code, /const pages = await context\.pages\(\)/);
 });
+
+test("Edge target retries are limited to transient connection failures", () => {
+  const code = extractAsyncFunction("isRetryableEdgeTargetsError");
+  const isRetryable = vm.runInNewContext("(" + code + ")");
+  assert.equal(isRetryable(new TypeError("pages is not iterable")), false);
+  assert.equal(isRetryable(Object.assign(new Error("socket reset"), { code: "ECONNRESET" })), true);
+  assert.equal(isRetryable(Object.assign(new Error("invalid DevToolsActivePort"), { code: "EDGE_DEVTOOLS_ENDPOINT_INVALID" })), false);
+  assert.match(extractAsyncFunction("edgeTargets"), /isRetryableEdgeTargetsError\\(error\\)/);
+});
+
+test("edgeTargets does not retry a programming TypeError", async () => {
+  const code = extractAsyncFunction("edgeTargets");
+  let attempts = 0;
+  const context = {
+    getPuppeteerContext: async () => ({
+      pages: async () => { attempts++; throw new TypeError("pages is not iterable"); }
+    }),
+    puppeteerPageId: () => "unused",
+    puppeteerPageById: new Map(),
+    activeBrowserTargetId: null,
+    setTimeout: () => { throw new Error("Unexpected retry delay"); },
+    Promise,
+    isRetryableEdgeTargetsError: error => error instanceof TypeError ? false : true,
+    getErrorCauseChain: error => ({ nativeCode: null, chain: [{ message: error.message }] }),
+    addDiagnosticLog: () => {}
+  };
+  const fn = vm.runInNewContext("(" + code + ")", context);
+  await assert.rejects(fn(), /pages is not iterable/);
+  assert.equal(attempts, 1);
+});
