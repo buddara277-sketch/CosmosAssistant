@@ -112,7 +112,8 @@ test("Edge launch refuses to create a recovery window when the selected profile 
  assert.match(block,/EDGE_PROFILE_IN_USE_WITHOUT_CDP/);
  assert.match(block,/duplicateLaunchPrevented:\s*true/);
  assert.ok(block.indexOf("EDGE_PROFILE_IN_USE_WITHOUT_CDP")<block.indexOf("const edge = findEdgeExecutable()"));
- assert.match(block,/Закрой все окна Edge обычным способом/);
+ assert.doesNotMatch(block,/Закрой все окна Edge обычным способом/);
+ assert.match(block,/Bridge не будет закрывать обычные окна Edge/);
 });
 
 test("browser navigation delegates DOM readiness to Puppeteer",()=>{
@@ -1048,7 +1049,7 @@ test("Edge CDP attach ignores stale DevToolsActivePort files when the port is no
  assert.match(block,/не будет закрывать окна/);
 });
 test("ECONNREFUSED is not retried as a transient Edge target failure",()=>{
- const block=extractFunction("isRetryableEdgeTargetsError",true);
+ const block=extractFunction("isRetryableEdgeTargetsError");
  assert.match(block,/code === "ECONNREFUSED"/);
  assert.match(block,/EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
 });
