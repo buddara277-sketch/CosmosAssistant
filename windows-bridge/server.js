@@ -574,7 +574,7 @@ const LOCAL_FUNCTIONS = [
   { name: "set_window_state", description: "Свернуть, развернуть, восстановить или штатно закрыть окно Windows по processId. Закрытие требует отдельного подтверждения.", parameters: { type: "object", properties: { processId: { type: "integer" }, state: { type: "string", enum: ["minimize", "maximize", "restore", "close"] } }, required: ["processId", "state"] } },
   { name: "send_keyboard_input", description: "Отправить комбинацию клавиш активному окну. Опасные сочетания закрытия/удаления требуют подтверждения.", parameters: { type: "object", properties: { keys: { type: "string" } }, required: ["keys"] } },
   { name: "click_screen_point", description: "Выполнить клик мышью по координатам основного экрана. Bridge сначала использует Windows UI Automation, затем MSAA fallback, чтобы определить процесс, окно, роль и имя элемента под курсором; неизвестная цель требует подтверждения.", parameters: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" }, button: { type: "string", enum: ["left", "right", "middle"] }, description: { type: "string" } }, required: ["x", "y", "button", "description"] } },
-  { name: "save_generated_image", description: "Скопировать изображение из внутренней папки Bridge в разрешённую рабочую папку; перезапись требует подтверждения.", parameters: { type: "object", properties: { sourceName: { type: "string" }, targetPath: { type: "string" } }, required: ["sourceName", "targetPath"] } },
+  { name: "save_generated_image", description: "Скопировать изображение из внутренней папки Bridge в разрешённую рабочую папку; после генерации text2image укажи sourceName=\"latest\", чтобы выбрать последнее проверенное изображение. Для точного выбора можно передать UUID-имя из результата генерации. Перезапись требует подтверждения.", parameters: { type: "object", properties: { sourceName: { type: "string", description: "latest для последнего проверенного изображения или точное UUID-имя файла" }, targetPath: { type: "string" } }, required: ["sourceName", "targetPath"] } },
   { name: "list_directory", description: "Показать содержимое указанной папки. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
   { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ из рабочих папок Cosmos. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
   { name: "write_project_file", description: "Создать или изменить текстовый файл внутри существующего Git-проекта в рабочих папках Cosmos. Перед перезаписью создаёт резервную копию. Разрешены только JS/JSON/HTML/CSS/Markdown/TXT/BAT/PS1/YAML.", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
@@ -886,6 +886,28 @@ function currentEdgeLaunchConfig() {
     : { userDataDir: BROWSER_PROFILE_DIR, profileDirectory: null };
 }
 
+async function resolveEdgeRecoveryProfileDir(fsImpl=fs) {
+  const root=BROWSER_PROFILE_DIR;
+  await fsImpl.promises.mkdir(root,{recursive:true});
+  const stableDir=path.join(root,"Recovery");
+  try{
+    const stableStat=await fsImpl.promises.stat(stableDir);
+    if(stableStat.isDirectory())return stableDir;
+  }catch{}
+  const entries=await fsImpl.promises.readdir(root,{withFileTypes:true}).catch(()=>[]);
+  const candidates=[];
+  for(const entry of entries){
+    if(!entry.isDirectory()||!/^Recovery-\d+-[0-9a-f]{8}$/i.test(entry.name))continue;
+    const candidatePath=path.join(root,entry.name);
+    try{
+      const stat=await fsImpl.promises.stat(candidatePath);
+      if(stat.isDirectory())candidates.push({path:candidatePath,mtimeMs:stat.mtimeMs});
+    }catch{}
+  }
+  candidates.sort((a,b)=>b.mtimeMs-a.mtimeMs);
+  return candidates[0]?.path||stableDir;
+}
+
 async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
   const targetUrl = await assertPublicBrowserUrl(input);
@@ -979,10 +1001,11 @@ async function openBrowserSite(input) {
   // Ровно одна повторная попытка: новый отдельный профиль исключает передачу URL уже работающему Edge.
   // Не завершаем процессы пользователя и не трогаем его основной профиль.
   await new Promise(resolve => setTimeout(resolve, 1200));
-  const recoveryDir = path.join(
-    BROWSER_PROFILE_DIR,
-    "Recovery-" + Date.now() + "-" + crypto.randomBytes(4).toString("hex")
-  );
+  const recoveryDir = await resolveEdgeRecoveryProfileDir();
+  addDiagnosticLog("edge_recovery_profile_selected", {
+    userDataDir: recoveryDir, persistent: true,
+    reason: "reuse_previous_recovery_profile_to_preserve_site_sessions"
+  });
   try {
     return await launchAttempt({ userDataDir: recoveryDir, profileDirectory: null }, 2, true);
   } catch (retryError) {
@@ -2320,10 +2343,25 @@ async function executeLocalFunction(name, args, context = {}) {
 }
 
 async function saveGeneratedImage(sourceName,targetPath,confirmed=false) {
-  const name=String(sourceName||"");
-  if(!/^[0-9a-f-]{36}\.(?:jpg|png)$/i.test(name))throw new Error("Некорректное имя исходного изображения.");
-  const source=path.join(DATA_DIR,"generated",name);
-  const root=await fs.promises.realpath(path.join(DATA_DIR,"generated"));
+  let name=String(sourceName||"").trim();
+  const generatedDir=path.join(DATA_DIR,"generated");
+  let selectedLatest=false;
+  if(/^latest$/i.test(name)){
+    const entries=await fs.promises.readdir(generatedDir,{withFileTypes:true}).catch(error=>error.code==="ENOENT"?[]:Promise.reject(error));
+    const candidates=[];
+    for(const entry of entries){
+      if(!entry.isFile()||!/^[0-9a-f-]{36}\.(?:jpg|png)$/i.test(entry.name))continue;
+      const candidatePath=path.join(generatedDir,entry.name);
+      try{const stat=await fs.promises.stat(candidatePath);if(stat.isFile()&&stat.size>0)candidates.push({name:entry.name,mtimeMs:stat.mtimeMs});}catch{}
+    }
+    candidates.sort((a,b)=>b.mtimeMs-a.mtimeMs);
+    if(!candidates.length)throw new Error("В папке generated нет проверенного изображения для сохранения.");
+    name=candidates[0].name;
+    selectedLatest=true;
+  }
+  if(!/^[0-9a-f-]{36}\.(?:jpg|png)$/i.test(name))throw new Error("Некорректное имя исходного изображения. Используй sourceName=latest или точное UUID-имя.");
+  const source=path.join(generatedDir,name);
+  const root=await fs.promises.realpath(generatedDir);
   const real=await fs.promises.realpath(source);
   if(path.dirname(real)!==root)throw new Error("Исходное изображение находится вне папки generated.");
   const srcStat=await fs.promises.stat(real);
@@ -2339,7 +2377,7 @@ async function saveGeneratedImage(sourceName,targetPath,confirmed=false) {
   const png=head.equals(Buffer.from([137,80,78,71,13,10,26,10]));const jpg=head[0]===255&&head[1]===216&&head[2]===255;
   if(!stat.isFile()||stat.size<=0||(!png&&!jpg))throw new Error("Копия изображения не прошла проверку сигнатуры и размера.");
   const mime=png?"image/png":"image/jpeg";
-  addDiagnosticLog("generated_image_copied",{source:name,target,bytes:stat.size,mime,verified:true});
+  addDiagnosticLog("generated_image_copied",{source:name,sourceSelection:selectedLatest?"latest":"exact",target,bytes:stat.size,mime,verified:true});
   return {success:true,path:target,name:path.basename(target),bytes:stat.size,mime,verified:true,message:"Изображение скопировано в рабочую папку и проверено по сигнатуре и размеру."};
 }
 
