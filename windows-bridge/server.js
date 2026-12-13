@@ -914,30 +914,47 @@ async function openBrowserSite(input) {
   const primaryConfig = currentEdgeLaunchConfig();
   await fs.promises.mkdir(primaryConfig.userDataDir, { recursive: true });
 
-  // Сначала используем уже подключённую сессию. При ошибке CDP не считаем обычное открытие Edge восстановлением.
+  const navigateExistingTarget = async (targets, stage) => {
+    const pages = Array.isArray(targets) ? targets.filter(item => item && item.type === "page" && item.webSocketDebuggerUrl) : [];
+    if (!pages.length) return null;
+    const target = pages.find(item => item.id === activeBrowserTargetId) || pages.find(item => {
+      try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; }
+    }) || pages[0];
+    activeBrowserTargetId = target.id;
+    const previousUrl = target.url || "about:blank";
+    const navigation = await edgeCommand(target, "Page.navigate", { url: targetUrl });
+    if (navigation.errorText) throw new Error("Edge отклонил переход: " + navigation.errorText);
+    const loaded = await waitForBrowserNavigation(target.id, previousUrl, targetUrl);
+    addDiagnosticLog("edge_existing_target_navigation_confirmed", {
+      stage, targetId: target.id, targetOrigin: new URL(loaded.url).origin,
+      title: loaded.title, readyState: loaded.readyState
+    });
+    return {
+      success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
+      reusedTab: true, profile: primaryConfig.userDataDir,
+      message: "Переход выполнен в существующей вкладке; Edge подтвердил загрузку. Новое окно и новый профиль не создавались."
+    };
+  };
+
   let existing = [];
   try { existing = await edgeTargets(); } catch {}
   if (existing.length) {
-    const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => {
-      try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; }
-    }) || existing[0];
     try {
-      activeBrowserTargetId = target.id;
-      const navigation = await edgeCommand(target, "Page.navigate", { url: targetUrl });
-      if (navigation.errorText) throw new Error("Edge отклонил переход: " + navigation.errorText);
-      const loaded = await waitForBrowserNavigation(target.id, target.url, targetUrl);
-      return {
-        success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
-        reusedTab: true, profile: primaryConfig.userDataDir,
-        message: "Переход выполнен; Edge подтвердил готовность документа. Новая вкладка не создавалась."
-      };
+      const result = await navigateExistingTarget(existing, "initial_existing_session");
+      if (result) return result;
     } catch (error) {
-      if (!["EDGE_CONNECTION_TIMEOUT", "EDGE_NAVIGATION_TIMEOUT", "EDGE_WEBSOCKET_ERROR", "EDGE_COMMAND_TIMEOUT"].includes(error?.code)) throw error;
+      const recovery = await getEdgeRecoveryContext(activeBrowserTargetId);
       addDiagnosticLog("edge_existing_session_failed", {
-        targetId: target.id, code: error.code || null, message: error.message || String(error),
-        recovery: await getEdgeRecoveryContext(target.id)
+        targetId: activeBrowserTargetId, code: error.code || null,
+        message: error.message || String(error), recovery,
+        duplicateLaunchPrevented: true
       });
-      // Не завершаем неизвестный процесс Edge. Следующая попытка будет в отдельном профиле.
+      const wrapped = new Error(
+        "CDP уже подключён к существующей сессии Edge, но переход не подтверждён. Новый экземпляр браузера не запускался, чтобы не создавать дублирующую вкладку и не сбрасывать авторизацию. Проверь текущую вкладку и повтори команду после восстановления управления."
+      );
+      wrapped.code = error.code || "EDGE_NAVIGATION_TIMEOUT";
+      wrapped.details = { stage: "existing_session", duplicateLaunchPrevented: true, recovery, cause: String(error.message || error).slice(0, 500) };
+      throw wrapped;
     }
   }
 
@@ -978,7 +995,7 @@ async function openBrowserSite(input) {
       reusedTab: false, profile: config.userDataDir, recoveryAttempt: attemptNumber > 1,
       requiresSignInPossible: recoveryProfile,
       message: recoveryProfile
-        ? "Edge запущен в резервном изолированном профиле; CDP и загрузка страницы подтверждены. Для сайтов с авторизацией может потребоваться вход."
+        ? "Edge запущен в резервном постоянном профиле; CDP и загрузка страницы подтверждены. При первом использовании этого профиля может потребоваться вход."
         : "Edge Cosmos запущен; CDP и загрузка первой страницы подтверждены."
     };
   };
@@ -996,10 +1013,30 @@ async function openBrowserSite(input) {
       code: error.code || null, message: error.message || String(error), recovery
     });
     if (!recoverable) throw error;
+
+    // Если CDP отвечает и в нём уже есть вкладки, сначала используем эту сессию.
+    // Не запускаем Recovery-профиль поверх живой сессии: это создаёт второе окно и повторный вход.
+    if (recovery.cdpReachable === true && Array.isArray(recovery.tabs) && recovery.tabs.length) {
+      try {
+        const targets = await edgeTargets();
+        const result = await navigateExistingTarget(targets, "after_primary_launch_failure");
+        if (result) return result;
+      } catch (reuseError) {
+        addDiagnosticLog("edge_existing_session_reuse_failed", {
+          code: reuseError.code || null, message: reuseError.message || String(reuseError),
+          duplicateLaunchPrevented: true, recovery: await getEdgeRecoveryContext(activeBrowserTargetId)
+        });
+        const wrapped = new Error(
+          "Порт CDP отвечает, но существующая вкладка не подтвердила переход. Повторный запуск другого профиля отменён, чтобы не открывать второе окно и не запрашивать авторизацию повторно."
+        );
+        wrapped.code = reuseError.code || "EDGE_NAVIGATION_TIMEOUT";
+        wrapped.details = { stage: "reuse_existing_session", duplicateLaunchPrevented: true, cause: String(reuseError.message || reuseError).slice(0, 500) };
+        throw wrapped;
+      }
+    }
   }
 
-  // Ровно одна повторная попытка: новый отдельный профиль исключает передачу URL уже работающему Edge.
-  // Не завершаем процессы пользователя и не трогаем его основной профиль.
+  // Ровно одна повторная попытка разрешена только если CDP недоступен или не содержит вкладок.
   await new Promise(resolve => setTimeout(resolve, 1200));
   const recoveryDir = await resolveEdgeRecoveryProfileDir();
   addDiagnosticLog("edge_recovery_profile_selected", {
@@ -1032,7 +1069,6 @@ async function openBrowserSite(input) {
     throw error;
   }
 }
-
 async function getEdgeRecoveryContext(targetId,fetchImpl=fetch) {
   try {
     const response=await fetchImpl("http://127.0.0.1:9222/json/list",{signal:AbortSignal.timeout(3000)});
@@ -2607,6 +2643,29 @@ function normalizeToolBudget(value) {
   return Math.max(50, Math.min(MAX_TOOL_BUDGET, Math.floor(numeric)));
 }
 
+function registerToolFailure(state,name,code) {
+  const failureKey=String(name)+":"+String(code||"TOOL_ERROR");
+  state.repeatedFailures=state.repeatedFailures instanceof Map?state.repeatedFailures:new Map(state.repeatedFailures||[]);
+  state.failuresByTool=state.failuresByTool instanceof Map?state.failuresByTool:new Map(state.failuresByTool||[]);
+  const sameFailureCount=(state.repeatedFailures.get(failureKey)||0)+1;
+  const toolFailureCount=(state.failuresByTool.get(String(name))||0)+1;
+  const totalFailureCount=(Number(state.totalToolFailures)||0)+1;
+  state.repeatedFailures.set(failureKey,sameFailureCount);
+  state.failuresByTool.set(String(name),toolFailureCount);
+  state.totalToolFailures=totalFailureCount;
+  state.consecutiveFailureCount=state.lastFailureKey===failureKey?(state.consecutiveFailureCount||0)+1:1;
+  state.lastFailureKey=failureKey;
+  let reason="";
+  if(state.consecutiveFailureCount>=3) reason="одна и та же ошибка повторилась три раза подряд";
+  else if(toolFailureCount>=5) reason="инструмент достиг пяти ошибок за один запрос, даже с разными кодами";
+  else if(totalFailureCount>=8) reason="достигнут общий предел восьми неудачных вызовов за один запрос";
+  if(reason&&!state.stopReason){
+    state.stopReason="Защита остановила повторы: "+reason+". Инструмент: "+name+"; последняя ошибка: "+String(code||"TOOL_ERROR")+". Новые попытки в этом запросе запрещены.";
+    addDiagnosticLog("tool_retry_guard_triggered",{tool:name,errorCode:String(code||"TOOL_ERROR"),sameFailureCount,toolFailureCount,totalFailureCount,reason});
+  }
+  return {sameFailureCount,toolFailureCount,totalFailureCount,stopReason:state.stopReason||null};
+}
+
 function recordConfirmedAction(state,name,result) {
   const ok=result&&result.ok===true;
   const code=result&&result.code|| (ok?"OK":"CONFIRMED_ACTION_ERROR");
@@ -2617,12 +2676,7 @@ function recordConfirmedAction(state,name,result) {
     state.consecutiveFailureCount=0;
     return;
   }
-  const failureKey=name+":"+code;
-  state.repeatedFailures=state.repeatedFailures instanceof Map?state.repeatedFailures:new Map(state.repeatedFailures||[]);
-  state.repeatedFailures.set(failureKey,(state.repeatedFailures.get(failureKey)||0)+1);
-  state.consecutiveFailureCount=state.lastFailureKey===failureKey?(state.consecutiveFailureCount||0)+1:1;
-  state.lastFailureKey=failureKey;
-  if(state.consecutiveFailureCount>=3)state.stopReason="Остановка повторов: подтверждённый инструмент "+name+" вернул одну и ту же ошибку "+code+" три раза подряд. Этот путь заблокирован до следующего запроса.";
+  registerToolFailure(state,name,code);
 }
 
 async function buildServerSummary(state,images=[]) {
@@ -2665,6 +2719,8 @@ async function runAssistantTurn(messages, options = {}) {
     files: [],
     images: [],
     repeatedFailures: new Map(),
+    failuresByTool: new Map(),
+    totalToolFailures: 0,
     stopReason: "",
     totalUsage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
     toolCallsUsed: 0,
@@ -2673,6 +2729,8 @@ async function runAssistantTurn(messages, options = {}) {
     modelRounds: 0
   };
   if (!(state.repeatedFailures instanceof Map)) state.repeatedFailures = new Map(state.repeatedFailures || []);
+  if (!(state.failuresByTool instanceof Map)) state.failuresByTool = new Map(state.failuresByTool || []);
+  state.totalToolFailures = Number(state.totalToolFailures) || 0;
   state.transcript=applyProviderCapabilityContext(state.transcript,modelConfig.provider);
   if (options.completedCall) appendToolResult(state, options.completedCall.item, options.completedCall.result);
 
@@ -2725,7 +2783,9 @@ async function runAssistantTurn(messages, options = {}) {
             actions: state.actions.slice(),
             files: state.files.slice(),
             images: (state.images || []).slice(),
-            repeatedFailures: new Map(state.repeatedFailures)
+            repeatedFailures: new Map(state.repeatedFailures),
+            failuresByTool: new Map(state.failuresByTool),
+            totalToolFailures: state.totalToolFailures
           };
           const pending = {
             id: confirmationId, name: callName, args, createdAt: Date.now(), expiresAt: Date.now() + 10 * 60 * 1000,
@@ -2782,15 +2842,8 @@ async function runAssistantTurn(messages, options = {}) {
         appendToolResult(state, item, result);
         state.actions.push({ name: callName, ok: false, summary: messageText, code: errorCode, details: error.details || null });
         addDiagnosticLog("tool_error", { tool: callName, durationMs: Date.now() - toolStartedAt, error: messageText, code: errorCode, details: error.details || null, toolCallNumber: state.toolCallsUsed });
-        const failureKey = callName + ":" + errorCode;
-        const totalFailureCount = (state.repeatedFailures.get(failureKey) || 0) + 1;
-        state.repeatedFailures.set(failureKey, totalFailureCount);
-        state.consecutiveFailureCount = state.lastFailureKey === failureKey ? (state.consecutiveFailureCount || 0) + 1 : 1;
-        state.lastFailureKey = failureKey;
-        if (state.consecutiveFailureCount >= 3) {
-          state.stopReason = "Остановка повторов: инструмент " + callName + " вернул одну и ту же ошибку " + errorCode + " три раза подряд. Этот путь заблокирован до следующего запроса.";
-          continue;
-        }
+        registerToolFailure(state,callName,errorCode);
+        if (state.stopReason) continue;
       }
     }
     return null;
@@ -2904,7 +2957,9 @@ async function runAssistantTurn(messages, options = {}) {
         actions: state.actions.slice(),
         files: state.files.slice(),
         images: (state.images || []).slice(),
-        repeatedFailures: new Map(state.repeatedFailures)
+        repeatedFailures: new Map(state.repeatedFailures),
+        failuresByTool: new Map(state.failuresByTool),
+        totalToolFailures: state.totalToolFailures
       }
     });
     for (const [oldId, task] of resumableTasks) {
