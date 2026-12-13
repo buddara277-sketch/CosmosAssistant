@@ -925,9 +925,10 @@ async function openBrowserSite(input) {
     }) || pages[0];
     activeBrowserTargetId = target.id;
     const previousUrl = target.url || "about:blank";
+    const previousTimeOrigin = await edgeEvaluate(target, "performance.timeOrigin").catch(() => null);
     const navigation = await edgeCommand(target, "Page.navigate", { url: targetUrl });
     if (navigation.errorText) throw new Error("Edge отклонил переход: " + navigation.errorText);
-    const loaded = await waitForBrowserNavigation(target.id, previousUrl, targetUrl);
+    const loaded = await waitForBrowserNavigation(target.id, previousUrl, targetUrl, 15000, previousTimeOrigin);
     addDiagnosticLog("edge_existing_target_navigation_confirmed", {
       stage, targetId: target.id, targetOrigin: new URL(loaded.url).origin,
       title: loaded.title, readyState: loaded.readyState
@@ -1135,24 +1136,33 @@ async function waitForPageNetworkQuiet(target,quietMs=500,timeoutMs=4000,evaluat
  }
  return {quiet:false,waitedMs:Date.now()-started,reason:"network_activity_or_document_readiness_timeout",resources:lastState&&lastState.resources||0,quietForMs:lastState&&lastState.quietForMs||0};
 }
-async function waitForBrowserNavigation(targetId,previousUrl,expectedUrl,timeoutMs=15000) {
+async function waitForBrowserNavigation(targetId,previousUrl,expectedUrl,timeoutMs=15000,previousTimeOrigin=null) {
   const deadline=Date.now()+timeoutMs;
   let lastUrl=previousUrl||"",lastError=null;
   while(Date.now()<deadline){
     const tabs=await edgeTargets().catch(error=>{lastError=error;return [];});
     const target=tabs.find(item=>item.id===targetId);
-    if(target&&target.url&&(target.url!==lastUrl||target.url===expectedUrl)){
-      lastUrl=target.url;
-      try{
-        await assertPublicBrowserUrl(target.url);
-        const ready=await edgeEvaluate(target,"new Promise(resolve=>{if(document.readyState!=='loading')resolve(document.readyState);else document.addEventListener('DOMContentLoaded',()=>resolve(document.readyState),{once:true})})");
-        if(ready==="interactive"||ready==="complete"){
-          const network=await waitForPageNetworkQuiet(target,500,4000);
-          if(!network.quiet)addDiagnosticLog("browser_network_quiet_timeout",{targetId:target.id,url:target.url,...network});
-          activeBrowserTargetId=target.id;
-          return {id:target.id,url:target.url,title:target.title||"",readyState:ready,networkQuiet:network.quiet,networkQuietWaitMs:network.waitedMs,networkQuietReason:network.reason||null};
-        }
-      }catch(error){lastError=error;if((error.code&&error.code!=="INTERNAL_ERROR")||/Переход заблокирован/.test(String(error.message||"")))throw error;}
+    if(target&&target.url){
+      let navigationObserved=target.url!==lastUrl||target.url===expectedUrl;
+      if(!navigationObserved&&Number.isFinite(Number(previousTimeOrigin))){
+        try{
+          const currentTimeOrigin=await edgeEvaluate(target,"performance.timeOrigin");
+          navigationObserved=Number.isFinite(Number(currentTimeOrigin))&&Number(currentTimeOrigin)!==Number(previousTimeOrigin);
+        }catch(error){lastError=error;}
+      }
+      if(navigationObserved){
+        lastUrl=target.url;
+        try{
+          await assertPublicBrowserUrl(target.url);
+          const ready=await edgeEvaluate(target,"new Promise(resolve=>{if(document.readyState!=='loading')resolve(document.readyState);else document.addEventListener('DOMContentLoaded',()=>resolve(document.readyState),{once:true})})");
+          if(ready==="interactive"||ready==="complete"){
+            const network=await waitForPageNetworkQuiet(target,500,4000);
+            if(!network.quiet)addDiagnosticLog("browser_network_quiet_timeout",{targetId:target.id,url:target.url,...network});
+            activeBrowserTargetId=target.id;
+            return {id:target.id,url:target.url,title:target.title||"",readyState:ready,networkQuiet:network.quiet,networkQuietWaitMs:network.waitedMs,networkQuietReason:network.reason||null};
+          }
+        }catch(error){lastError=error;if((error.code&&error.code!=="INTERNAL_ERROR")||/Переход заблокирован/.test(String(error.message||"")))throw error;}
+      }
     }
     await new Promise(resolve=>setTimeout(resolve,300));
   }
@@ -1654,9 +1664,11 @@ async function openBrowserUrl(input) {
   const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}});
   if(!target)throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
   activeBrowserTargetId=target.id;
+  const previousUrl=target.url||"about:blank";
+  const previousTimeOrigin=await edgeEvaluate(target,"performance.timeOrigin").catch(()=>null);
   const navigation=await edgeCommand(target,"Page.navigate",{url:parsed.href});
   if(navigation.errorText)throw new Error("Edge отклонил переход: "+navigation.errorText);
-  const loaded=await waitForBrowserNavigation(target.id,target.url,parsed.href);
+  const loaded=await waitForBrowserNavigation(target.id,previousUrl,parsed.href,15000,previousTimeOrigin);
   return {success:true,url:loaded.url,title:loaded.title,readyState:loaded.readyState,message:"Ссылка открыта; Edge подтвердил готовность документа. Новая вкладка не создавалась."};
 }
 
