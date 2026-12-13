@@ -331,7 +331,7 @@ async function send(){
    let content=x.dataset.context??x.textContent;
    if(role==="assistant"&&content.startsWith("Действия:\n")&&content.includes("\n\n"))content=content.slice(content.indexOf("\n\n")+2);
    if(role==="assistant"&&x.dataset.generatedImageSources&&/сохранить|сохрани|переместить|скопировать/i.test(prompt)&&/изображени|картинк|фото/i.test(prompt))content+="\n[Внутренние источники изображений для save_generated_image: "+x.dataset.generatedImageSources+"]";
-   return {role,content:String(content).slice(-12000),...(x.dataset.functionsStateId?{functions_state_id:x.dataset.functionsStateId}: {})};
+   return {role,content:String(content).slice(-12000)};
   });
   const history=[];let historyChars=0;
   for(let n=historyItems.length-1;n>=0;n--){
