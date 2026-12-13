@@ -115,19 +115,20 @@ test("Edge launch refuses to create a recovery window when the selected profile 
  assert.match(block,/Закрой все окна Edge обычным способом/);
 });
 
-test("browser navigation delegates DOM readiness to Playwright",()=>{
+test("browser navigation delegates DOM readiness to Puppeteer",()=>{
   assert.match(source,/async function waitForBrowserNavigation/);
-  assert.match(source,/page\.waitForLoadState\("domcontentloaded"/);
+  assert.match(source,/page\.waitForFunction\(\(\) => document\.readyState/);
   assert.match(source,/EDGE_NAVIGATION_TIMEOUT/);
+  assert.doesNotMatch(source,/page\.waitForLoadState/);
   assert.doesNotMatch(source,/document\.addEventListener\('DOMContentLoaded'/);
 });
 
-test("Playwright navigation waits for DOM readiness even when reloading the same URL",async()=>{
+test("Puppeteer navigation waits for DOM readiness even when reloading the same URL",async()=>{
  const code=extractFunction("waitForBrowserNavigation",true);
  const target={id:"tab-1",url:"https://vk.ru/feed",title:"Лента новостей"};
  const calls=[];
  const page={
-  waitForLoadState:async state=>{calls.push(state);},
+  waitForFunction:async(fn,options)=>{calls.push({ready:fn.toString(),timeout:options.timeout});},
   url:()=> "https://vk.ru/feed",
   evaluate:async()=> "complete",
   title:async()=> "Лента новостей"
@@ -135,7 +136,7 @@ test("Playwright navigation waits for DOM readiness even when reloading the same
  const context={
   Date,Number,Promise,setTimeout,
   edgeTargets:async()=>[target],
-  getPlaywrightPage:()=>page,
+  getPuppeteerPage:()=>page,
   assertPublicBrowserUrl:async()=>true,
   waitForPageNetworkQuiet:async()=>({quiet:true,waitedMs:1}),
   addDiagnosticLog:()=>{},
@@ -146,8 +147,36 @@ test("Playwright navigation waits for DOM readiness even when reloading the same
  assert.equal(result.url,"https://vk.ru/feed");
  assert.equal(result.readyState,"complete");
  assert.equal(context.activeBrowserTargetId,"tab-1");
- assert.deepEqual(calls,["domcontentloaded"]);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].timeout,100);
+ assert.match(calls[0].ready,/interactive/);
 });
+test("DevToolsActivePort yields only a validated local browser WebSocket endpoint",async()=>{
+ const code=extractFunction("readEdgeDevToolsEndpoint",true);
+ const fn=vm.runInNewContext("("+code+")",{path,Error,String,Number,RegExp});
+ const fsOk={promises:{readFile:async()=> "9222\\r\\n/devtools/browser/5d66b17f-14d0-46f0-bb0d-566f759eeb3f\\r\\n"}};
+ const result=await fn("C:/Users/User1/AppData/Local/Microsoft/Edge/User Data",fsOk);
+ assert.equal(result.port,9222);
+ assert.equal(result.wsEndpoint,"ws://127.0.0.1:9222/devtools/browser/5d66b17f-14d0-46f0-bb0d-566f759eeb3f");
+ const invalid={promises:{readFile:async()=> "9333\\n/devtools/browser/abc"}};
+ await assert.rejects(()=>fn("C:/Edge",invalid),error=>error.code==="EDGE_DEVTOOLS_ENDPOINT_INVALID");
+});
+
+test("Puppeteer attaches through the DevToolsActivePort WebSocket and never closes the user browser",()=>{
+ assert.match(source,/puppeteer\\.connect\\(\\{[\\s\\S]*?browserWSEndpoint: endpoint\\.wsEndpoint/);
+ assert.match(source,/browser\\.browserContexts\\(\\)/);
+ assert.match(source,/browser\\.disconnect\\(\\)/);
+ assert.doesNotMatch(source,/browser\\.close\\(/);
+ assert.match(source,/page\\.createCDPSession\\(\\)/);
+ assert.doesNotMatch(source,/page\\.context\\(\\)\\.newCDPSession/);
+});
+
+test("opening a new browser tab returns the generated tab id",()=>{
+ const block=source.slice(source.indexOf("async function openBrowserTab"),source.indexOf("async function switchBrowserTab"));
+ assert.match(block,/return \\{ success: true, id, title:/);
+ assert.doesNotMatch(block,/id:\\s*target\\.id/);
+});
+
 test("both browser click paths report click blockers instead of clicking through overlays",()=>{
   const refClick=source.slice(source.indexOf("async function clickBrowserRef"),source.indexOf("async function dismissBrowserOverlay"));
   const textClick=source.slice(source.indexOf("async function clickBrowserElement"),source.indexOf("async function typeBrowserText"));
@@ -792,17 +821,17 @@ test("existing CDP session failure does not launch a duplicate Edge profile",()=
  assert.match(open,/navigateExistingTarget\(targets,\s*"after_primary_launch_failure"\)/);
  assert.match(open,/edge_recovery_profile_selected/);
 });
-test("openBrowserSite does not launch a second Edge instance after an existing Playwright tab fails navigation",async()=>{
+test("openBrowserSite does not launch a second Edge instance after an existing Puppeteer tab fails navigation",async()=>{
  const code=extractFunction("openBrowserSite",true);
- const target={id:"authenticated-tab",type:"page",url:"https://mail.google.com/",webSocketDebuggerUrl:"playwright-managed"};
- const page={goto:async()=>{const error=new Error("Playwright navigation timeout");error.code="EDGE_COMMAND_TIMEOUT";throw error;}};
+ const target={id:"authenticated-tab",type:"page",url:"https://mail.google.com/",webSocketDebuggerUrl:"puppeteer-managed"};
+ const page={goto:async()=>{const error=new Error("Puppeteer navigation timeout");error.code="EDGE_COMMAND_TIMEOUT";throw error;}};
  const fn=vm.runInNewContext("("+code+")",{
   process:{platform:"win32"},
   assertPublicBrowserUrl:async value=>value,
   currentEdgeLaunchConfig:()=>({userDataDir:"C:/Cosmos/EdgeProfile",profileDirectory:"Default"}),
   fs:{promises:{mkdir:async()=>{}}},
   edgeTargets:async()=>[target],
-  getPlaywrightPage:()=>page,
+  getPuppeteerPage:()=>page,
   activeBrowserTargetId:null,
   getEdgeRecoveryContext:async id=>({cdpReachable:true,targetId:id,targetStillOpen:true,tabs:[{id:target.id,url:target.url}]}),
   addDiagnosticLog:()=>{}
@@ -978,12 +1007,12 @@ test("GigaChat request diagnostics contain structural metadata but never prompt 
  assert.equal(diagnostic.requestSha256.length,64);
 });
 
-test("browser driver uses Playwright for Edge attachment, page navigation and evaluation",()=>{
+test("browser driver uses Puppeteer for Edge attachment, page navigation and evaluation",()=>{
  const targets=extractFunction("edgeTargets",true);
  const evaluate=extractFunction("edgeEvaluate",true);
  const command=extractFunction("edgeCommand",true);
  const wait=extractFunction("waitForBrowserNavigation",true);
- assert.match(targets,/getPlaywrightContext/);
+ assert.match(targets,/getPuppeteerContext/);
  assert.doesNotMatch(targets,/fetch\(["']http:\/\/127\.0\.0\.1:9222\/json\/list/);
  assert.match(evaluate,/page\.evaluate/);
  assert.doesNotMatch(evaluate,/new WebSocket/);
