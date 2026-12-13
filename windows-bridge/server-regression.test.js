@@ -585,6 +585,14 @@ test("GigaChat image download refreshes an expired bearer token once after HTTP 
  assert.match(source,/gigachat_token_refresh/);
 });
 
+test("model transport failure skips a second finalization request",()=>{
+ const turn=source.slice(source.indexOf("async function runAssistantTurn"),source.indexOf("async function "));
+ assert.match(turn,/state\.modelRequestFailed = true/);
+ assert.match(turn,/if\(state\.modelRequestFailed\)/);
+ assert.match(turn,/Повторный запрос для генерации отчёта не отправлялся/);
+ assert.ok(turn.indexOf("if(state.modelRequestFailed)")<turn.indexOf("const finalTranscript = compactTranscript"));
+});
+
 test("GigaChat provider retries only transient connection failures once",()=>{
  const fn=vm.runInNewContext("("+extractFunction("isRetryableProviderConnectionError")+")",{
   getErrorCauseChain:error=>({nativeCode:error.nativeCode||error.code||error.cause?.code||null})
