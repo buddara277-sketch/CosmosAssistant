@@ -1337,14 +1337,16 @@ test("Edge CDP attach checks the selected profile first and only uses the live p
  assert.match(block,/activeEdgeUserDataDir/);
  assert.match(block,/launchConfig\.userDataDir/);
  assert.match(block,/browserProfileSelection\.mode === "cosmos"/);
- assert.match(block,/isLocalTcpPortListening\(candidateEndpoint\.port\)/);
+ assert.match(block,/connectToExistingEdgeProfile\\(puppeteer, userDataDir, candidate\\.source\\)/);
  assert.match(block,/existing-user-edge-fallback/);
  assert.match(block,/wrapped\.code = cause && cause\.code \|\| "EDGE_CONNECTION_FAILED"/);
  assert.doesNotMatch(block,/wrapped\.code = "EDGE_CONNECTION_TIMEOUT"/);
 });
 test("Edge CDP attach ignores stale DevToolsActivePort files when the port is not listening",()=>{
  const block=extractFunction("getPuppeteerContext",true);
- assert.match(block,/isLocalTcpPortListening\(candidateEndpoint\.port\)/);
+ const attach=extractFunction("connectToExistingEdgeProfile",true);
+ assert.match(block,/connectToExistingEdgeProfile\\(puppeteer, userDataDir, candidate\\.source\\)/);
+ assert.match(attach,/isListening\\(endpoint\\.port\\)/);
  assert.match(block,/EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
  assert.match(block,/staleEndpointIgnored:\s*true/);
  assert.match(block,/edge_cdp_not_listening/);
