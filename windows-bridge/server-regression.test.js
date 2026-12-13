@@ -878,6 +878,7 @@ test("GigaChat transcript converts tool calls to native function messages with o
  assert.ok(result.every(message=>!Object.hasOwn(message,"tool_calls")&&!Object.hasOwn(message,"tool_call_id")&&!Object.hasOwn(message,"functions")&&!Object.hasOwn(message,"thinking_functions")));
 });
 test("GigaChat transcript rejects malformed function arguments before sending a provider request",()=>{
- const fn=vm.runInNewContext("(" + extractFunction("normalizeGigaChatTranscript") + ")",{Array,Map,String,JSON});
+ const argumentNormalizer=vm.runInNewContext("(" + extractFunction("normalizeGigaChatFunctionArguments") + ")",{JSON});
+ const fn=vm.runInNewContext("(" + extractFunction("normalizeGigaChatTranscript") + ")",{Array,Map,String,JSON,normalizeGigaChatFunctionArguments:argumentNormalizer});
  assert.throws(()=>fn([{role:"assistant",function_call:{name:"open_website",arguments:"{bad json"}}]),/некорректные JSON-аргументы/);
 });
