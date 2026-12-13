@@ -809,6 +809,8 @@ test("automatic image-edit detection requires a visual edit intent and ignores o
  assert.equal(fn("Сделай новый документ"),false);
  assert.equal(fn("Добавь строку в таблицу"),false);
  assert.equal(fn("Что ты изменил в коде?"),false);
+ assert.equal(fn("Что там с лежаком?"),false);
+ assert.equal(fn("Расскажи, как выбрать фон для сайта"),false);
  assert.equal(fn("Измени фон на этой фотографии"),true);
  assert.equal(fn("Сделай поуютнее и лежак пусть смотрит в море"),true);
  assert.equal(fn("Поверни шезлонг к океану"),true);
