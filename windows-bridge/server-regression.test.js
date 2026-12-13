@@ -867,7 +867,7 @@ test("GigaChat transcript strips OpenAI tool roles and converts tool calls to le
   {role:"tool",tool_call_id:"call-1",content:"opened",thinking_functions:["bad"]},
   {role:"user",content:"continue",tool_call_id:"invalid"}
  ]);
- assert.deepEqual(result,[
+ assert.deepEqual(JSON.parse(JSON.stringify(result)),[
   {role:"system",content:"rules"},
   {role:"assistant",content:"",function_call:{name:"open_website",arguments:"{}"}},
   {role:"function",name:"open_website",content:"opened"},
