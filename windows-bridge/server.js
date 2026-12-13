@@ -94,6 +94,7 @@ let imageEditApiKey = "";
 let gigaAccessToken = "";
 let gigaAccessTokenExpiresAt = 0;
 let activeBrowserTargetId = null;
+let activeEdgeUserDataDir = null;
 let puppeteerChromium = null;
 let puppeteerBrowser = null;
 let puppeteerContext = null;
@@ -1062,6 +1063,7 @@ async function openBrowserSite(input) {
       userDataDir: config.userDataDir, debuggingPort: 9222, attempt: attemptNumber,
       targetOrigin: new URL(targetUrl).origin
     });
+    activeEdgeUserDataDir = config.userDataDir;
     const processInfo = await launchDetached(edge, launchArgs);
     let loaded;
     try {
@@ -1238,7 +1240,7 @@ async function getPuppeteerContext() {
     let browser;
     let endpoint;
     try {
-      endpoint = await readEdgeDevToolsEndpoint(currentEdgeLaunchConfig().userDataDir);
+      endpoint = await readEdgeDevToolsEndpoint(activeEdgeUserDataDir || currentEdgeLaunchConfig().userDataDir);
       browser = await puppeteer.connect({
         browserWSEndpoint: endpoint.wsEndpoint,
         timeout: 7000,
@@ -1271,6 +1273,7 @@ async function getPuppeteerContext() {
         puppeteerConnectPromise = null;
         puppeteerPageById.clear();
         puppeteerSessions = new WeakMap();
+        activeEdgeUserDataDir = null;
         activeBrowserTargetId = null;
       }
     });
