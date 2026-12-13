@@ -1351,8 +1351,8 @@ test("Edge CDP attach ignores stale DevToolsActivePort files when the port is no
  assert.ok(block.includes("connectToExistingEdgeProfile(puppeteer, userDataDir, candidate.source)"));
  assert.ok(attach.includes("isListening(endpoint.port)"));
  assert.match(block,/EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
- assert.match(block,/staleEndpointIgnored:\s*true/);
- assert.match(block,/edge_cdp_not_listening/);
+ assert.match(attach,/staleEndpointIgnored:\s*true/);
+ assert.match(attach,/edge_cdp_not_listening/);
  assert.match(block,/не будет закрывать окна/);
 });
 test("ECONNREFUSED is not retried as a transient Edge target failure",()=>{
