@@ -2952,10 +2952,12 @@ async function runAssistantTurn(messages, options = {}) {
       const images = await saveGeneratedImagesFromText(message.content || "", data.__cosmosProviderMeta || {});
       state.images=(state.images||[]).concat(images);
       state.files=(state.files||[]).concat(images.map(image=>({path:image.path,name:image.name,operation:"created",kind:"generated_image",bytes:image.bytes})));
-      if(images.length)state.actions.push({name:"text2image",ok:true,summary:"Изображение создано, сохранено во внутреннюю папку Bridge и проверено по сигнатуре/размеру."});
+      if(images.length)state.actions.push({name:"text2image",ok:true,summary:images.every(image=>image.savedToTarget===true)?"Изображение создано, проверено и автоматически сохранено в Downloads.":"Изображение создано и проверено; автоматическое сохранение в Downloads требует проверки.",details:images.map(image=>({internalPath:image.path,userPath:image.userPath||null,savedToTarget:image.savedToTarget===true,verified:image.verified===true,error:image.autoSaveError||null}))});
       const cleanText = String(message.content || "").replace(/<img\b[^>]*\bsrc=["'][0-9a-f-]{36}["'][^>]*>/gi, "").trim();
+      const savedImagePaths=images.filter(image=>image.savedToTarget===true&&image.verified===true).map(image=>image.userPath).filter(Boolean);
+      const imageSaveNotice=savedImagePaths.length?"\n\nАвтоматически сохранено в «Загрузки»:\n"+savedImagePaths.join("\n"):"\n\nАвтоматическое сохранение в «Загрузки» не подтверждено; проверь журнал Bridge.";
       return {
-        text: cleanText, images, files: state.files, serverSummary: await buildServerSummary(state,[]),
+        text: cleanText+(images.length?imageSaveNotice:""), images, files: state.files, serverSummary: await buildServerSummary(state,[]),
         functionsStateId: message.functions_state_id || null,
         model: data.model || modelConfig.model, usage: state.totalUsage,
         provider: modelConfig.provider, actions: state.actions,
@@ -3124,8 +3126,21 @@ const server = http.createServer(async (req, res) => {
         await fs.promises.mkdir(directory, { recursive: true });
         const name = crypto.randomUUID() + ".png";
         await fs.promises.writeFile(path.join(directory, name), bytes, { flag: "wx" });
-        addDiagnosticLog("image_edited", { file: name, bytes: bytes.length, provider: "openai", model: "gpt-image-2.6-flare", count: attachments.length, durationMs: Date.now() - editStarted });
-        return send(res, 200, { text: data.data[0].revised_prompt || "Изображение отредактировано с использованием исходных фотографий.", images: [{ name, mime: "image/png", path: path.join(directory, name) }], provider: "openai", model: "gpt-image-2.6-flare", attachments: attachments.map(x => ({ name: x.name, mime: x.mime })) });
+        let autoSave=null,autoSaveError=null;
+        try {
+          const downloadsDir=path.join(os.homedir(),"Downloads");
+          await fs.promises.mkdir(downloadsDir,{recursive:true});
+          if(!isInsideSearchRoots(downloadsDir))throw new Error("Папка Downloads не входит в разрешённые корни Bridge.");
+          const stamp=new Date().toISOString().replace(/[:.]/g,"-");
+          const autoTarget=path.join(downloadsDir,"Cosmos_"+stamp+"_"+crypto.randomUUID().slice(0,8)+".jpg");
+          autoSave=await saveGeneratedImage(name,autoTarget,true);
+          addDiagnosticLog("generated_image_autosaved",{source:name,target:autoSave.path,bytes:autoSave.bytes,mime:autoSave.mime,verified:autoSave.verified,format:"jpg",provider:"openai"});
+        } catch(error) {
+          autoSaveError=String(error.message||error).slice(0,500);
+          addDiagnosticLog("generated_image_auto_save_failed",{source:name,targetDirectory:path.join(os.homedir(),"Downloads"),errorCode:error.code||"AUTO_SAVE_FAILED",message:autoSaveError,provider:"openai"});
+        }
+        addDiagnosticLog("image_edited", { file: name, bytes: bytes.length, provider: "openai", model: "gpt-image-2.6-flare", count: attachments.length, durationMs: Date.now() - editStarted, savedToTarget:!!autoSave, userPath:autoSave?.path||null });
+        return send(res, 200, { text: (data.data[0].revised_prompt || "Изображение отредактировано с использованием исходных фотографий.")+(autoSave?"\n\nАвтоматически сохранено в «Загрузки»: "+autoSave.path:"\n\nАвтоматическое сохранение в «Загрузки» не удалось: "+(autoSaveError||"неизвестная ошибка")), images: [{ name, mime: "image/png", path: path.join(directory, name), savedToTarget:!!autoSave, userPath:autoSave?.path||null }], provider: "openai", model: "gpt-image-2.6-flare", attachments: attachments.map(x => ({ name: x.name, mime: x.mime })) });
       }
       if (modelConfig.provider !== "gigachat") return send(res, 400, { error: "Анализ и сравнение вложений сейчас поддерживаются через подключённый GigaChat. Для редактирования по референсу используется отдельный OpenAI Images API." });
       if (!modelConfig.apiKey) return send(res, 400, { error: "Сначала подключи GigaChat в настройках." });
