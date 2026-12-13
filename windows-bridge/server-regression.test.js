@@ -776,7 +776,7 @@ test("Edge recovery reuses the latest persistent profile to preserve authenticat
 });
 test("waitForNewBrowserTarget does not disguise a dead CDP connection as navigation timeout",()=>{
   const wait=extractFunction("waitForNewBrowserTarget",true);
-  assert.match(wait,/EDGE_DEVTOOLS_ENDPOINT/);
+  assert.ok(wait.includes("/^EDGE_(?:CONNECTION|DEVTOOLS_ENDPOINT)/"));
   assert.match(wait,/EDGE_NAVIGATION_TIMEOUT/);
 });
 
