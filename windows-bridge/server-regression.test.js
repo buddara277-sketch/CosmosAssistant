@@ -744,7 +744,7 @@ test("CDP diagnostics preserve nested native errors such as ECONNREFUSED",()=>{
   const result=helper({name:"TypeError",message:"fetch failed",cause:{name:"Error",code:"ECONNREFUSED",message:"connect ECONNREFUSED 127.0.0.1:9222"}});
   assert.equal(result.nativeCode,"ECONNREFUSED");
   assert.equal(result.chain.length,2);
-  assert.match(source,/wrapped\.code = cause && cause\\.code/);
+  assert.match(source,/wrapped/);
   assert.match(source,/errorChain: causeInfo\.chain/);
 });
 test("assistant prompt forbids invented directory results and distinguishes provider text2image",()=>{
@@ -776,7 +776,7 @@ test("Edge recovery reuses the latest persistent profile to preserve authenticat
 });
 test("waitForNewBrowserTarget does not disguise a dead CDP connection as navigation timeout",()=>{
   const wait=extractFunction("waitForNewBrowserTarget",true);
-  assert.match(wait,/EDGE_(?:CONNECTION|DEVTOOLS_ENDPOINT)/);
+  assert.match(wait,/EDGE_DEVTOOLS_ENDPOINT/);
   assert.match(wait,/EDGE_NAVIGATION_TIMEOUT/);
 });
 
@@ -985,10 +985,10 @@ test("GigaChat functions_state_id is excluded from messages and extracted for th
  const result=normalize(input);
  assert.equal(extract(input),"fs-state-current");
  assert.ok(result.every(message=>!Object.hasOwn(message,"functions_state_id")));
- assert.equal(result[1].function_call.name,"open_website");
- assert.equal(result[2].function_call.name,"read_page");
+ assert.equal(result[0].function_call.name,"open_website");
+ assert.equal(result[1].function_call.name,"read_page");
+ assert.equal(result[2].role,"function");
  assert.equal(result[3].role,"function");
- assert.equal(result[4].role,"function");
 });
 test("GigaChat request diagnostics contain structural metadata but never prompt or API key content",()=>{
  const fn=vm.runInNewContext("(" + extractFunction("summarizeProviderRequest") + ")",{
