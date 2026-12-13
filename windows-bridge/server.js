@@ -920,7 +920,7 @@ async function resolveEdgeRecoveryProfileDir(fsImpl=fs) {
 
 
 function normalizeEdgeProfilePath(value) {
-  return path.resolve(String(value || "")).replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
+  return path.win32.normalize(String(value || "")).replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 
 function findEdgeProcessesUsingProfile(processes, userDataDir, defaultUserDataDir = EDGE_USER_DATA_DIR) {
@@ -929,7 +929,7 @@ function findEdgeProcessesUsingProfile(processes, userDataDir, defaultUserDataDi
   return (Array.isArray(processes) ? processes : []).filter(item => {
     const commandLine = String(item?.CommandLine || item?.commandLine || "");
     if (!commandLine || /(?:^|\s)--type=/i.test(commandLine)) return false;
-    const normalizedCommand = commandLine.replace(/[\\/]+/g, "\\").toLowerCase();
+    const normalizedCommand = commandLine.replace(/["\']/g, "").replace(/[\\/]+/g, "\\").toLowerCase();
     const explicitProfile = normalizedCommand.includes("--user-data-dir=" + requested);
     const implicitDefaultProfile = requested === defaultDir && !/--user-data-dir(?:=|\s)/i.test(commandLine);
     return explicitProfile || implicitDefaultProfile;
