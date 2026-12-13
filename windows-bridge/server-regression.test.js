@@ -110,7 +110,7 @@ test("Edge launch refuses to create a recovery window when the selected profile 
  assert.match(block,/getRunningEdgeProcesses\(\)/);
  assert.match(block,/findEdgeProcessesUsingProfile\(runningEdgeProcesses, primaryConfig\.userDataDir\)/);
  assert.match(block,/EDGE_PROFILE_IN_USE_WITHOUT_CDP/);
- assert.match(block,/duplicateLaunchPrevented:true/);
+ assert.match(block,/duplicateLaunchPrevented:\s*true/);
  assert.ok(block.indexOf("EDGE_PROFILE_IN_USE_WITHOUT_CDP")<block.indexOf("const edge = findEdgeExecutable()"));
  assert.match(block,/Закрой все окна Edge обычным способом/);
 });
