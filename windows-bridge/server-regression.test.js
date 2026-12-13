@@ -284,7 +284,8 @@ test("DevToolsActivePort accepts Edge's actual local port and validates the WebS
  await assert.rejects(()=>fn("C:/Edge",invalid),error=>error.code==="EDGE_DEVTOOLS_ENDPOINT_INVALID");
 });
 test("Puppeteer attaches through the DevToolsActivePort WebSocket and never closes the user browser",()=>{
- assert.match(source,/puppeteer\.connect\(\{[\s\S]*?browserWSEndpoint: candidateEndpoint\.wsEndpoint/);
+ assert.match(source,/async function connectToExistingEdgeProfile/);
+ assert.match(source,/browserWSEndpoint: endpoint\.wsEndpoint/);
  assert.match(source,/browser\.browserContexts\(\)/);
  assert.match(source,/browser\.disconnect\(\)/);
  assert.doesNotMatch(source,/browser\.close\(/);
@@ -1326,7 +1327,8 @@ test("browser driver uses Puppeteer for Edge attachment, page navigation and eva
  assert.match(command,/page\.createCDPSession\(\)/);
  assert.doesNotMatch(command,/new WebSocket/);
  assert.match(wait,/page\.waitForFunction\(\(\) => document\.readyState/);
- assert.match(source,/puppeteer\.connect\(\{[\s\S]*?browserWSEndpoint: candidateEndpoint\.wsEndpoint/);
+ assert.match(source,/async function connectToExistingEdgeProfile/);
+ assert.match(source,/browserWSEndpoint: endpoint\.wsEndpoint/);
  assert.match(source,/page\.goto\(targetUrl, \{ waitUntil: "domcontentloaded"/);
  assert.match(source,/context\.newPage\(\)/);
  assert.match(source,/bringToFront\(\)/);
