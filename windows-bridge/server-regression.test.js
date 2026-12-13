@@ -1200,7 +1200,7 @@ test("control_browser_media succeeds only with verified playback or pause state"
   edgeEvaluate:async(_target,expression)=>vm.runInNewContext(expression,{
    document:{querySelectorAll:selector=>selector==="audio,video"?[media]:[]},
    getComputedStyle:()=>({visibility:"visible",display:"block"}),
-   setTimeout,Promise,URL,Number,String
+   setTimeout,Promise,URL,Number,String,media
   })
  });
  const media={
