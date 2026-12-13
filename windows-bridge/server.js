@@ -1177,21 +1177,41 @@ async function getEdgeRecoveryContext(targetId,fetchImpl=fetch) {
       return {cdpReachable:false,targetId,targetStillOpen:false,tabs:[],error:String(error&&error.message||error).slice(0,300)};
     }
   }
-  // Older Edge builds may still expose the legacy HTTP discovery endpoint.
-  // Newer Edge remote debugging exposes the browser WebSocket via DevToolsActivePort instead.
-  try {
-    const response=await fetchImpl("http://127.0.0.1:9222/json/list",{signal:AbortSignal.timeout(3000)});
-    if(!response.ok) return {cdpReachable:false,httpStatus:response.status,targetId,targetStillOpen:false,tabs:[]};
-    const targets=await response.json();
-    const pages=(Array.isArray(targets)?targets:[]).filter(item=>item&&item.type==="page").slice(0,20);
-    return {
-      cdpReachable:true,targetId,targetStillOpen:pages.some(item=>item.id===targetId),
-      activeTargetId:activeBrowserTargetId||null,
-      tabs:pages.map(item=>({id:String(item.id||""),title:String(item.title||"").slice(0,160),url:safeUrl(item.url)}))
-    };
-  } catch(error) {
-    return {cdpReachable:false,targetId,targetStillOpen:false,tabs:[],error:String(error&&error.message||error).slice(0,300)};
+  // The Edge port is dynamic. Never assume 9222: resolve the endpoint from the selected profile.
+  const launchConfig=currentEdgeLaunchConfig();
+  const candidates=[
+    {userDataDir:activeEdgeUserDataDir,source:"active-session"},
+    {userDataDir:launchConfig.userDataDir,source:"selected-profile"}
+  ];
+  if(browserProfileSelection.mode==="cosmos") candidates.push({userDataDir:EDGE_USER_DATA_DIR,source:"existing-user-edge-fallback"});
+  const seen=new Set();
+  const errors=[];
+  for(const candidate of candidates){
+    if(!candidate.userDataDir) continue;
+    const key=path.resolve(candidate.userDataDir);
+    if(seen.has(key)) continue;
+    seen.add(key);
+    let endpoint;
+    try{endpoint=await readEdgeDevToolsEndpoint(candidate.userDataDir);}
+    catch(error){errors.push(String(error&&error.message||error));continue;}
+    if(!(await isLocalTcpPortListening(endpoint.port))){
+      errors.push("CDP port "+endpoint.port+" from DevToolsActivePort is not listening ("+candidate.source+").");
+      continue;
+    }
+    try{
+      const response=await fetchImpl("http://127.0.0.1:"+endpoint.port+"/json/list",{signal:AbortSignal.timeout(3000)});
+      if(!response.ok){errors.push("CDP HTTP discovery returned "+response.status+" on port "+endpoint.port+".");continue;}
+      const targets=await response.json();
+      const pages=(Array.isArray(targets)?targets:[]).filter(item=>item&&item.type==="page").slice(0,20);
+      return {
+        cdpReachable:true,targetId,targetStillOpen:pages.some(item=>item.id===targetId),
+        activeTargetId:activeBrowserTargetId||null,
+        endpointPort:endpoint.port,endpointSource:candidate.source,
+        tabs:pages.map(item=>({id:String(item.id||""),title:String(item.title||"").slice(0,160),url:safeUrl(item.url)}))
+      };
+    }catch(error){errors.push(String(error&&error.message||error).slice(0,240));}
   }
+  return {cdpReachable:false,targetId,targetStillOpen:false,tabs:[],error:errors.join("; ").slice(0,500)||"No DevToolsActivePort endpoint was found for the selected Edge profile."};
 }
 
 async function loadPuppeteerCore() {
