@@ -285,9 +285,38 @@ function appendContinuationResult(result){
 $("openDownloads").onclick=async()=>{const b=$("openDownloads");b.disabled=true;try{const d=await api("/api/drives");await api("/api/open-folder",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:d.downloadsPath})});addMessage("ai","Открыта папка загрузок: "+d.downloadsPath)}catch(e){addMessage("ai","Не удалось открыть папку загрузок: "+e.message)}finally{b.disabled=false}};
 $("addRoot").onclick=async()=>{const b=$("addRoot");b.disabled=true;b.textContent="Ожидаю выбор папки…";try{const d=await api("/api/assistant/roots/select",{method:"POST"});if(d.cancelled)addMessage("ai","Выбор рабочей папки отменён.");else{await loadRoots();addMessage("ai","Добавлена рабочая папка: "+d.path)}}catch(e){addMessage("ai","Не удалось добавить папку: "+e.message)}finally{b.disabled=false;b.textContent="Добавить рабочую папку…"}};
 $("send").onclick=()=>send();$("prompt").addEventListener("input",resizePrompt);$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}});resizePrompt();
+function isImageEditRequest(prompt){
+ return /(?:поуютнее|уютнее|красивее|улучш|поправ|отредакт|измени|изменить|сделай|сделать|добавь|добавить|убери|убрать|поверни|разверни|перемести|переставь|лежак|шезлонг|ракурс|фон|пусть.*(?:смотрит|стоит|лежит)|смотрит.*(?:море|воду|океан))/i.test(String(prompt||""));
+}
+async function loadLastGeneratedImageForEdit(){
+ const messages=[...$("chat").querySelectorAll(".msg.ai")].reverse();
+ let source=null;
+ for(const message of messages){
+  if(!message.dataset.generatedImageSources)continue;
+  try{const items=JSON.parse(message.dataset.generatedImageSources);if(Array.isArray(items)&&items.length){source=items[0];break;}}catch{}
+ }
+ if(!source||!source.name)return null;
+ const response=await fetch("/api/assistant/generated-image?name="+encodeURIComponent(source.name),{headers:auth(),cache:"no-store"});
+ if(!response.ok)throw Error("Не удалось получить исходное изображение из истории (HTTP "+response.status+").");
+ const blob=await response.blob();
+ if(!blob.size||!/^image\/(?:jpeg|png|webp)$/i.test(blob.type||source.mime||""))throw Error("Последнее изображение недоступно или имеет неподдерживаемый формат.");
+ const file=new File([blob],source.name,{type:blob.type||source.mime||"image/jpeg"});
+ return await readAttachment(file);
+}
 async function send(){
  const prompt=$("prompt").value.trim()||(attachedFiles.length?"Проанализируй прикреплённые файлы.":"");if(!prompt||busy)return;
- busy=true;$("send").disabled=true;$("prompt").value="";resizePrompt();const visiblePrompt=prompt+(attachedFiles.length?"\n\nВложения: "+attachedFiles.map(x=>x.name).join(", "):"");addMessage("user",visiblePrompt);const pending=addMessage("ai","Выполняю запрос…");
+ busy=true;$("send").disabled=true;
+ let autoAttachedName="";
+ try{
+  if(!attachedFiles.length&&isImageEditRequest(prompt)){
+   const image=await loadLastGeneratedImageForEdit();
+   if(!image){busy=false;$("send").disabled=false;addMessage("ai","Для редактирования не найдено исходное изображение в истории чата. Прикрепи нужную картинку кнопкой «Прикрепить файл». Перегенерацию вместо редактирования я не запускаю.");return;}
+   attachedFiles.push(image);autoAttachedName=image.name;
+  }
+ }catch(error){busy=false;$("send").disabled=false;addMessage("ai","Не удалось подготовить исходное изображение для редактирования: "+error.message);return;}
+ $("prompt").value="";resizePrompt();
+ const visiblePrompt=prompt+(attachedFiles.length?"\n\nВложения: "+attachedFiles.map(x=>x.name).join(", "):"")+(autoAttachedName?"\nИсходник автоматически взят из последнего изображения в этом чате.":"");
+ addMessage("user",visiblePrompt);const pending=addMessage("ai","Выполняю запрос…");
  try{
   const cfg=await api("/api/assistant/config");if(!cfg.configured)throw Error("Сначала подключи ключ модели в настройках.");
   const historyItems=[...$("chat").querySelectorAll(".msg:not(.resultMsg)")].filter(x=>x!==pending).slice(-40).map(x=>{
