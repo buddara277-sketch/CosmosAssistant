@@ -280,14 +280,16 @@ test("Edge timeout recovery reports an unavailable CDP endpoint safely",async()=
     URL,AbortSignal:{timeout:()=>({})},path,activeBrowserTargetId:null,puppeteerBrowser:null,puppeteerContext:null,
     activeEdgeUserDataDir:null,browserProfileSelection:{mode:"user"},EDGE_USER_DATA_DIR:"C:/Cosmos/Edge",
     currentEdgeLaunchConfig:()=>({userDataDir:"C:/Edge/User Data"}),
-    readEdgeDevToolsEndpoint:async()=>{throw new Error("DevToolsActivePort missing");},
-    isLocalTcpPortListening:async()=>false
+    readEdgeDevToolsEndpoint:async()=>({port:9333,filePath:"C:/Edge User Data/DevToolsActivePort"}),
+    isLocalTcpPortListening:async port=>port===9333?false:true
   });
-  const result=await fn("missing",async()=>{throw new Error("connection refused")});
+  let fetchCalled=false;
+  const result=await fn("missing",async()=>{fetchCalled=true;throw new Error("fetch must not run when CDP port is closed")});
   assert.equal(result.cdpReachable,false);
   assert.equal(result.targetStillOpen,false);
   assert.deepEqual(JSON.parse(JSON.stringify(result.tabs)),[]);
-  assert.match(result.error,/connection refused/);
+  assert.match(result.error,/CDP port 9333.*not listening/);
+  assert.equal(fetchCalled,false);
 });
 
 
