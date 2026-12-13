@@ -1353,7 +1353,7 @@ async function edgeTargets() {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const context = await getPuppeteerContext();
-      const pages = context.pages();
+      const pages = await context.pages();
       const targets = [];
       for (const page of pages) {
         const id = puppeteerPageId(page);
