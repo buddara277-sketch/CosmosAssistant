@@ -1348,6 +1348,15 @@ function getPuppeteerPage(target) {
   return page;
 }
 
+function isRetryableEdgeTargetsError(error) {
+  if (!error || error instanceof TypeError) return false;
+  const code = String(error.code || "");
+  if (/^(?:PUPPETEER_NOT_INSTALLED|EDGE_DEVTOOLS_ENDPOINT_INVALID|EDGE_CONTEXT_UNAVAILABLE|EDGE_TARGET_CLOSED)$/.test(code)) return false;
+  if (/^(?:EDGE_CONNECTION_FAILED|EDGE_CONNECTION_TIMEOUT|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EHOSTUNREACH|ENETUNREACH|ERR_SOCKET_CLOSED)$/.test(code)) return true;
+  const message = String(error.message || error);
+  return /(?:websocket|connection).*(?:closed|reset|refused|timeout|timed out)|(?:closed|reset|refused|timeout|timed out).*(?:websocket|connection)/i.test(message);
+}
+
 async function edgeTargets() {
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -1371,8 +1380,8 @@ async function edgeTargets() {
       return targets;
     } catch (error) {
       lastError = error;
-      if (error && error.code === "PUPPETEER_NOT_INSTALLED") throw error;
-      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
+      if (!isRetryableEdgeTargetsError(error) || attempt >= 2) break;
+      await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
     }
   }
   activeBrowserTargetId = null;
