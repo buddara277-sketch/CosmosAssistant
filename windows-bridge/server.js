@@ -1430,7 +1430,7 @@ async function getPuppeteerContext() {
       { userDataDir: activeEdgeUserDataDir, source: "active-session", fallback: false },
       { userDataDir: launchConfig.userDataDir, source: "selected-profile", fallback: false }
     ];
-    if (browserProfileSelection.mode === "cosmos") candidates.push({ userDataDir: EDGE_USER_DATA_DIR, source: "existing-user-edge-fallback", fallback: true });
+    // Cosmos mode must remain isolated; never attach to the personal Edge User Data directory.
     const seen = new Set();
     const endpointErrors = [];
     const unavailableEndpoints = [];
@@ -2832,7 +2832,11 @@ async function executeLocalFunction(name, args, context = {}) {
       cmd: "cmd.exe"
     };
     let executable = allowed[app];
-    if (app === "edge") executable = findEdgeExecutable();
+    if (app === "edge") {
+      const error = new Error("Для браузерных задач не запускай Edge через open_application. Используй select_edge_profile с mode='cosmos' для управляемого запуска; обычные окна Edge Bridge не запускает.");
+      error.code = "EDGE_MANAGED_LAUNCH_REQUIRED";
+      throw error;
+    }
     if (app === "chrome") {
       const chromeCandidates = [
         path.join(process.env["ProgramFiles"] || "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"),
@@ -3325,10 +3329,11 @@ function normalizeTranscript(input) {
     "Не советуй edge://flags и не проси закрывать обычные окна Edge. Не выдумывай пути настроек. Для ручной диагностики личного Edge допустим только edge://inspect, и только если пользователь сам хочет восстановить доступ к личному профилю.",
     "После трёх ошибок одного CDP-кода за один запрос прекрати повторы и честно сообщи, что CDP недоступен; следующий допустимый шаг — переход в Cosmos-режим, если это разрешено."
   ].join("\n");
-  const baseSystem = systemContent || "Ты Cosmos Assistant — автономный помощник для безопасной работы с файлами, приложениями Windows и браузером. Выполняй порученные действия последовательно, проверяй результаты и соблюдай границы подтверждения опасных действий.";
+  const defaultSystem = "Ты Cosmos Assistant — автономный помощник для безопасной работы с файлами, приложениями Windows и браузером. Выполняй порученные действия последовательно, проверяй результаты и соблюдай границы подтверждения опасных действий.";
+  const baseSystem = (systemContent || defaultSystem).split("ПРОТОКОЛ CDP/EDGE — ОБЯЗАТЕЛЕН:")[0].trim();
   return [{
     role: "system",
-    content: baseSystem + "\n\n" + edgeRecoveryProtocol
+    content: (baseSystem || defaultSystem) + "\n\n" + edgeRecoveryProtocol
   }, ...rest];
 }
 
