@@ -1052,7 +1052,7 @@ async function openBrowserSite(input) {
     await fs.promises.mkdir(config.userDataDir, { recursive: true });
     const launchArgs = [
       "--user-data-dir=" + config.userDataDir,
-      "--remote-debugging-port=9222",
+      "--remote-debugging-port=0",
       "--no-first-run",
       "--no-default-browser-check"
     ];
@@ -1060,7 +1060,7 @@ async function openBrowserSite(input) {
     launchArgs.push(targetUrl);
     addDiagnosticLog("edge_launch_requested", {
       executable: path.basename(edge), profileMode: recoveryProfile ? "isolated-recovery" : browserProfileSelection.mode,
-      userDataDir: config.userDataDir, debuggingPort: 9222, attempt: attemptNumber,
+      userDataDir: config.userDataDir, debuggingPort: 0, attempt: attemptNumber,
       targetOrigin: new URL(targetUrl).origin
     });
     activeEdgeUserDataDir = config.userDataDir;
@@ -1075,9 +1075,10 @@ async function openBrowserSite(input) {
       };
       throw error;
     }
+    const launchedEndpoint = await readEdgeDevToolsEndpoint(config.userDataDir);
     addDiagnosticLog("edge_launch_cdp_ready", {
       pid: processInfo?.pid || null, targetId: loaded.id,
-      targetOrigin: new URL(loaded.url).origin, debuggingPort: 9222, attempt: attemptNumber,
+      targetOrigin: new URL(loaded.url).origin, debuggingPort: launchedEndpoint.port, attempt: attemptNumber,
       userDataDir: config.userDataDir
     });
     return {
@@ -1098,7 +1099,7 @@ async function openBrowserSite(input) {
     const recoverable = ["EDGE_CONNECTION_TIMEOUT", "EDGE_NAVIGATION_TIMEOUT", "EDGE_WEBSOCKET_ERROR", "EDGE_COMMAND_TIMEOUT"].includes(error?.code);
     const recovery = await getEdgeRecoveryContext(null);
     addDiagnosticLog("edge_launch_cdp_failed", {
-      attempt: 1, pid: error.details?.launchPid || null, debuggingPort: 9222,
+      attempt: 1, pid: error.details?.launchPid || null, debuggingPort: 0,
       cdpReachable: recovery.cdpReachable === true, recoveryError: recovery.error || null,
       code: error.code || null, message: error.message || String(error), recovery
     });
@@ -1139,19 +1140,19 @@ async function openBrowserSite(input) {
     const recovery = await getEdgeRecoveryContext(null);
     const causeInfo = retryError.details?.nativeCode || firstError?.details?.nativeCode || null;
     addDiagnosticLog("edge_launch_recovery_failed", {
-      attempts: 2, debuggingPort: 9222, nativeCode: causeInfo,
+      attempts: 2, debuggingPort: 0, nativeCode: causeInfo,
       firstCode: firstError?.code || null, retryCode: retryError.code || null,
       firstError: firstError?.message || String(firstError),
       retryError: retryError?.message || String(retryError), recovery
     });
     const error = new Error(
       causeInfo === "ECONNREFUSED"
-        ? "Не удалось подключиться к CDP управляемого Edge (127.0.0.1:9222). Личный профиль и обычные окна не затрагивались. Для профиля Cosmos Bridge самостоятельно запускает Edge с удалённой отладкой; включать её вручную через edge://inspect не требуется."
-        : "После двух попыток Bridge не подтвердил CDP управляемого Edge на 127.0.0.1:9222. Личный профиль не затрагивался. Bridge использует изолированный профиль Cosmos и не просит закрывать обычные окна."
+        ? "Не удалось подключиться к CDP управляемого Edge (127.0.0.1 с динамическим портом DevToolsActivePort). Личный профиль и обычные окна не затрагивались. Для профиля Cosmos Bridge самостоятельно запускает Edge с удалённой отладкой; включать её вручную через edge://inspect не требуется."
+        : "После двух попыток Bridge не подтвердил CDP управляемого Edge на 127.0.0.1 с динамическим портом DevToolsActivePort. Личный профиль не затрагивался. Bridge использует изолированный профиль Cosmos и не просит закрывать обычные окна."
     );
     error.code = causeInfo === "ECONNREFUSED" ? "EDGE_CONNECTION_TIMEOUT" : (retryError.code || "EDGE_NAVIGATION_TIMEOUT");
     error.details = {
-      attempts: 2, endpoint: "127.0.0.1:9222", nativeCode: causeInfo,
+      attempts: 2, endpoint: "DevToolsActivePort", nativeCode: causeInfo,
       firstError: { code: firstError?.code || null, message: String(firstError?.message || firstError).slice(0, 500) },
       retryError: { code: retryError?.code || null, message: String(retryError?.message || retryError).slice(0, 500) },
       recovery
@@ -1341,11 +1342,35 @@ async function launchCosmosEdgeForAttach(puppeteer, deps) {
     }
     await sleep(250);
   }
-  const error = new Error("Bridge запустил управляемый Edge, но не получил рабочий DevToolsActivePort за " + timeoutMs + " мс. Процесс Bridge (PID " + String(processInfo?.pid || "неизвестен") + ") оставлен запущенным; при необходимости его можно завершить вручную по PID. Личный профиль и обычные окна не затрагивались.");
+  const launchPid = Number(processInfo?.pid) || null;
+  let processTerminated = false;
+  let terminationError = null;
+  if (launchPid) {
+    try {
+      const currentProcesses = getProcesses();
+      const currentOwners = findOwners(currentProcesses, profileDir);
+      const isOurProfileProcess = currentOwners.some(item => Number(item.ProcessId || item.processId) === launchPid);
+      if (isOurProfileProcess) {
+        const terminate = deps.killProcessTree || ((pid) => {
+          const result = spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+            encoding: "utf8", timeout: 10000, windowsHide: true
+          });
+          if (result.error) throw result.error;
+          if (result.status !== 0) throw new Error(String(result.stderr || "taskkill не подтвердил завершение процесса.").trim().slice(0, 400));
+          return true;
+        });
+        processTerminated = await terminate(launchPid) !== false;
+      }
+    } catch (cause) {
+      terminationError = String(cause?.message || cause).slice(0, 400);
+    }
+  }
+  if (activeEdgeUserDataDir && path.resolve(activeEdgeUserDataDir) === path.resolve(profileDir)) activeEdgeUserDataDir = null;
+  const error = new Error("Bridge запустил управляемый Edge, но не получил рабочий DevToolsActivePort за " + timeoutMs + " мс. Собственный процесс Edge " + (processTerminated ? "завершён" : "не удалось безопасно подтвердить и завершить") + "; состояние профиля очищено для следующей попытки. Личный профиль и обычные окна не затрагивались.");
   error.code = "EDGE_LAUNCH_ENDPOINT_TIMEOUT";
   error.details = {
-    userDataDir: profileDir, launchPid: processInfo?.pid || null,
-    timeoutMs, cause: String(lastError?.message || lastError || "DevToolsActivePort unavailable").slice(0, 400)
+    userDataDir: profileDir, launchPid, timeoutMs, processTerminated,
+    terminationError, cause: String(lastError?.message || lastError || "DevToolsActivePort unavailable").slice(0, 400)
   };
   addDiagnosticLog("edge_launch_cdp_failed", { code: error.code, ...error.details });
   throw error;
@@ -1457,7 +1482,7 @@ async function getPuppeteerContext() {
         throw error;
       }
       if (endpointErrors.length) throw endpointErrors[0];
-      const error = new Error("Не найден активный DevTools endpoint Edge: порт не слушается или файл DevToolsActivePort отсутствует. Bridge не закрывает окна и не запускает второй экземпляр автоматически.");
+      const error = new Error(browserProfileSelection.mode === "cosmos" ? "Не найден активный DevTools endpoint Edge: порт не слушается или файл DevToolsActivePort отсутствует. В режиме Cosmos Bridge сам запускает управляемый Edge; личные окна не закрываются." : "Не найден активный DevTools endpoint Edge: порт не слушается или файл DevToolsActivePort отсутствует. Bridge не закрывает окна и не запускает второй экземпляр автоматически.");
       error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
       throw error;
     }
