@@ -110,6 +110,66 @@ test("Office PowerShell scripts are written with a UTF-8 BOM",()=>{
   assert.match(source,/writeFile\(sp,"\\uFEFF"\+script/);
 });
 
+test("tool-only oversized transcript tail preserves the latest user request and removes orphan tool pairs",()=>{
+  const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
+    normalizeTranscript:items=>items,MAX_TRANSCRIPT_CHARS:1000,MAX_TRANSCRIPT_MESSAGES:80,JSON,Set
+  });
+  const messages=[{role:"system",content:"system instructions"},{role:"user",content:"latest VK task"}];
+  for(let i=0;i<8;i++){
+    const id="call-"+i;
+    messages.push({role:"assistant",content:null,tool_calls:[{id,function:{name:"get_browser_snapshot",arguments:"{}"}}]});
+    messages.push({role:"tool",tool_call_id:id,content:"snapshot "+i+" "+ "x".repeat(2400)});
+  }
+  const result=compact(messages);
+  assert.deepEqual(result.map(message=>message.role),["system","user"]);
+  assert.equal(result[1].content,"latest VK task");
+  assert.equal(result.some(message=>message.role==="tool"||message.role==="function"),false);
+  assert.equal(result.some(message=>message.role==="assistant"&&message.tool_calls),false);
+});
+test("transcript compaction keeps complete assistant tool-call and result pairs when they fit",()=>{
+  const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
+    normalizeTranscript:items=>items,MAX_TRANSCRIPT_CHARS:20000,MAX_TRANSCRIPT_MESSAGES:80,JSON,Set
+  });
+  const messages=[
+    {role:"system",content:"system"},
+    {role:"user",content:"latest request"},
+    {role:"assistant",content:null,tool_calls:[{id:"c1",function:{name:"get_browser_snapshot",arguments:"{}"}}]},
+    {role:"tool",tool_call_id:"c1",content:"snapshot result"}
+  ];
+  const result=compact(messages);
+  assert.deepEqual(result.map(message=>message.role),["system","user","assistant","tool"]);
+  assert.equal(result[2].tool_calls[0].id,result[3].tool_call_id);
+});
+test("tool-only oversized transcript tail preserves the latest user request and removes orphan tool pairs",()=>{
+  const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
+    normalizeTranscript:items=>items,MAX_TRANSCRIPT_CHARS:1000,MAX_TRANSCRIPT_MESSAGES:80,JSON,Set
+  });
+  const messages=[{role:"system",content:"system instructions"},{role:"user",content:"latest VK task"}];
+  for(let i=0;i<8;i++){
+    const id="call-"+i;
+    messages.push({role:"assistant",content:null,tool_calls:[{id,function:{name:"get_browser_snapshot",arguments:"{}"}}]});
+    messages.push({role:"tool",tool_call_id:id,content:"snapshot "+i+" "+ "x".repeat(2400)});
+  }
+  const result=compact(messages);
+  assert.deepEqual(result.map(message=>message.role),["system","user"]);
+  assert.equal(result[1].content,"latest VK task");
+  assert.equal(result.some(message=>message.role==="tool"||message.role==="function"),false);
+  assert.equal(result.some(message=>message.role==="assistant"&&message.tool_calls),false);
+});
+test("transcript compaction keeps complete assistant tool-call and result pairs when they fit",()=>{
+  const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
+    normalizeTranscript:items=>items,MAX_TRANSCRIPT_CHARS:20000,MAX_TRANSCRIPT_MESSAGES:80,JSON,Set
+  });
+  const messages=[
+    {role:"system",content:"system"},
+    {role:"user",content:"latest request"},
+    {role:"assistant",content:null,tool_calls:[{id:"c1",function:{name:"get_browser_snapshot",arguments:"{}"}}]},
+    {role:"tool",tool_call_id:"c1",content:"snapshot result"}
+  ];
+  const result=compact(messages);
+  assert.deepEqual(result.map(message=>message.role),["system","user","assistant","tool"]);
+  assert.equal(result[2].tool_calls[0].id,result[3].tool_call_id);
+});
 test("research transcript compaction never starts with orphan tool results",()=>{
   const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
     normalizeTranscript:items=>items,
@@ -377,6 +437,54 @@ test("working folders include Desktop Ai and validate saved output",()=>{
   assert.ok(source.includes("fs.promises.realpath(parent)"));
   assert.ok(source.includes("verification?.verified!==true"));
   assert.ok(source.includes("Number(result.sheets)!==normalized.length"));
+});
+test("browser snapshot exposes accessible names but never returns text-entry values",async()=>{
+  const code=extractFunction("getBrowserSnapshot",true);
+  const root={nodeType:1,tagName:"HTML",id:"",children:[],parentElement:null};
+  const makeElement=(tag,attrs,props)=>{
+    const element={nodeType:1,tagName:tag.toUpperCase(),id:attrs.id||"",children:[],parentElement:root,labels:[],disabled:false,readOnly:false,isContentEditable:false,...props};
+    element.getAttribute=name=>Object.prototype.hasOwnProperty.call(attrs,name)?attrs[name]:null;
+    element.getBoundingClientRect=()=>({x:10,y:20,width:80,height:30,left:10,top:20,right:90,bottom:50});
+    return element;
+  };
+  const button=makeElement("button",{}, {innerText:"Найти",textContent:"Найти",value:"",type:"button"});
+  const search=makeElement("input",{type:"search",placeholder:"Поиск"}, {innerText:"",textContent:"",value:"Кукушка Кино",type:"search"});
+  root.children=[button,search];
+  const document={documentElement:root,querySelectorAll:()=>[button,search],getElementById:()=>null};
+  const browserSnapshots=new Map();
+  const fn=vm.runInNewContext("("+code+")",{
+    activeSiteTarget:async()=>({id:"tab-1",url:"https://vk.ru/audios"}),
+    edgeEvaluate:async(_target,expression)=>vm.runInNewContext(expression,{
+      document,getComputedStyle:()=>({display:"block",visibility:"visible",opacity:"1"}),
+      CSS:{escape:value=>value},innerWidth:1280,innerHeight:800,Array,Set,String,Math,Number
+    }),
+    browserSnapshots,crypto:{randomUUID:()=>"snapshot-1"},Date,Promise,Array,Set,String,Math,Number
+  });
+  const snapshot=await fn("current");
+  assert.equal(snapshot.elements[0].text,"Найти");
+  assert.equal(snapshot.elements[1].text,"Поиск");
+  assert.equal(snapshot.elements[1].value,null);
+  assert.notEqual(snapshot.elements[1].text,"Кукушка Кино");
+});
+test("text element match failure is typed and returns actionable fresh snapshot refs",async()=>{
+  const code=extractFunction("clickBrowserElement",true);
+  const attach=extractFunction("attachFreshSnapshot",true);
+  const fresh={snapshotId:"fresh-snapshot",url:"https://vk.ru/audios",elements:[
+    {ref:"e3",tag:"button",role:"",text:"Найти",ariaLabel:"",title:"",placeholder:"",disabled:false}
+  ]};
+  const attachFn=vm.runInNewContext("("+attach+")",{getBrowserSnapshot:async()=>fresh,Array,String});
+  const fn=vm.runInNewContext("("+code+")",{
+    activeSiteTarget:async()=>({id:"tab-1",url:"https://vk.ru/audios"}),
+    edgeEvaluate:async()=>({ok:false,error:"Не найден элемент. Видимые доступные элементы: []"}),
+    attachFreshSnapshot:attachFn,process:{env:{}},String,Error,JSON
+  });
+  await assert.rejects(fn("current","Найти",false),error=>{
+    assert.equal(error.code,"ELEMENT_MATCH_FAILED");
+    assert.equal(error.details.snapshotId,"fresh-snapshot");
+    assert.equal(error.details.availableElements[0].ref,"e3");
+    assert.match(error.message,/"ref":"e3"/);
+    return true;
+  });
 });
 test("expired and missing browser refs trigger a fresh snapshot",()=>{
   assert.match(source,/\["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED","OVERLAY_STILL_PRESENT"\]\.includes\(error\.code\)/);
@@ -820,6 +928,28 @@ test("provider Undici Agent is a module-scoped singleton",()=>{
  assert.deepEqual(JSON.parse(JSON.stringify(first.options)),{connect:{timeout:30000}});
 });
 
+test("requestProvider rejects GigaChat functions with a system-only transcript before authorization or fetch",async()=>{
+  let authorizationCalls=0,fetchCalls=0;
+  const logs=[];
+  const requestFn=extractFunction("requestProvider",true);
+  const fn=vm.runInNewContext("("+requestFn+")",{
+    modelConfig:{provider:"gigachat",model:"GigaChat-3-Ultra"},
+    normalizeGigaChatTranscript:messages=>messages,
+    addDiagnosticLog:(event,data)=>logs.push({event,data}),
+    providerAuthorization:async()=>{authorizationCalls++;return "token";},
+    fetch:async()=>{fetchCalls++;throw new Error("must not fetch");},
+    String,Error
+  });
+  await assert.rejects(fn([{role:"system",content:"system only"}],true),error=>{
+    assert.equal(error.code,"GIGACHAT_TRANSCRIPT_MISSING_USER_OR_FUNCTION");
+    assert.match(error.message,/последний запрос пользователя/);
+    return true;
+  });
+  assert.equal(authorizationCalls,0);
+  assert.equal(fetchCalls,0);
+  assert.equal(logs[0].event,"provider_request_rejected");
+  assert.equal(logs[0].data.messageRoles[0],"system");
+});
 test("requestProvider composes HTTP 401 refresh with a subsequent network retry",async()=>{
  const logs=[],calls=[];
  let authCalls=0,fetchCalls=0;
