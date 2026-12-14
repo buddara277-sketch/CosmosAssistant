@@ -26,17 +26,58 @@ function extractFunction(name,isAsync=false){
   }
   throw new Error("Unclosed function "+name);
 }
-test("DNS resolver calls the system resolver instead of recursing",async()=>{
+test("DNS resolver caches positive answers for 90 seconds",async()=>{
   const code=extractFunction("resolvePublicAddresses",true);
-  let calls=0;
-  const dns={
-    lookup:async(host,options)=>{calls++;assert.equal(host,"example.com");assert.equal(options.all,true);return [{address:"93.184.216.34",family:4}]},
-    resolve4:async()=>[],resolve6:async()=>[]
-  };
-  const fn=vm.runInNewContext("("+code+")",{dns,Promise,setTimeout});
-  const result=await fn("example.com");
+  let calls=0,clock=1000;
+  const cache=new Map();
+  const fn=vm.runInNewContext("("+code+")",{dns:{lookup:async(host,options)=>{calls++;assert.equal(host,"example.com");assert.equal(options.all,true);return [{address:"93.184.216.34",family:4}]}},dnsResolutionCache:cache,Promise,setTimeout,clearTimeout,Date});
+  const first=await fn("EXAMPLE.COM",{now:()=>clock,cache});
+  const second=await fn("example.com",{now:()=>clock+89999,cache});
   assert.equal(calls,1);
-  assert.deepEqual(JSON.parse(JSON.stringify(result)),[{address:"93.184.216.34",family:4}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(first)),[{address:"93.184.216.34",family:4}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(second)),[{address:"93.184.216.34",family:4}]);
+  clock+=90001;
+  await fn("example.com",{now:()=>clock,cache});
+  assert.equal(calls,2);
+});
+test("terminal DNS failures fail fast without A/AAAA fallback and are briefly cached",async()=>{
+  const code=extractFunction("resolvePublicAddresses",true);
+  let lookupCalls=0,clock=1000;
+  const cache=new Map();
+  const fn=vm.runInNewContext("("+code+")",{dns:{lookup:async()=>{lookupCalls++;throw Object.assign(new Error("not found"),{code:"ENOTFOUND"})}},dnsResolutionCache:cache,Promise,setTimeout,clearTimeout,Date});
+  await assert.rejects(fn("missing.example",{now:()=>clock,cache}),error=>error.code==="DNS_RESOLUTION_FAILED"&&error.details.nativeCode==="ENOTFOUND"&&error.details.attempts===1);
+  await assert.rejects(fn("missing.example",{now:()=>clock+1000,cache}),error=>error.details.cached===true);
+  assert.equal(lookupCalls,1);
+});
+test("only EAI_AGAIN receives one bounded retry",async()=>{
+  const code=extractFunction("resolvePublicAddresses",true);
+  let calls=0,sleeps=0;
+  const cache=new Map();
+  const fn=vm.runInNewContext("("+code+")",{dns:{lookup:async()=>{calls++;if(calls===1)throw Object.assign(new Error("temporary"),{code:"EAI_AGAIN"});return [{address:"93.184.216.34",family:4}]}},dnsResolutionCache:cache,Promise,setTimeout,clearTimeout,Date});
+  const result=await fn("retry.example",{cache,now:()=>1000,sleep:async ms=>{sleeps+=ms}});
+  assert.equal(calls,2);
+  assert.equal(sleeps,250);
+  assert.equal(result[0].address,"93.184.216.34");
+});
+test("DNS lookup has a five-second upper bound",async()=>{
+  const code=extractFunction("resolvePublicAddresses",true);
+  const cache=new Map();
+  const fn=vm.runInNewContext("("+code+")",{dns:{lookup:()=>new Promise(()=>{})},dnsResolutionCache:cache,Promise,setTimeout,clearTimeout,Date});
+  await assert.rejects(fn("slow.example",{cache,now:()=>1000}),error=>error.code==="DNS_RESOLUTION_FAILED"&&error.details.nativeCode==="DNS_LOOKUP_TIMEOUT");
+});
+test("Edge target enumeration adopts the initial about:blank page as active",()=>{
+  assert.match(source,/else if \(!activeBrowserTargetId && targets\.length\) \{\s*\/\/ Register the initial about:blank page as the active Cosmos tab\./);
+});
+test("openBrowserUrl reuses an about:blank Cosmos page and no longer requires a manual Edge launch",()=>{
+  const fn=extractFunction("openBrowserUrl",true);
+  assert.match(fn,/targets\.find\(t=>t\.url==="about:blank"\)\|\|targets\[0\]/);
+  assert.match(fn,/Bridge должен сначала подключиться или запустить профиль Cosmos/);
+  assert.doesNotMatch(fn,/Сначала открой Edge кнопкой Cosmos Assistant/);
+});
+test("current Edge site selection accepts the initial about:blank page",()=>{
+  const fn=extractFunction("activeSiteTarget",true);
+  assert.match(fn,/tabs\.find\(x=>x\.url==="about:blank"\)\|\|tabs\[0\]/);
+  assert.match(fn,/if\(t\.url!=="about:blank"\)validatePublicUrl/);
 });
 test("public page fetch uses the retrying DNS resolver",()=>{
   const i=source.indexOf("async function requestPublicPage");
