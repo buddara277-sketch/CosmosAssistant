@@ -1693,3 +1693,20 @@ test("empty browser page error includes the actual target title and URL",async()
   return true;
  });
 });
+
+test("edgeEvaluate preserves the dedicated timeout error and recovery diagnostics",async()=>{
+ const code=extractFunction("edgeEvaluate",true);
+ const page={evaluate:()=>new Promise(()=>{}),url:()=>"https://example.org/"};
+ const fn=vm.runInNewContext("("+code+")",{
+  getPuppeteerPage:()=>page,getEdgeRecoveryContext:async()=>({mode:"cosmos"}),
+  Promise,setTimeout:(callback,ms)=>{assert.equal(ms,20000);Promise.resolve().then(callback);return 77;},
+  clearTimeout:()=>{},Object,Array,String,Error,addDiagnosticLog:()=>{}
+ });
+ await assert.rejects(fn({id:"tab-timeout"},"new Promise(()=>{})"),error=>{
+  assert.equal(error.code,"EDGE_EVALUATE_TIMEOUT");
+  assert.equal(error.details.timeoutMs,20000);
+  assert.equal(error.details.mayHaveCompleted,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(error.details.recovery)),{mode:"cosmos"});
+  return true;
+ });
+});
