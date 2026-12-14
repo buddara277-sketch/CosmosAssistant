@@ -1531,6 +1531,73 @@ test("browser DOM reader falls back from innerText to textContent and accepts sh
  assert.equal(result.bodyTextContentLength,4);
 });
 
+test("empty browser DOM read preserves target title and URL plus evaluate diagnostics",async()=>{
+ const code=extractFunction("readActiveBrowserPage",true);
+ const target={id:"tab-1",type:"page",title:"Example Domain",url:"https://example.org/"};
+ const diagnostics=page=>({title:String(page&&page.title||""),url:String(page&&page.url||""),readyState:String(page&&page.readyState||""),bodyExists:page&&page.bodyExists===true,bodyTextLength:Number(page&&page.bodyTextLength||0),bodyTextContentLength:Number(page&&page.bodyTextContentLength||0),htmlTextLength:Number(page&&page.htmlTextLength||0),textLength:String(page&&page.text||"").trim().length});
+ const logs=[];
+ const fn=vm.runInNewContext("("+code+")",{
+  activeSiteTarget:async()=>target,
+  edgeEvaluate:async()=>({}),
+  browserPageReadDiagnostics:diagnostics,
+  addDiagnosticLog:(name,data)=>logs.push({name,data}),
+  Date,Promise,setTimeout
+ });
+ await assert.rejects(fn("current"),error=>{
+  assert.equal(error.code,"BROWSER_PAGE_TEXT_EMPTY");
+  assert.equal(error.details.title,"Example Domain");
+  assert.equal(error.details.url,"https://example.org/");
+  assert.deepEqual(JSON.parse(JSON.stringify(error.details.evaluateReturnType)),{type:"object",keys:[]});
+  assert.equal(error.details.evaluateError,null);
+  assert.equal(error.details.attempt,1);
+  return true;
+ });
+ assert.equal(logs[0].name,"browser_page_read_empty");
+ assert.equal(logs[0].data.targetType,"page");
+});
+test("browser DOM evaluate exceptions are retained in diagnostics without blind retries",async()=>{
+ const code=extractFunction("readActiveBrowserPage",true);
+ const target={id:"tab-2",type:"page",title:"Example Domain",url:"https://example.org/"};
+ const logs=[];
+ const fn=vm.runInNewContext("("+code+")",{
+  activeSiteTarget:async()=>target,
+  edgeEvaluate:async()=>{throw Object.assign(new Error("execution context was destroyed"),{code:"INTERNAL_ERROR"});},
+  browserPageReadDiagnostics:()=>({title:"",url:"",readyState:"",bodyExists:false,bodyTextLength:0,bodyTextContentLength:0,htmlTextLength:0,textLength:0}),
+  addDiagnosticLog:(name,data)=>logs.push({name,data}),
+  Date,Promise,setTimeout
+ });
+ await assert.rejects(fn("current"),error=>{
+  assert.equal(error.details.evaluateError.message,"execution context was destroyed");
+  assert.equal(error.details.title,"Example Domain");
+  assert.equal(error.details.url,"https://example.org/");
+  assert.equal(error.details.attempt,1);
+  return true;
+ });
+ assert.equal(logs[0].data.evaluateError.code,"INTERNAL_ERROR");
+});
+test("selecting the already active Cosmos profile is a no-op and preserves the CDP session",async()=>{
+ const code=extractFunction("setEdgeProfile",true);
+ let targetCalls=0,disconnectCalls=0,writeCalls=0;
+ const selection={mode:"cosmos",directory:null};
+ const fn=vm.runInNewContext("("+code+")",{
+  String,browserProfileSelection:selection,
+  edgeTargets:async()=>{targetCalls++;return [{id:"tab-1"}];},
+  addDiagnosticLog:()=>{},
+  fs:{writeFileSync:()=>{writeCalls++;}},
+  EDGE_PROFILE_CONFIG_FILE:"profile.json",
+  puppeteerBrowser:{disconnect:()=>{disconnectCalls++;}},
+  puppeteerContext:{},puppeteerConnectPromise:null,activeEdgeUserDataDir:"profile",
+  activeBrowserTargetId:"tab-1",puppeteerPageById:new Map([["tab-1",{}]]),
+  puppeteerSessions:new WeakMap()
+ });
+ const result=await fn("cosmos");
+ assert.equal(result.success,true);
+ assert.equal(result.unchanged,true);
+ assert.equal(result.message,"Cosmos-профиль уже активен. Существующие вкладки и соединение сохранены.");
+ assert.equal(targetCalls,0);
+ assert.equal(disconnectCalls,0);
+ assert.equal(writeCalls,0);
+});
 test("browser page read exposes bounded diagnostics instead of requiring 30 characters",()=>{
  const read=extractFunction("readActiveBrowserPage",true);
  assert.ok(read.includes("browserPageReadInPage.toString()"));
