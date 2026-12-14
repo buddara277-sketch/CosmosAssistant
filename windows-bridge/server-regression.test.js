@@ -1645,6 +1645,23 @@ test("Edge protocol limits empty page recovery to one wait attempt",()=>{
 });
 
 
+test("edgeEvaluate executes the guarded source expression and invokes bare function expressions",async()=>{
+  const code=extractFunction("edgeEvaluate",true);
+  const seen=[];
+  const page={evaluate:async expression=>{
+   seen.push(expression);
+   return await new Function("return ("+expression+")")();
+  },url:()=>"https://example.org/"};
+  const fn=vm.runInNewContext("("+code+")",{
+   getPuppeteerPage:()=>page,Promise,setTimeout,clearTimeout,Object,Array,String,Error,addDiagnosticLog:()=>{}
+  });
+  const result=await fn({id:"tab-real-evaluate"},"(()=>({text:'Example Domain',url:'https://example.org/'}))()");
+  assert.deepEqual(JSON.parse(JSON.stringify(result)),{text:"Example Domain",url:"https://example.org/"});
+  assert.equal(seen.length,1);
+  assert.match(seen[0],/^\\(async\\(\\)=>/);
+  const bare=await fn({id:"tab-bare-function"},"() => ({text:'invoked bare function'})");
+  assert.deepEqual(JSON.parse(JSON.stringify(bare)),{text:"invoked bare function"});
+ });
 test("edgeEvaluate unwraps only a valid Cosmos success envelope",async()=>{
  const code=extractFunction("edgeEvaluate",true);
  const page={evaluate:async()=>({__cosmosEvalOk:true,value:{text:"Example Domain",url:"https://example.org/"}}),url:()=>"https://example.org/"};
