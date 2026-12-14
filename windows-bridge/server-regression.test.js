@@ -201,7 +201,7 @@ test("getPuppeteerContext invokes the isolated auto-launch fallback only in Cosm
  assert.match(source,/--remote-debugging-port=0/);
 });
 
-test("Edge profile tool description and launch recovery text do not contradict the no-close policy",()=>{
+test("Edge profile messaging distinguishes Cosmos auto-launch from user mode",()=>{
  assert.match(source,/Bridge не закрывает обычные окна; для управления уже открытым пользовательским профилем требуется включённая удалённая отладка/);
  assert.doesNotMatch(source,/обычные окна Edge должны быть закрыты/i);
  assert.doesNotMatch(source,/Порт 9222 не слушается/);
@@ -992,6 +992,9 @@ test("Edge launch records process startup and CDP failure diagnostics",()=>{
   const open=extractFunction("openBrowserSite",true);
   assert.match(open,/edge_launch_requested/);
   assert.match(open,/edge_launch_cdp_ready/);
+  assert.match(open,/--remote-debugging-port=0/);
+  assert.match(open,/debuggingPort: 0/);
+  assert.doesNotMatch(open,/9222/);
   assert.match(open,/edge_launch_cdp_failed/);
   assert.match(open,/getEdgeRecoveryContext\(null\)/);
 });
