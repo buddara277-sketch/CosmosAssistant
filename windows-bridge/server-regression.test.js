@@ -1683,7 +1683,7 @@ test("empty browser page error includes the actual target title and URL",async()
  const diagnostics=page=>({title:"",url:"",readyState:"complete",bodyExists:true,bodyTextLength:0,bodyTextContentLength:0,htmlTextLength:0,textLength:0});
  const fn=vm.runInNewContext("("+code+")",{
   activeSiteTarget:async()=>target,browserPageReadInPage:()=>({}),edgeEvaluate:async()=>({title:"",url:"",text:""}),
-  browserPageReadDiagnostics:diagnostics,addDiagnosticLog:()=>{},Date:{now:()=>1000},
+  browserPageReadDiagnostics:diagnostics,addDiagnosticLog:()=>{},Date:{now:(()=>{let clock=1000;return()=>{const current=clock;clock+=6000;return current;};})()},
   Promise,setTimeout
  });
  await assert.rejects(fn("current"),error=>{
