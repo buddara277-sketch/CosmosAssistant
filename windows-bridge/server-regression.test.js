@@ -140,36 +140,6 @@ test("transcript compaction keeps complete assistant tool-call and result pairs 
   assert.deepEqual(result.map(message=>message.role),["system","user","assistant","tool"]);
   assert.equal(result[2].tool_calls[0].id,result[3].tool_call_id);
 });
-test("tool-only oversized transcript tail preserves the latest user request and removes orphan tool pairs",()=>{
-  const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
-    normalizeTranscript:items=>items,MAX_TRANSCRIPT_CHARS:1000,MAX_TRANSCRIPT_MESSAGES:80,JSON,Set
-  });
-  const messages=[{role:"system",content:"system instructions"},{role:"user",content:"latest VK task"}];
-  for(let i=0;i<8;i++){
-    const id="call-"+i;
-    messages.push({role:"assistant",content:null,tool_calls:[{id,function:{name:"get_browser_snapshot",arguments:"{}"}}]});
-    messages.push({role:"tool",tool_call_id:id,content:"snapshot "+i+" "+ "x".repeat(2400)});
-  }
-  const result=compact(messages);
-  assert.deepEqual(result.map(message=>message.role),["system","user"]);
-  assert.equal(result[1].content,"latest VK task");
-  assert.equal(result.some(message=>message.role==="tool"||message.role==="function"),false);
-  assert.equal(result.some(message=>message.role==="assistant"&&message.tool_calls),false);
-});
-test("transcript compaction keeps complete assistant tool-call and result pairs when they fit",()=>{
-  const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
-    normalizeTranscript:items=>items,MAX_TRANSCRIPT_CHARS:20000,MAX_TRANSCRIPT_MESSAGES:80,JSON,Set
-  });
-  const messages=[
-    {role:"system",content:"system"},
-    {role:"user",content:"latest request"},
-    {role:"assistant",content:null,tool_calls:[{id:"c1",function:{name:"get_browser_snapshot",arguments:"{}"}}]},
-    {role:"tool",tool_call_id:"c1",content:"snapshot result"}
-  ];
-  const result=compact(messages);
-  assert.deepEqual(result.map(message=>message.role),["system","user","assistant","tool"]);
-  assert.equal(result[2].tool_calls[0].id,result[3].tool_call_id);
-});
 test("research transcript compaction never starts with orphan tool results",()=>{
   const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
     normalizeTranscript:items=>items,
