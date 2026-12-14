@@ -1533,19 +1533,19 @@ test("browser DOM reader falls back from innerText to textContent and accepts sh
 
 test("browser page read exposes bounded diagnostics instead of requiring 30 characters",()=>{
  const read=extractFunction("readActiveBrowserPage",true);
- assert.match(read,/browserPageReadInPage\\.toString\\(\\)/);
+ assert.ok(read.includes("browserPageReadInPage.toString()"));
  assert.match(read,/BROWSER_PAGE_TEXT_EMPTY/);
  assert.match(read,/browser_page_read_empty/);
- assert.match(read,/deadline=startedAt\\+5000/);
+ assert.ok(read.includes("deadline=startedAt+5000"));
  assert.doesNotMatch(read,/length>30|length<=30|10 секунд/);
 });
 
 test("wait_browser_page polls DOM directly and does not recursively call read_browser_page",()=>{
  const wait=extractFunction("waitBrowserPage",true);
- assert.match(wait,/browserPageReadInPage\\.toString\\(\\)/);
+ assert.ok(wait.includes("browserPageReadInPage.toString()"));
  assert.match(wait,/pageReady:false/);
  assert.match(wait,/browser_page_wait_empty/);
- assert.doesNotMatch(wait,/readActiveBrowserPage\\(/);
+ assert.ok(!wait.includes("readActiveBrowserPage("));
 });
 
 test("terminal DNS failures stop immediately and repeated empty-page reads stop after one wait",()=>{
