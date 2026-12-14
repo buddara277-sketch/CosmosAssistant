@@ -151,6 +151,7 @@ test("Cosmos attach reports an owned launch PID when DevToolsActivePort never ap
   assert.equal(error.code,"EDGE_LAUNCH_ENDPOINT_TIMEOUT");
   assert.equal(error.details.launchPid,9876);
   assert.equal(error.details.processTerminated,true);
+  assert.equal(sandbox.activeEdgeUserDataDir,null);
   assert.match(error.message,/PID 9876/);
   assert.match(error.message,/состояние профиля очищено/);
   return true;
