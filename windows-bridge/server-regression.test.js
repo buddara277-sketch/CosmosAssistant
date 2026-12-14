@@ -138,7 +138,7 @@ test("Cosmos attach reports an owned launch PID when DevToolsActivePort never ap
  let clock=0,launchCount=0;
  await assert.rejects(fn({},{
   profileMode:"cosmos",platform:"win32",userDataDir:"C:\\Cosmos\\EdgeProfile",
-  getRunningEdgeProcesses:()=>[{ProcessId:9876,CommandLine:'msedge.exe --user-data-dir="C:\\Cosmos\\EdgeProfile"'}],
+  getRunningEdgeProcesses:()=>++processChecks===1?[]:[{ProcessId:9876,CommandLine:'msedge.exe --user-data-dir="C:\\Cosmos\\EdgeProfile"'}],
   findEdgeProcessesUsingProfile:processes=>processes,
   edgeExecutable:"msedge.exe",launchDetached:async()=>{launchCount++;return {pid:9876};},
   killProcessTree:async pid=>{assert.equal(pid,9876);return true;},
