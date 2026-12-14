@@ -924,8 +924,17 @@ function listEdgeProfiles() {
 }
 async function setEdgeProfile(directory) {
   const requested = String(directory || "").trim();
+  if (requested === "cosmos" && browserProfileSelection.mode === "cosmos") {
+    addDiagnosticLog("edge_profile_already_active", { mode: "cosmos", noOp: true });
+    return {
+      success: true,
+      selected: { mode: "cosmos", directory: null },
+      unchanged: true,
+      message: "Cosmos-профиль уже активен. Существующие вкладки и соединение сохранены."
+    };
+  }
   const tabs = await edgeTargets().catch(() => []);
-  if (tabs.length) throw new Error("Сначала закрой вкладки Edge Cosmos, затем выбери профиль. Текущая сессия не будет принудительно закрыта.");
+  if (tabs.length) throw new Error("Смена профиля невозможна, пока открыты управляемые вкладки. Текущая сессия и окна не закрываются.");
   let nextSelection;
   if (requested === "cosmos") {
     nextSelection = { mode: "cosmos", directory: null };
@@ -2244,22 +2253,47 @@ function browserPageReadDiagnostics(page) {
 async function readActiveBrowserPage(site) {
   const target=await activeSiteTarget(site||"current");
   const startedAt=Date.now(),deadline=startedAt+5000;
-  let page=null;
+  let page=null, evaluateError=null, attempt=0, evaluateReturnType=null;
   do {
-    page=await edgeEvaluate(target,"("+browserPageReadInPage.toString()+")()");
+    attempt++;
+    try {
+      page=await edgeEvaluate(target,"("+browserPageReadInPage.toString()+")()");
+      evaluateReturnType={type:typeof page,keys:page&&typeof page==="object"?Object.keys(page).slice(0,30):[]};
+    } catch(error) {
+      evaluateError={name:String(error&&error.name||"Error"),message:String(error&&error.message||error).slice(0,1000),code:String(error&&error.code||"")};
+      break;
+    }
     if(page&&String(page.text||"").trim().length>0)break;
     if(Date.now()>=deadline)break;
     await new Promise(resolve=>setTimeout(resolve,Math.min(500,Math.max(1,deadline-Date.now()))));
   } while(Date.now()<=deadline);
   if(!page||!String(page.text||"").trim()) {
-    const details={targetId:target.id,...browserPageReadDiagnostics(page),waitedMs:Date.now()-startedAt};
+    const pageDiagnostics=browserPageReadDiagnostics(page);
+    const details={
+      targetId:target.id,
+      title:pageDiagnostics.title||String(target.title||""),
+      url:pageDiagnostics.url||String(target.url||""),
+      readyState:pageDiagnostics.readyState,
+      bodyExists:pageDiagnostics.bodyExists,
+      bodyTextLength:pageDiagnostics.bodyTextLength,
+      bodyTextContentLength:pageDiagnostics.bodyTextContentLength,
+      htmlTextLength:pageDiagnostics.htmlTextLength,
+      textLength:pageDiagnostics.textLength,
+      targetType:String(target.type||"unknown"),
+      targetTitle:String(target.title||""),
+      targetUrl:String(target.url||""),
+      evaluateReturnType,
+      evaluateError,
+      attempt,
+      waitedMs:Date.now()-startedAt
+    };
     addDiagnosticLog("browser_page_read_empty",details);
-    const error=new Error("DOM страницы доступен, но непустой текст не появился за 5 секунд. Смотри диагностику browser_page_read_empty в журнале.");
+    const error=new Error("Текст страницы не извлечён. Заголовок и URL, если доступны через Edge target, сохранены в диагностике browser_page_read_empty.");
     error.code="BROWSER_PAGE_TEXT_EMPTY";
     error.details=details;
     throw error;
   }
-  return {...page,text:String(page.text).slice(0,20000),links:(page.links||[]).slice(0,100),message:"Прочитаны заголовок, URL, текст и ссылки активной страницы."};
+  return {...page,title:String(page.title||target.title||""),url:String(page.url||target.url||""),text:String(page.text).slice(0,20000),links:(page.links||[]).slice(0,100),message:"Прочитаны заголовок, URL, текст и ссылки активной страницы."};
 }
 async function scrollBrowserPage(site,direction,pixels) {
   if(!["up","down"].includes(direction))throw new Error("Направление прокрутки должно быть up или down.");
