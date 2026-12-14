@@ -1053,7 +1053,7 @@ async function openBrowserSite(input) {
       processIds, endpointSource: "selected-user-profile", duplicateLaunchPrevented: true
     });
     const error = new Error(
-      "Выбранный профиль Edge уже используется обычным окном, но доступный CDP endpoint не найден. Второе окно и резервный профиль не запускались; личные окна и профиль не затрагивались. Для задач без доступа к личным вкладкам можно выбрать изолированный профиль Cosmos."
+      "Выбранный профиль Edge уже используется обычным окном, но доступный CDP endpoint не найден. Второе окно и резервный профиль не запускались; Bridge не будет закрывать обычные окна Edge, личный профиль не затрагивался. Для задач без доступа к личным вкладкам можно выбрать изолированный профиль Cosmos."
     );
     error.code = "EDGE_PROFILE_IN_USE_WITHOUT_CDP";
     error.details = {
