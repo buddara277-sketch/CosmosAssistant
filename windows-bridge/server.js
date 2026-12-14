@@ -2206,13 +2206,60 @@ async function pressBrowserKey(site,key,confirmed=false){
   return {success:true,key:value,message:"Клавиша "+value+" отправлена активному элементу страницы через DevTools. Снапшоты этой вкладки инвалидированы; снапшоты других вкладок сохранены."};
 }
 
+function browserPageReadInPage() {
+  const body=document.body||null;
+  const innerText=body?String(body.innerText||""):"";
+  const textContent=body?String(body.textContent||""):"";
+  const source=innerText.trim()?innerText:textContent;
+  const text=source.replace(/\\u00a0/g," ").replace(/[ \\t]+\\n/g,"\\n").replace(/\\n{3,}/g,"\\n\\n").trim().slice(0,20000);
+  const links=Array.from(document.querySelectorAll("a[href]")).map(a=>({
+    title:String(a.innerText||a.textContent||a.getAttribute("aria-label")||a.title||"").trim().replace(/\\s+/g," ").slice(0,240),
+    url:a.href
+  })).filter(a=>a.title&&/^https?:/.test(a.url)).slice(0,100);
+  const html=document.documentElement||null;
+  return {
+    title:document.title||"",
+    url:location.href,
+    readyState:document.readyState||"",
+    bodyExists:!!body,
+    bodyTextLength:innerText.length,
+    bodyTextContentLength:textContent.length,
+    htmlTextLength:html?String(html.innerText||html.textContent||"").length:0,
+    text,
+    links
+  };
+}
+function browserPageReadDiagnostics(page) {
+  return {
+    title:String(page&&page.title||""),
+    url:String(page&&page.url||""),
+    readyState:String(page&&page.readyState||""),
+    bodyExists:page&&page.bodyExists===true,
+    bodyTextLength:Number(page&&page.bodyTextLength||0),
+    bodyTextContentLength:Number(page&&page.bodyTextContentLength||0),
+    htmlTextLength:Number(page&&page.htmlTextLength||0),
+    textLength:String(page&&page.text||"").trim().length
+  };
+}
 async function readActiveBrowserPage(site) {
   const target=await activeSiteTarget(site||"current");
-  const expression="({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title&&/^https?:/.test(a.url)).slice(0,100)})";
+  const startedAt=Date.now(),deadline=startedAt+5000;
   let page=null;
-  for(let i=0;i<10;i++){page=await edgeEvaluate(target,expression);if(page&&page.text&&page.text.trim().length>30)break;await new Promise(r=>setTimeout(r,1000));}
-  if(!page||!page.text||page.text.trim().length<=30)throw new Error("Текст страницы не появился за 10 секунд. Возможно, сайт загружается или требует авторизации.");
-  return {...page,text:page.text.slice(0,20000),links:(page.links||[]).slice(0,100),message:"Прочитаны заголовок, текст и ссылки активной страницы."};
+  do {
+    page=await edgeEvaluate(target,"("+browserPageReadInPage.toString()+")()");
+    if(page&&String(page.text||"").trim().length>0)break;
+    if(Date.now()>=deadline)break;
+    await new Promise(resolve=>setTimeout(resolve,Math.min(500,Math.max(1,deadline-Date.now()))));
+  } while(Date.now()<=deadline);
+  if(!page||!String(page.text||"").trim()) {
+    const details={targetId:target.id,...browserPageReadDiagnostics(page),waitedMs:Date.now()-startedAt};
+    addDiagnosticLog("browser_page_read_empty",details);
+    const error=new Error("DOM страницы доступен, но непустой текст не появился за 5 секунд. Смотри диагностику browser_page_read_empty в журнале.");
+    error.code="BROWSER_PAGE_TEXT_EMPTY";
+    error.details=details;
+    throw error;
+  }
+  return {...page,text:String(page.text).slice(0,20000),links:(page.links||[]).slice(0,100),message:"Прочитаны заголовок, URL, текст и ссылки активной страницы."};
 }
 async function scrollBrowserPage(site,direction,pixels) {
   if(!["up","down"].includes(direction))throw new Error("Направление прокрутки должно быть up или down.");
@@ -2223,11 +2270,21 @@ async function scrollBrowserPage(site,direction,pixels) {
 }
 async function waitBrowserPage(site,seconds) {
   const delay=Math.max(1,Math.min(10,Number(seconds)||2));
-  await activeSiteTarget(site||"current");
-  await new Promise(resolve=>setTimeout(resolve,delay*1000));
-  return await readActiveBrowserPage(site||"current");
+  const target=await activeSiteTarget(site||"current");
+  const startedAt=Date.now(),deadline=startedAt+delay*1000;
+  let page=null;
+  do {
+    page=await edgeEvaluate(target,"("+browserPageReadInPage.toString()+")()");
+    if(page&&String(page.text||"").trim().length>0) {
+      return {success:true,pageReady:true,...page,waitedMs:Date.now()-startedAt,message:"Текст DOM появился после ожидания; страница прочитана."};
+    }
+    if(Date.now()>=deadline)break;
+    await new Promise(resolve=>setTimeout(resolve,Math.min(500,Math.max(1,deadline-Date.now()))));
+  } while(Date.now()<=deadline);
+  const diagnostics=browserPageReadDiagnostics(page);
+  addDiagnosticLog("browser_page_wait_empty",{targetId:target.id,...diagnostics,waitedMs:Date.now()-startedAt});
+  return {success:true,pageReady:false,...diagnostics,waitedMs:Date.now()-startedAt,message:"Навигация доступна, но текст DOM пока отсутствует. Повторять чтение без изменения состояния страницы не следует."};
 }
-
 async function openBrowserUrl(input) {
   const parsed=new URL(await assertPublicBrowserUrl(input)),targets=await edgeTargets();
   const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}})||targets.find(t=>t.url==="about:blank")||targets[0];
@@ -3401,7 +3458,8 @@ function normalizeTranscript(input) {
     "Если задача может быть выполнена в отдельном браузере и пользователь разрешил изолированный профиль, выполни recoveryAction из ошибки либо вызови select_edge_profile с аргументом {mode:\"cosmos\"}, затем повтори задачу в Cosmos Edge.",
     "Не советуй edge://flags и не проси закрывать обычные окна Edge. Не выдумывай пути настроек. Для ручной диагностики личного Edge допустим только edge://inspect, и только если пользователь сам хочет восстановить доступ к личному профилю.",
     "После трёх ошибок одного CDP-кода за один запрос прекрати повторы и честно сообщи, что CDP недоступен; следующий допустимый шаг — переход в Cosmos-режим, если это разрешено.",
-    "Для задачи «открой сайт и прочитай страницу» строго соблюдай порядок: сначала open_website и дождись успешного результата навигации; только после успеха вызывай read_browser_page. Не читай вкладку до открытия и не вызывай чтение повторно после ошибки открытия."
+    "Для задачи «открой сайт и прочитай страницу» строго соблюдай порядок: сначала open_website и дождись успешного результата навигации; только после успеха вызывай read_browser_page. Не читай вкладку до открытия и не вызывай чтение повторно после ошибки открытия.",
+    "Если read_browser_page вернул BROWSER_PAGE_TEXT_EMPTY, допускается один вызов wait_browser_page для ожидания DOM-текста. Если pageReady=false или повторное чтение снова пустое, прекрати чтение этой страницы; не повторяй read_browser_page и wait_browser_page по кругу."
   ].join("\n");
   const defaultSystem = "Ты Cosmos Assistant — автономный помощник для безопасной работы с файлами, приложениями Windows и браузером. Выполняй порученные действия последовательно, проверяй результаты и соблюдай границы подтверждения опасных действий.";
   const protocolMarker = "ПРОТОКОЛ CDP/EDGE — ОБЯЗАТЕЛЕН:";
@@ -3478,7 +3536,11 @@ function registerToolFailure(state,name,code) {
   state.consecutiveFailureCount=state.lastFailureKey===failureKey?(state.consecutiveFailureCount||0)+1:1;
   state.lastFailureKey=failureKey;
   let reason="";
-  if(["EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE","EDGE_PROFILE_IN_USE_WITHOUT_CDP"].includes(errorCode)&&codeFailureCount>=3) {
+  if(errorCode==="DNS_RESOLUTION_FAILED") {
+    reason="DNS lookup завершился терминальной ошибкой; повторный идентичный запрос в рамках задания запрещён";
+  } else if(name==="read_browser_page"&&errorCode==="BROWSER_PAGE_TEXT_EMPTY"&&sameFailureCount>=2) {
+    reason="после одного ожидания повторное чтение той же пустой страницы снова не дало текста";
+  } else if(["EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE","EDGE_PROFILE_IN_USE_WITHOUT_CDP"].includes(errorCode)&&codeFailureCount>=3) {
     reason="один и тот же CDP-код ошибки встретился три раза в разных или одинаковых инструментах";
     state.stopReason="CDP недоступен. Повторные вызовы остановлены; если задача не требует личных вкладок и пользователь разрешил изолированный профиль, следующий шаг — select_edge_profile с mode:\"cosmos\".";
   } else if(state.consecutiveFailureCount>=3) reason="одна и та же ошибка повторилась три раза подряд";
