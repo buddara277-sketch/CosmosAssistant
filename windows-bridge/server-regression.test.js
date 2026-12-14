@@ -138,8 +138,10 @@ test("Cosmos attach reports an owned launch PID when DevToolsActivePort never ap
  let clock=0,launchCount=0;
  await assert.rejects(fn({},{
   profileMode:"cosmos",platform:"win32",userDataDir:"C:\\Cosmos\\EdgeProfile",
-  getRunningEdgeProcesses:()=>[],findEdgeProcessesUsingProfile:()=>[],
+  getRunningEdgeProcesses:()=>[{ProcessId:9876,CommandLine:'msedge.exe --user-data-dir="C:\\Cosmos\\EdgeProfile"'}],
+  findEdgeProcessesUsingProfile:processes=>processes,
   edgeExecutable:"msedge.exe",launchDetached:async()=>{launchCount++;return {pid:9876};},
+  killProcessTree:async pid=>{assert.equal(pid,9876);return true;},
   readEdgeDevToolsEndpoint:async()=>{const e=new Error("ENOENT");e.code="ENOENT";throw e;},
   isLocalTcpPortListening:async()=>false,
   timeoutMs:500,now:()=>clock,sleep:async ms=>{clock+=ms;},
@@ -147,7 +149,9 @@ test("Cosmos attach reports an owned launch PID when DevToolsActivePort never ap
  }),error=>{
   assert.equal(error.code,"EDGE_LAUNCH_ENDPOINT_TIMEOUT");
   assert.equal(error.details.launchPid,9876);
+  assert.equal(error.details.processTerminated,true);
   assert.match(error.message,/PID 9876/);
+  assert.match(error.message,/состояние профиля очищено/);
   return true;
  });
  assert.equal(launchCount,1);
