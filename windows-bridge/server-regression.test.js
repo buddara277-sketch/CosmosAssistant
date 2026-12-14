@@ -1569,6 +1569,6 @@ test("Edge protocol limits empty page recovery to one wait attempt",()=>{
  const normalize=vm.runInNewContext("("+extractFunction("normalizeTranscript")+")",{Array,String});
  const result=normalize([{role:"system",content:"Base instructions"}]);
  assert.match(result[0].content,/BROWSER_PAGE_TEXT_EMPTY/);
- assert.match(result[0].content,/не более одного раза/);
+ assert.match(result[0].content,/один вызов wait_browser_page/);
  assert.match(result[0].content,/pageReady=false/);
 });
