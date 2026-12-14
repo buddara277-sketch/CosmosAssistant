@@ -1861,13 +1861,19 @@ async function getBrowserSnapshot(site) {
       const bounds=element.getBoundingClientRect();
       const labels=element.labels?Array.from(element.labels).map(function(label){return normalizeText(label.innerText);}).filter(Boolean):[];
       const inputType=(element.getAttribute("type")||"").toLowerCase();
-      const textValue=element.innerText||element.textContent||element.value;
+      const visibleText=element.innerText||element.textContent||"";
+      const ariaLabelValue=element.getAttribute("aria-label")||"";
+      const labelledByText=(element.getAttribute("aria-labelledby")||"").split(/\s+/).map(function(id){const node=document.getElementById(id);return node?(node.innerText||node.textContent||""):"";}).filter(Boolean).join(" ");
+      const titleValue=element.getAttribute("title")||"";
+      const altValue=element.getAttribute("alt")||"";
       const roleValue=element.getAttribute("role")||"";
       const nameValue=element.getAttribute("name")||"";
       const placeholderValue=element.getAttribute("placeholder")||"";
+      const inputLabel=["button","submit","reset"].includes(inputType)?element.value||"":"";
+      const accessibleName=normalizeText(ariaLabelValue||labelledByText||labels.join(" ")||titleValue||altValue||visibleText||placeholderValue||inputLabel);
       const signatureParts=[
         element.tagName.toLowerCase(),
-        normalizeText(textValue),
+        normalizeText(visibleText||element.value),
         roleValue,
         nameValue,
         placeholderValue,
@@ -1882,13 +1888,13 @@ async function getBrowserSnapshot(site) {
         selector:selectorPath(element),
         tag:element.tagName.toLowerCase(),
         role:roleValue,
-        text:normalizeText(textValue),
-        ariaLabel:normalizeText(element.getAttribute("aria-label")),
-        title:normalizeText(element.getAttribute("title")),
+        text:accessibleName,
+        ariaLabel:normalizeText(ariaLabelValue),
+        title:normalizeText(titleValue),
         placeholder:normalizeText(placeholderValue),
         name:nameValue,
         type:inputType,
-        value:element.type==="password"?null:(("value" in element)?String(element.value||"").slice(0,300):null),
+        value:(element.tagName==="TEXTAREA"||(element.tagName==="INPUT"&&!["button","submit","reset","checkbox","radio","range","color"].includes(inputType))||element.isContentEditable)?null:(("value" in element)?String(element.value||"").slice(0,300):null),
         checked:("checked" in element)?!!element.checked:null,
         disabled:!!element.disabled,
         readOnly:!!element.readOnly,
@@ -1915,16 +1921,18 @@ async function getBrowserSnapshot(site) {
   };
 }
 async function attachFreshSnapshot(site,error) {
-  if (!["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED","OVERLAY_STILL_PRESENT"].includes(error.code)) return error;
+  if (!["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","ELEMENT_MATCH_FAILED","STALE_REF","CLICK_BLOCKED","OVERLAY_STILL_PRESENT"].includes(error.code)) return error;
   try {
     const fresh = await getBrowserSnapshot(site || "current");
+    const availableElements=fresh.elements.slice(0,40).map(item=>({ref:item.ref,tag:item.tag,role:item.role,text:item.text,ariaLabel:item.ariaLabel,title:item.title,placeholder:item.placeholder,disabled:item.disabled}));
     error.details = {
       ...(error.details || {}),
       snapshotId: fresh.snapshotId,
       targetUrl: fresh.url,
+      availableElements,
       refreshedSnapshot: { snapshotId: fresh.snapshotId, url: fresh.url, elements: fresh.elements.slice(0, 40), totalElements: fresh.elements.length, truncated: fresh.elements.length > 40 }
     };
-    error.message = String(error.message || error.code) + " Автоматически создан новый DOM-снапшот; используй его snapshotId и актуальные ref.";
+    error.message = String(error.message || error.code) + " Автоматически создан новый DOM-снапшот; используй его snapshotId и актуальные ref. Доступные элементы с ref: " + JSON.stringify(availableElements);
   } catch (refreshError) {
     error.details = { ...(error.details || {}), snapshotRefreshError: String(refreshError.message || refreshError) };
   }
@@ -2523,6 +2531,11 @@ async function clickBrowserElement(site,text,confirmed) {
   if(!inspected||!inspected.ok){
     const error=new Error(inspected&&inspected.error||"Не удалось найти элемент.");
     if(inspected&&inspected.diagnostic){error.code=inspected.diagnostic.error;error.details=inspected.diagnostic;}
+    else if(inspected&&String(inspected.error||"").startsWith("Не найден элемент.")){
+      error.code="ELEMENT_MATCH_FAILED";
+      error.details={targetId:target.id,targetUrl:target.url,wanted:label};
+      throw await attachFreshSnapshot(site,error);
+    }
     throw error;
   }
   const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
@@ -3412,6 +3425,13 @@ async function fetchWithNetworkRetry(url, options, retries = 1, fetchImpl = fetc
 }
 
 async function requestProvider(messages, includeFunctions) {
+  const providerMessages = modelConfig.provider === "gigachat" ? normalizeGigaChatTranscript(messages) : messages;
+  if (modelConfig.provider === "gigachat" && includeFunctions && !providerMessages.some(message => message && ["user","function"].includes(message.role))) {
+    const error = new Error("GIGACHAT_TRANSCRIPT_MISSING_USER_OR_FUNCTION: запрос с функциями не отправлен — в транскрипте отсутствует сообщение user или function. Проверь compactTranscript и сохрани последний запрос пользователя.");
+    error.code = "GIGACHAT_TRANSCRIPT_MISSING_USER_OR_FUNCTION";
+    addDiagnosticLog("provider_request_rejected", { provider: modelConfig.provider, model: modelConfig.model, errorCode: error.code, messageCount: providerMessages.length, messageRoles: providerMessages.map(message => String(message && message.role || "unknown")), functionsRequested: true });
+    throw error;
+  }
   let authorization;
   try{authorization=await providerAuthorization(modelConfig.provider);}catch(error){
     addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"authorization",errorCode:error.code||error.name||"AUTHORIZATION_ERROR",message:String(error.message||error).slice(0,500)});
@@ -3419,7 +3439,6 @@ async function requestProvider(messages, includeFunctions) {
   }
   const headers = { Authorization: authorization, "Content-Type": "application/json" };
   if (modelConfig.provider === "gigachat") headers["User-Agent"] = "CosmosAssistant/0.3";
-  const providerMessages = modelConfig.provider === "gigachat" ? normalizeGigaChatTranscript(messages) : messages;
   const payload = { model: modelConfig.model, messages: providerMessages, temperature: 0.3, stream: false };
   if (includeFunctions) {
     if (modelConfig.provider === "gigachat") {
@@ -3530,19 +3549,20 @@ function normalizeTranscript(input) {
 
 function compactTranscript(input) {
   const normalized=normalizeTranscript(input);
-  const system=normalized[0];
+  const system=normalized[0] || {role:"system",content:""};
   const rest=normalized.slice(1).map((message,index,array)=>{
     const oldTool=index<array.length-20&&["tool","function"].includes(message.role);
     if(oldTool&&typeof message.content==="string"&&message.content.length>1800)return {...message,content:JSON.stringify({contextPreview:message.content.slice(0,1500),truncated:true,note:"старый результат инструмента сокращён для сохранения контекста."})};
     return message;
   });
+  const lastUser=[...rest].reverse().find(message=>message&&message.role==="user")||null;
   const selected=[];
   let chars=JSON.stringify(system).length;
   for(let i=rest.length-1;i>=0;i--){
     const message=rest[i];
     const size=JSON.stringify(message).length;
     if(selected.length>=MAX_TRANSCRIPT_MESSAGES||chars+size>MAX_TRANSCRIPT_CHARS){
-      if(selected.length===0&&typeof message.content==="string"){
+      if(selected.length===0&&typeof message.content==="string"&&!["tool","function"].includes(message.role)){
         const room=Math.max(1000,MAX_TRANSCRIPT_CHARS-chars-500);
         selected.unshift({...message,content:message.content.slice(-room)});
       }
@@ -3551,8 +3571,32 @@ function compactTranscript(input) {
     selected.unshift(message);
     chars+=size;
   }
-  while(selected.length&&["tool","function"].includes(selected[0].role))selected.shift();
-  return [system,...selected];
+
+  // Never send orphan tool results or assistant tool calls whose results were compacted away.
+  const toolResultIds=new Set(selected.filter(message=>message.role==="tool"&&message.tool_call_id).map(message=>String(message.tool_call_id)));
+  const completeToolCallMessages=new Set();
+  const completeToolCallIds=new Set();
+  for(const message of selected){
+    if(message.role!=="assistant"||!Array.isArray(message.tool_calls)||!message.tool_calls.length)continue;
+    const ids=message.tool_calls.map(call=>String(call&&call.id||""));
+    if(ids.every(id=>id&&toolResultIds.has(id))){
+      completeToolCallMessages.add(message);
+      ids.forEach(id=>completeToolCallIds.add(id));
+    }
+  }
+  const functionResultNames=new Set(selected.filter(message=>message.role==="function"&&message.name).map(message=>String(message.name)));
+  const completeFunctionCalls=new Set(selected.filter(message=>message.role==="assistant"&&message.function_call&&functionResultNames.has(String(message.function_call.name||""))));
+  const completeFunctionNames=new Set([...completeFunctionCalls].map(message=>String(message.function_call.name||"")));
+  const cleaned=selected.filter(message=>{
+    if(message.role==="tool")return completeToolCallIds.has(String(message.tool_call_id||""));
+    if(message.role==="assistant"&&Array.isArray(message.tool_calls))return completeToolCallMessages.has(message);
+    if(message.role==="function")return completeFunctionNames.has(String(message.name||""));
+    if(message.role==="assistant"&&message.function_call)return completeFunctionCalls.has(message);
+    return true;
+  });
+  // The user's latest instruction is mandatory even when a large tool-only tail exceeds the budget.
+  if(lastUser&&!cleaned.includes(lastUser))cleaned.unshift(lastUser);
+  return [system,...cleaned];
 }
 
 function fallbackFromTrace(actions) {
