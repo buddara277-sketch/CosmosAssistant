@@ -1763,13 +1763,29 @@ async function edgeEvaluate(target, expression) {
         }, 20000);
       })
     ]);
-    if (envelope && envelope.__cosmosEvalOk === false) {
+    const isObjectEnvelope = envelope !== null && typeof envelope === "object" && !Array.isArray(envelope);
+    const hasCosmosEvalOk = isObjectEnvelope && Object.prototype.hasOwnProperty.call(envelope, "__cosmosEvalOk");
+    if (hasCosmosEvalOk && envelope.__cosmosEvalOk === false) {
       const error = new Error("INTERNAL_ERROR: " + envelope.name + ": " + envelope.message);
       error.code = "INTERNAL_ERROR";
       error.details = { name: envelope.name, message: envelope.message, stack: envelope.stack, targetId: target.id, url: page.url() };
       throw error;
     }
-    return envelope && envelope.__cosmosEvalOk === true ? envelope.value : envelope;
+    if (hasCosmosEvalOk && envelope.__cosmosEvalOk === true && Object.prototype.hasOwnProperty.call(envelope, "value")) {
+      return envelope.value;
+    }
+    const actualKeys = isObjectEnvelope ? Object.keys(envelope).slice(0, 30) : [];
+    const error = new Error("Puppeteer вернул результат неожиданного формата; ожидался конверт Cosmos evaluate.");
+    error.code = "EDGE_EVALUATE_UNEXPECTED_FORMAT";
+    error.details = {
+      targetId: target && target.id || null,
+      url: page.url(),
+      actualType: envelope === null ? "null" : typeof envelope,
+      actualKeys,
+      hasCosmosEvalOk
+    };
+    addDiagnosticLog("edge_evaluate_unexpected_format", error.details);
+    throw error;
   } catch (error) {
     if (error && error.code) throw error;
     const wrapped = new Error("Puppeteer не смог выполнить действие на странице: " + String(error && error.message || error).slice(0, 400));
@@ -2288,7 +2304,9 @@ async function readActiveBrowserPage(site) {
       waitedMs:Date.now()-startedAt
     };
     addDiagnosticLog("browser_page_read_empty",details);
-    const error=new Error("Текст страницы не извлечён. Заголовок и URL, если доступны через Edge target, сохранены в диагностике browser_page_read_empty.");
+    const visibleTitle=details.title||"недоступен";
+    const visibleUrl=details.url||"недоступен";
+    const error=new Error("Текст страницы не извлечён. Заголовок: "+visibleTitle+". URL: "+visibleUrl+". Подробности сохранены в диагностике browser_page_read_empty.");
     error.code="BROWSER_PAGE_TEXT_EMPTY";
     error.details=details;
     throw error;
