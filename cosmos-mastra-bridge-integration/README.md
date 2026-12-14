@@ -1,30 +1,43 @@
 # Cosmos Mastra–Bridge integration
 
-Этот каталог содержит CLI-интеграцию Mastra с Windows Bridge и GigaChat Proxy.
+CLI-агент Mastra для Windows Bridge и GigaChat Proxy.
 
-## Состав
+## Подключения
 
-- `scripts/bridge-agent.mjs` — точка запуска агента Mastra.
-- Bridge URL по умолчанию: `http://127.0.0.1:47821`.
-- GigaChat Proxy URL по умолчанию: `http://127.0.0.1:8090/v1`.
+- Windows Bridge: `http://127.0.0.1:47821`
+- GigaChat Proxy: `http://127.0.0.1:8090/v1`
 - Bridge token читается из локального файла `%USERPROFILE%\.cosmos-pc-bridge\access-token` или из переменной окружения.
+- Инструменты загружаются динамически через `GET /api/agent/tools`.
+
+## Установка
+
+1. Скопируйте `.env.example` в `.env` и заполните локальный API key прокси.
+2. Перед установкой зависимостей пройдите проверки из `../cosmos-mastra-slice`.
+3. После одобрения версий выполните `npm install --ignore-scripts`, затем проверьте `npm audit signatures` и `npm audit`.
+4. Проверьте синтаксис: `npm run check`.
 
 ## Запуск
 
-Из корня `cosmos-mastra-slice`:
+Из каталога этого проекта:
 
 ```powershell
-node --env-file=.env .\cosmos-mastra-bridge-integration\scripts\bridge-agent.mjs
+npm run start
 ```
 
-Переменные лимитов:
+Команды CLI:
+- `/debug on` — включить отдельный технический журнал.
+- `/debug off` — выключить журнал.
+- `/clear` — очистить историю диалога.
+- `/exit` — завершить работу.
 
-- `COSMOS_AGENT_MAX_STEPS=24`
-- `COSMOS_AGENT_MAX_TOOL_CALLS=30`
-- `COSMOS_BRIDGE_TIMEOUT_MS=120000`
+## Разделение данных
 
-## Важно
+- История: `workspace/cosmos-agent-history.json` — только пользовательские и ассистентские сообщения.
+- Отладка: `workspace/cosmos-agent-debug.jsonl` — события инструментов, безопасно очищенные аргументы, длительность и ошибки; создаётся при включённой отладке.
+- Runtime DB Mastra: `mastra-runtime.db`.
 
-Текущая версия — CLI-агент. Веб-интерфейс пока не подключён к Mastra HTTP API; это отдельный следующий этап. Не считать UI/HTTP-интеграцию реализованной до появления и проверки соответствующего сервера.
+Обычный режим не печатает имена инструментов и трассировку. При сбое пользователь получает краткое понятное сообщение. Токены, пароли, cookies и API keys не должны попадать в журнал или Git.
 
-Секреты не хранить в Git. Не коммитить `.env`, токены, ключи GigaChat, cookies, локальные базы и историю пользователя.
+## Ограничение интеграции
+
+Эта версия запускается в CLI. Веб-интерфейс Windows Bridge пока не подключён к Mastra HTTP API. Отдельный HTTP-сервис Mastra и перенос approval в UI — следующий этап; не считать соединение интерфейса с Mastra завершённым.
