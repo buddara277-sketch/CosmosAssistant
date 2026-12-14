@@ -691,27 +691,83 @@ function isPublicIp(address) {
   return false;
 }
 
-async function resolvePublicAddresses(host) {
+const DNS_CACHE_TTL_MS = 90_000;
+const DNS_NEGATIVE_CACHE_TTL_MS = 5_000;
+const DNS_LOOKUP_TIMEOUT_MS = 5_000;
+const dnsResolutionCache = new Map();
+
+async function resolvePublicAddresses(host, options = {}) {
+  const hostname = String(host || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!hostname) throw new Error("Не указан DNS hostname.");
+  const cache = options.cache || dnsResolutionCache;
+  const now = options.now || Date.now;
+  const lookup = options.lookup || ((name, flags) => dns.lookup(name, flags));
+  const sleep = options.sleep || (ms => new Promise(resolve => setTimeout(resolve, ms)));
+  const cached = cache.get(hostname);
+  if (cached && cached.expiresAt > now()) {
+    if (cached.error) {
+      const error = new Error(cached.error.message);
+      error.code = cached.error.code;
+      error.details = { ...cached.error.details, cached: true };
+      throw error;
+    }
+    return cached.addresses.map(item => ({ ...item }));
+  }
+  if (cached) cache.delete(hostname);
+
   let lastError = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let attempts = 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    attempts++;
     try {
-      const addresses = await dns.lookup(host, { all: true, verbatim: true });
-      if (addresses.length) return addresses;
-      throw new Error("DNS вернул пустой список адресов.");
+      const addresses = await new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          const error = new Error("Истекло время ожидания системного DNS lookup (" + DNS_LOOKUP_TIMEOUT_MS + " мс).");
+          error.code = "DNS_LOOKUP_TIMEOUT";
+          reject(error);
+        }, DNS_LOOKUP_TIMEOUT_MS);
+        Promise.resolve()
+          .then(() => lookup(hostname, { all: true, verbatim: true }))
+          .then(value => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(value);
+          }, error => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(error);
+          });
+      });
+      if (Array.isArray(addresses) && addresses.length) {
+        const result = addresses.map(item => ({ address: String(item.address), family: Number(item.family) }));
+        cache.set(hostname, { addresses: result, expiresAt: now() + DNS_CACHE_TTL_MS });
+        return result.map(item => ({ ...item }));
+      }
+      const emptyError = new Error("DNS вернул пустой список адресов.");
+      emptyError.code = "ENODATA";
+      throw emptyError;
     } catch (error) {
       lastError = error;
-      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+      const code = String(error && error.code || "").toUpperCase();
+      // Only EAI_AGAIN is treated as transient. ENOTFOUND, ENODATA and EAI_FAIL
+      // are terminal for this lookup and must not trigger A/AAAA fallback queries.
+      if (code !== "EAI_AGAIN" || attempt === 1) break;
+      await sleep(250);
     }
   }
-  const fallback = await Promise.allSettled([
-    dns.resolve4(host).then(values => values.map(address => ({ address, family: 4 }))),
-    dns.resolve6(host).then(values => values.map(address => ({ address, family: 6 })))
-  ]);
-  const resolved = fallback.flatMap(result => result.status === "fulfilled" ? result.value : []);
-  if (resolved.length) return resolved;
-  const error = new Error("Не удалось разрешить публичный домен через системный DNS после повторных попыток: " + String(lastError?.message || lastError || "DNS error"));
+
+  const nativeCode = String(lastError && lastError.code || "").toUpperCase() || null;
+  const error = new Error("Не удалось разрешить публичный домен через системный DNS: " + String(lastError?.message || lastError || "DNS error"));
   error.code = "DNS_RESOLUTION_FAILED";
-  error.details = { host, attempts: 3, fallbackResolvers: ["resolve4", "resolve6"] };
+  error.details = { host: hostname, attempts, nativeCode, retryable: nativeCode === "EAI_AGAIN" };
+  if (["ENOTFOUND", "ENODATA", "EAI_FAIL"].includes(nativeCode)) {
+    cache.set(hostname, { error: { code: error.code, message: error.message, details: error.details }, expiresAt: now() + DNS_NEGATIVE_CACHE_TTL_MS });
+  }
   throw error;
 }
 
@@ -1597,6 +1653,9 @@ async function edgeTargets() {
       }
       if (activeBrowserTargetId && !targets.some(target => target.id === activeBrowserTargetId)) {
         activeBrowserTargetId = targets[0] && targets[0].id || null;
+      } else if (!activeBrowserTargetId && targets.length) {
+        // Register the initial about:blank page as the active Cosmos tab.
+        activeBrowserTargetId = targets[0].id;
       }
       return targets;
     } catch (error) {
@@ -2170,8 +2229,8 @@ async function waitBrowserPage(site,seconds) {
 
 async function openBrowserUrl(input) {
   const parsed=new URL(await assertPublicBrowserUrl(input)),targets=await edgeTargets();
-  const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}});
-  if(!target)throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
+  const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}})||targets.find(t=>t.url==="about:blank")||targets[0];
+  if(!target)throw new Error("Не найдена управляемая вкладка Edge Cosmos. Bridge должен сначала подключиться или запустить профиль Cosmos.");
   activeBrowserTargetId=target.id;
   const previousUrl=target.url||"about:blank";
   const page=getPuppeteerPage(target);
@@ -2303,7 +2362,7 @@ function siteDomains(site) {
 }
 async function activeSiteTarget(site) {
   const domains=siteDomains(site),tabs=await edgeTargets();
-  if(site==="current"){const t=tabs.find(x=>x.id===activeBrowserTargetId)||tabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});if(!t)throw new Error("Не найдена активная вкладка Edge Cosmos.");validatePublicUrl(t.url,{allowLocalBridge:true});activeBrowserTargetId=t.id;return t;}
+  if(site==="current"){const t=tabs.find(x=>x.id===activeBrowserTargetId)||tabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}})||tabs.find(x=>x.url==="about:blank")||tabs[0];if(!t)throw new Error("Не найдена активная вкладка Edge Cosmos.");if(t.url!=="about:blank")validatePublicUrl(t.url,{allowLocalBridge:true});activeBrowserTargetId=t.id;return t;}
   if(!domains)throw new Error("Укажи current или домен открытой вкладки.");
   const matches=tabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
   const t=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];if(!t)throw new Error("Не найдена активная вкладка сайта: "+site+".");activeBrowserTargetId=t.id;return t;
