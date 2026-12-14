@@ -869,13 +869,26 @@ async function setEdgeProfile(directory) {
   const requested = String(directory || "").trim();
   const tabs = await edgeTargets().catch(() => []);
   if (tabs.length) throw new Error("Сначала закрой вкладки Edge Cosmos, затем выбери профиль. Текущая сессия не будет принудительно закрыта.");
+  let nextSelection;
   if (requested === "cosmos") {
-    browserProfileSelection = { mode: "cosmos", directory: null };
+    nextSelection = { mode: "cosmos", directory: null };
   } else {
     const available = listEdgeProfiles().profiles;
     if (!available.some(item => item.directory === requested)) throw new Error("Профиль Edge не найден. Обнови список профилей.");
-    browserProfileSelection = { mode: "user", directory: requested };
+    nextSelection = { mode: "user", directory: requested };
   }
+  if (nextSelection.mode !== browserProfileSelection.mode || nextSelection.directory !== browserProfileSelection.directory) {
+    // Drop only the Puppeteer CDP connection; never close the browser or its windows.
+    try { if (puppeteerBrowser) puppeteerBrowser.disconnect(); } catch {}
+    puppeteerBrowser = null;
+    puppeteerContext = null;
+    puppeteerConnectPromise = null;
+    activeEdgeUserDataDir = null;
+    activeBrowserTargetId = null;
+    puppeteerPageById.clear();
+    puppeteerSessions = new WeakMap();
+  }
+  browserProfileSelection = nextSelection;
   fs.writeFileSync(EDGE_PROFILE_CONFIG_FILE, JSON.stringify(browserProfileSelection), "utf8");
   addDiagnosticLog("edge_profile_selected", { mode: browserProfileSelection.mode, directory: browserProfileSelection.directory });
   return {
