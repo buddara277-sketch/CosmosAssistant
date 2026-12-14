@@ -244,7 +244,7 @@
 
 ## Дополнение 14.12.2026 — закрытие трёх пробелов покрытия и image-edit
 
-- `launchCosmosEdgeForAttach`: если процесс Bridge запустил Edge, но за timeout не появился рабочий `DevToolsActivePort`, возвращается `EDGE_LAUNCH_ENDPOINT_TIMEOUT`. В `edge_launch_cdp_failed` сохраняются PID, userDataDir и причина; сообщение прямо указывает PID для ручной очистки. Bridge не завершает посторонние процессы.
+- `launchCosmosEdgeForAttach`: если процесс Bridge запустил Edge, но за timeout не появился рабочий `DevToolsActivePort`, Bridge повторно проверяет владельцев профиля и завершает только подтверждённый собственный PID через `taskkill /T /F`; затем очищает `activeEdgeUserDataDir` и возвращает `EDGE_LAUNCH_ENDPOINT_TIMEOUT`. Если принадлежность PID не подтверждена или завершение не удалось, посторонний процесс не затрагивается; PID, результат и причина остаются в Journal.
 - Повторный запуск Bridge не должен создавать второе окно Cosmos: `getPuppeteerContext` сначала читает endpoint из выбранного профиля и подключается к уже живому Edge. Если endpoint доступен, автозапуск не вызывается. Это покрыто поведенческим тестом с пустым `activeEdgeUserDataDir` и существующим `DevToolsActivePort`.
 - Undici `Agent` хранится в module-scoped singleton и повторно используется всеми запросами; тест проверяет, что фабрика создаёт его ровно один раз.
 - Добавлен комбинированный тест GigaChat: HTTP 401 → обновление токена → сетевой connect timeout → один network retry → успешный ответ. Проверяются количество вызовов fetch, обновлённый Authorization и события журнала.
@@ -260,3 +260,13 @@
 - Вынесено суммирование токенов журнала в `summarizeJournalUsage(entries)`; добавлен тест, где верхнеуровневые поля замаскированы строкой `[скрыто]`, но числовые значения из вложенного usage сохраняют числовой итог. UI отображает prompt/completion/total как числа, а не строки.
 - **Итоговый CI на кодовом HEAD `d2aff9c62e4aa1aff2342dba98d4ca3a52f68a36`:** `node-check` — 158/158 pass, 0 fail; `bridge-syntax` — success; `windows-office-script-check` — success (runs `49170984533`, `49170984563`, `49170979535`).
 - Этот CI подтверждает unit/regression и синтаксические контракты. Windows E2E по-прежнему ожидает фактического прогона на компьютере пользователя; CI не подтверждает реальную авторизацию VK, запуск Edge на Windows или сетевую доступность GigaChat.
+
+
+## Дополнение 14.12.2026 — повторный аудит Edge launch/recovery
+
+- Повторно проверены три спорных места в `windows-bridge/server.js`: таймаут `launchCosmosEdgeForAttach`, launch/recovery в `openBrowserSite` и итоговые сообщения `getPuppeteerContext`.
+- Подтверждено: launch timeout завершает только процесс, чей PID одновременно найден среди владельцев именно Cosmos-профиля; после попытки завершения `activeEdgeUserDataDir` очищается до выброса `EDGE_LAUNCH_ENDPOINT_TIMEOUT`. В тест добавлена отдельная runtime-проверка очистки состояния.
+- В обеих попытках `openBrowserSite` используется `--remote-debugging-port=0`; событие `edge_launch_requested` пишет `debuggingPort: 0`, а `edge_launch_cdp_ready` — фактический порт из `DevToolsActivePort`. В launch-пути фиксированного `9222` нет.
+- Итоговая ошибка различает режимы: Cosmos автоматически запускает управляемый Edge; user-режим не запускает второй экземпляр и не закрывает обычные окна.
+- GitHub Actions на PR HEAD `d125aeaac72694f4331d55e23d0934afccc5b292`: `node-check` — 158/158 pass, 0 fail; `bridge-syntax` — success; `windows-office-script-check` — success (runs `49258495694`, `49258495652`). Это подтверждает регрессионные и синтаксические проверки, но не Windows E2E.
+- Контрольный Windows E2E остаётся обязательным: мёртвый CDP → Cosmos Edge с динамическим портом → `read_browser_page`; затем повторное подключение без второго Edge. VK и управление «Кукушкой» проверять только после успешного чтения активной вкладки.
