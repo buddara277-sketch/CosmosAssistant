@@ -56,17 +56,26 @@ const confirmationCleanupTimer=setInterval(()=>pruneExpiredConfirmations(),60_00
 if(confirmationCleanupTimer&&typeof confirmationCleanupTimer.unref==="function")confirmationCleanupTimer.unref();
 
 const resumableTasks = new Map();
-function safeLogValue(value, key = "") {
+function safeLogValue(value, key = "", parent = null) {
   if (/token|password|secret|cookie|authorization|api.?key/i.test(key)) return "[скрыто]";
+  if (key === "value" && parent && typeof parent === "object") {
+    const tag=String(parent.tag||"").toLowerCase(),type=String(parent.type||"").toLowerCase();
+    const textEntry=tag==="textarea"||(tag==="input"&&!["button","submit","reset","checkbox","radio","range","color"].includes(type));
+    if(textEntry)return "[скрыто]";
+  }
   if (value == null || typeof value === "number" || typeof value === "boolean") return value;
   if (typeof value === "string") {
-    if (/^(text|content|body|html|pageText)$/i.test(key)) return `[содержимое скрыто; ${value.length} символов]`;
+    if (/^(text|content|body|html|pageText)$/i.test(key)) {
+      const tag=String(parent&&parent.tag||"").toLowerCase(),role=String(parent&&parent.role||"").toLowerCase();
+      const interactiveName=["button","a","input","textarea","select"].includes(tag)||["button","link","tab","menuitem","option","checkbox","radio","switch"].includes(role);
+      if(key!=="text"||!interactiveName)return `[содержимое скрыто; ${value.length} символов]`;
+    }
     if (/^message$/i.test(key)) return value.replace(/(?:Bearer\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]").replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*)[^\s,;]+/gi,"$1[скрыто]").slice(0,1200);
     if (/^(url|href)$/i.test(key)) { try { const url = new URL(value); for (const name of [...url.searchParams.keys()]) if (/token|key|auth|code|secret|signature|session|password/i.test(name)) url.searchParams.set(name, "[скрыто]"); return url.toString().slice(0, 1200); } catch {} }
     return value.slice(0, 1200);
   }
-  if (Array.isArray(value)) return value.slice(0, 20).map(item => safeLogValue(item));
-  if (typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, 40).map(([k, v]) => [k, safeLogValue(v, k)]));
+  if (Array.isArray(value)) return value.slice(0, 20).map(item => safeLogValue(item, "", value));
+  if (typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, 40).map(([k, v]) => [k, safeLogValue(v, k, value)]));
   return String(value).slice(0, 300);
 }
 function addDiagnosticLog(type, data = {}) {
