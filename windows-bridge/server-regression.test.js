@@ -1456,3 +1456,14 @@ test("switching Edge profile drops stale CDP state without closing the browser",
  assert.match(block,/puppeteerSessions = new WeakMap\(\)/);
  assert.doesNotMatch(block,/\.close\(\)/);
 });
+
+
+test("CDP errors expose a machine-readable Cosmos recovery action",()=>{
+ const endpoint=extractFunction("readEdgeDevToolsEndpoint",true);
+ const attach=extractFunction("connectToExistingEdgeProfile",true);
+ const open=extractFunction("openBrowserSite",true);
+ assert.match(endpoint,/recoveryAction: \{ tool: "select_edge_profile", args: \{ mode: "cosmos" \} \}/);
+ assert.match(attach,/recoveryAction: \{ tool: "select_edge_profile", args: \{ mode: "cosmos" \} \}/);
+ assert.match(open,/recoveryAction: \{ tool: "select_edge_profile", args: \{ mode: "cosmos" \} \}/);
+ assert.doesNotMatch(endpoint,/включи Remote debugging в edge:\/\/inspect/);
+});
