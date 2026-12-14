@@ -1044,7 +1044,11 @@ test("Edge recovery reuses the latest persistent profile to preserve authenticat
   assert.match(open,/launchAttempt\(\{ userDataDir: recoveryDir, profileDirectory: null \}, 2, true\)/);
   assert.doesNotMatch(open,/Recovery-.*Date\.now|crypto\.randomBytes/);
   assert.match(open,/ровно одна повторная попытка/i);
-  assert.doesNotMatch(open,/taskkill|process\.kill|Stop-Process/i);
+  assert.match(open,/--remote-debugging-port=0/);
+  const attach=extractFunction("launchCosmosEdgeForAttach",true);
+  assert.match(attach,/taskkill\.exe/);
+  assert.match(attach,/isOurProfileProcess/);
+  assert.match(attach,/activeEdgeUserDataDir = null/);
   assert.match(open,/включать её вручную через edge:\/\/inspect не требуется/i);
 });
 test("waitForNewBrowserTarget does not disguise a dead CDP connection as navigation timeout",()=>{
