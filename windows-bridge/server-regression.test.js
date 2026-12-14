@@ -1511,3 +1511,64 @@ test("CDP errors expose a machine-readable Cosmos recovery action",()=>{
  assert.match(open,/recoveryAction: \{ tool: "select_edge_profile", args: \{ mode: "cosmos" \} \}/);
  assert.doesNotMatch(endpoint,/включи Remote debugging в edge:\/\/inspect/);
 });
+
+
+test("browser DOM reader falls back from innerText to textContent and accepts short text",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("browserPageReadInPage")+")",{
+  document:{
+   body:{innerText:"",textContent:" OK "},
+   documentElement:{innerText:" OK ",textContent:" OK "},
+   title:"Short page",readyState:"complete",
+   querySelectorAll:()=>[]
+  },
+  location:{href:"https://example.org/"},Array,String
+ });
+ const result=fn();
+ assert.equal(result.text,"OK");
+ assert.equal(result.title,"Short page");
+ assert.equal(result.bodyExists,true);
+ assert.equal(result.bodyTextLength,0);
+ assert.equal(result.bodyTextContentLength,4);
+});
+
+test("browser page read exposes bounded diagnostics instead of requiring 30 characters",()=>{
+ const read=extractFunction("readActiveBrowserPage",true);
+ assert.match(read,/browserPageReadInPage\\.toString\\(\\)/);
+ assert.match(read,/BROWSER_PAGE_TEXT_EMPTY/);
+ assert.match(read,/browser_page_read_empty/);
+ assert.match(read,/deadline=startedAt\\+5000/);
+ assert.doesNotMatch(read,/length>30|length<=30|10 секунд/);
+});
+
+test("wait_browser_page polls DOM directly and does not recursively call read_browser_page",()=>{
+ const wait=extractFunction("waitBrowserPage",true);
+ assert.match(wait,/browserPageReadInPage\\.toString\\(\\)/);
+ assert.match(wait,/pageReady:false/);
+ assert.match(wait,/browser_page_wait_empty/);
+ assert.doesNotMatch(wait,/readActiveBrowserPage\\(/);
+});
+
+test("terminal DNS failures stop immediately and repeated empty-page reads stop after one wait",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("registerToolFailure")+")",{
+  String,Number,Map,addDiagnosticLog:()=>{}
+ });
+ const state=()=>({repeatedFailures:new Map(),failuresByTool:new Map(),failuresByCode:new Map(),totalToolFailures:0,lastFailureKey:null,consecutiveFailureCount:0,stopReason:""});
+ const dns=state();
+ fn(dns,"open_website","DNS_RESOLUTION_FAILED");
+ assert.match(dns.stopReason,/терминальной ошибкой/);
+ const page=state();
+ fn(page,"read_browser_page","BROWSER_PAGE_TEXT_EMPTY");
+ assert.equal(page.stopReason,"");
+ fn(page,"wait_browser_page","OK");
+ const result=fn(page,"read_browser_page","BROWSER_PAGE_TEXT_EMPTY");
+ assert.equal(result.sameFailureCount,2);
+ assert.match(page.stopReason,/повторное чтение/);
+});
+
+test("Edge protocol limits empty page recovery to one wait attempt",()=>{
+ const normalize=vm.runInNewContext("("+extractFunction("normalizeTranscript")+")",{Array,String});
+ const result=normalize([{role:"system",content:"Base instructions"}]);
+ assert.match(result[0].content,/BROWSER_PAGE_TEXT_EMPTY/);
+ assert.match(result[0].content,/не более одного раза/);
+ assert.match(result[0].content,/pageReady=false/);
+});
