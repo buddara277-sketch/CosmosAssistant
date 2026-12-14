@@ -121,7 +121,7 @@ test("tool-only oversized transcript tail preserves the latest user request and 
     messages.push({role:"tool",tool_call_id:id,content:"snapshot "+i+" "+ "x".repeat(2400)});
   }
   const result=compact(messages);
-  assert.deepEqual(result.map(message=>message.role),["system","user"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.map(message=>message.role))),["system","user"]);
   assert.equal(result[1].content,"latest VK task");
   assert.equal(result.some(message=>message.role==="tool"||message.role==="function"),false);
   assert.equal(result.some(message=>message.role==="assistant"&&message.tool_calls),false);
@@ -137,7 +137,7 @@ test("transcript compaction keeps complete assistant tool-call and result pairs 
     {role:"tool",tool_call_id:"c1",content:"snapshot result"}
   ];
   const result=compact(messages);
-  assert.deepEqual(result.map(message=>message.role),["system","user","assistant","tool"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.map(message=>message.role))),["system","user","assistant","tool"]);
   assert.equal(result[2].tool_calls[0].id,result[3].tool_call_id);
 });
 test("research transcript compaction never starts with orphan tool results",()=>{
