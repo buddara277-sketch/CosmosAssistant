@@ -130,10 +130,11 @@ test("Cosmos attach never launches a duplicate when the isolated profile has a l
 });
 
 test("Cosmos attach reports an owned launch PID when DevToolsActivePort never appears",async()=>{
- const fn=vm.runInNewContext("("+extractFunction("launchCosmosEdgeForAttach",true)+")",{
+ const sandbox={
   process:{platform:"win32"},path,addDiagnosticLog:(event,data)=>logs.push({event,data}),
-  activeEdgeUserDataDir:null,BROWSER_PROFILE_DIR:"C:\\Cosmos\\EdgeProfile"
- });
+  activeEdgeUserDataDir:"C:\\Cosmos\\EdgeProfile",BROWSER_PROFILE_DIR:"C:\\Cosmos\\EdgeProfile"
+ };
+ const fn=vm.runInNewContext("("+extractFunction("launchCosmosEdgeForAttach",true)+")",sandbox);
  const logs=[];
  let clock=0,launchCount=0,processChecks=0;
  await assert.rejects(fn({},{
