@@ -135,7 +135,7 @@ test("Cosmos attach reports an owned launch PID when DevToolsActivePort never ap
   activeEdgeUserDataDir:null,BROWSER_PROFILE_DIR:"C:\\Cosmos\\EdgeProfile"
  });
  const logs=[];
- let clock=0,launchCount=0;
+ let clock=0,launchCount=0,processChecks=0;
  await assert.rejects(fn({},{
   profileMode:"cosmos",platform:"win32",userDataDir:"C:\\Cosmos\\EdgeProfile",
   getRunningEdgeProcesses:()=>++processChecks===1?[]:[{ProcessId:9876,CommandLine:'msedge.exe --user-data-dir="C:\\Cosmos\\EdgeProfile"'}],
