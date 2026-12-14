@@ -26,17 +26,58 @@ function extractFunction(name,isAsync=false){
   }
   throw new Error("Unclosed function "+name);
 }
-test("DNS resolver calls the system resolver instead of recursing",async()=>{
+test("DNS resolver caches positive answers for 90 seconds",async()=>{
   const code=extractFunction("resolvePublicAddresses",true);
-  let calls=0;
-  const dns={
-    lookup:async(host,options)=>{calls++;assert.equal(host,"example.com");assert.equal(options.all,true);return [{address:"93.184.216.34",family:4}]},
-    resolve4:async()=>[],resolve6:async()=>[]
-  };
-  const fn=vm.runInNewContext("("+code+")",{dns,Promise,setTimeout});
-  const result=await fn("example.com");
+  let calls=0,clock=1000;
+  const cache=new Map();
+  const fn=vm.runInNewContext("("+code+")",{dns:{lookup:async(host,options)=>{calls++;assert.equal(host,"example.com");assert.equal(options.all,true);return [{address:"93.184.216.34",family:4}]}},dnsResolutionCache:cache,Promise,setTimeout,clearTimeout,Date});
+  const first=await fn("EXAMPLE.COM",{now:()=>clock,cache});
+  const second=await fn("example.com",{now:()=>clock+89999,cache});
   assert.equal(calls,1);
-  assert.deepEqual(JSON.parse(JSON.stringify(result)),[{address:"93.184.216.34",family:4}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(first)),[{address:"93.184.216.34",family:4}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(second)),[{address:"93.184.216.34",family:4}]);
+  clock+=90001;
+  await fn("example.com",{now:()=>clock,cache});
+  assert.equal(calls,2);
+});
+test("terminal DNS failures fail fast without A/AAAA fallback and are briefly cached",async()=>{
+  const code=extractFunction("resolvePublicAddresses",true);
+  let lookupCalls=0,clock=1000;
+  const cache=new Map();
+  const fn=vm.runInNewContext("("+code+")",{dns:{lookup:async()=>{lookupCalls++;throw Object.assign(new Error("not found"),{code:"ENOTFOUND"})}},dnsResolutionCache:cache,Promise,setTimeout,clearTimeout,Date});
+  await assert.rejects(fn("missing.example",{now:()=>clock,cache}),error=>error.code==="DNS_RESOLUTION_FAILED"&&error.details.nativeCode==="ENOTFOUND"&&error.details.attempts===1);
+  await assert.rejects(fn("missing.example",{now:()=>clock+1000,cache}),error=>error.details.cached===true);
+  assert.equal(lookupCalls,1);
+});
+test("only EAI_AGAIN receives one bounded retry",async()=>{
+  const code=extractFunction("resolvePublicAddresses",true);
+  let calls=0,sleeps=0;
+  const cache=new Map();
+  const fn=vm.runInNewContext("("+code+")",{dns:{lookup:async()=>{calls++;if(calls===1)throw Object.assign(new Error("temporary"),{code:"EAI_AGAIN"});return [{address:"93.184.216.34",family:4}]}},dnsResolutionCache:cache,Promise,setTimeout,clearTimeout,Date});
+  const result=await fn("retry.example",{cache,now:()=>1000,sleep:async ms=>{sleeps+=ms}});
+  assert.equal(calls,2);
+  assert.equal(sleeps,250);
+  assert.equal(result[0].address,"93.184.216.34");
+});
+test("DNS lookup has a five-second upper bound",async()=>{
+  const code=extractFunction("resolvePublicAddresses",true);
+  const cache=new Map();
+  const fn=vm.runInNewContext("("+code+")",{dns:{lookup:()=>new Promise(()=>{})},dnsResolutionCache:cache,Promise,setTimeout,clearTimeout,Date});
+  await assert.rejects(fn("slow.example",{cache,now:()=>1000}),error=>error.code==="DNS_RESOLUTION_FAILED"&&error.details.nativeCode==="DNS_LOOKUP_TIMEOUT");
+});
+test("Edge target enumeration adopts the initial about:blank page as active",()=>{
+  assert.match(source,/else if \(!activeBrowserTargetId && targets\.length\) \{\s*\/\/ Register the initial about:blank page as the active Cosmos tab\./);
+});
+test("openBrowserUrl reuses an about:blank Cosmos page and no longer requires a manual Edge launch",()=>{
+  const fn=extractFunction("openBrowserUrl",true);
+  assert.match(fn,/targets\.find\(t=>t\.url==="about:blank"\)\|\|targets\[0\]/);
+  assert.match(fn,/Bridge должен сначала подключиться или запустить профиль Cosmos/);
+  assert.doesNotMatch(fn,/Сначала открой Edge кнопкой Cosmos Assistant/);
+});
+test("current Edge site selection accepts the initial about:blank page",()=>{
+  const fn=extractFunction("activeSiteTarget",true);
+  assert.match(fn,/tabs\.find\(x=>x\.url==="about:blank"\)\|\|tabs\[0\]/);
+  assert.match(fn,/if\(t\.url!=="about:blank"\)validatePublicUrl/);
 });
 test("public page fetch uses the retrying DNS resolver",()=>{
   const i=source.indexOf("async function requestPublicPage");
@@ -69,6 +110,36 @@ test("Office PowerShell scripts are written with a UTF-8 BOM",()=>{
   assert.match(source,/writeFile\(sp,"\\uFEFF"\+script/);
 });
 
+test("tool-only oversized transcript tail preserves the latest user request and removes orphan tool pairs",()=>{
+  const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
+    normalizeTranscript:items=>items,MAX_TRANSCRIPT_CHARS:1000,MAX_TRANSCRIPT_MESSAGES:80,JSON,Set
+  });
+  const messages=[{role:"system",content:"system instructions"},{role:"user",content:"latest VK task"}];
+  for(let i=0;i<8;i++){
+    const id="call-"+i;
+    messages.push({role:"assistant",content:null,tool_calls:[{id,function:{name:"get_browser_snapshot",arguments:"{}"}}]});
+    messages.push({role:"tool",tool_call_id:id,content:"snapshot "+i+" "+ "x".repeat(2400)});
+  }
+  const result=compact(messages);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.map(message=>message.role))),["system","user"]);
+  assert.equal(result[1].content,"latest VK task");
+  assert.equal(result.some(message=>message.role==="tool"||message.role==="function"),false);
+  assert.equal(result.some(message=>message.role==="assistant"&&message.tool_calls),false);
+});
+test("transcript compaction keeps complete assistant tool-call and result pairs when they fit",()=>{
+  const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
+    normalizeTranscript:items=>items,MAX_TRANSCRIPT_CHARS:20000,MAX_TRANSCRIPT_MESSAGES:80,JSON,Set
+  });
+  const messages=[
+    {role:"system",content:"system"},
+    {role:"user",content:"latest request"},
+    {role:"assistant",content:null,tool_calls:[{id:"c1",function:{name:"get_browser_snapshot",arguments:"{}"}}]},
+    {role:"tool",tool_call_id:"c1",content:"snapshot result"}
+  ];
+  const result=compact(messages);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.map(message=>message.role))),["system","user","assistant","tool"]);
+  assert.equal(result[2].tool_calls[0].id,result[3].tool_call_id);
+});
 test("research transcript compaction never starts with orphan tool results",()=>{
   const compact=vm.runInNewContext("("+extractFunction("compactTranscript")+")",{
     normalizeTranscript:items=>items,
@@ -87,6 +158,133 @@ test("research transcript compaction never starts with orphan tool results",()=>
   assert.notEqual(result[1]?.role,"tool");
   assert.ok(result.length<=4);
 });
+test("Cosmos attach auto-launches a fresh isolated profile only when no process owns it",async()=>{
+ const fn=vm.runInNewContext("("+extractFunction("launchCosmosEdgeForAttach",true)+")",{
+  process:{platform:"win32"},path,
+  addDiagnosticLog:()=>{},activeEdgeUserDataDir:null,BROWSER_PROFILE_DIR:"C:\\Cosmos\\EdgeProfile"
+ });
+ const browser={id:"browser"};
+ let launchArgs=null,connectedEndpoint=null;
+ const result=await fn({connect:async()=>browser},{
+  profileMode:"cosmos",platform:"win32",userDataDir:"C:\\Cosmos\\EdgeProfile",
+  getRunningEdgeProcesses:()=>[],
+  findEdgeProcessesUsingProfile:()=>[],
+  edgeExecutable:"msedge.exe",
+  launchDetached:async(_exe,args)=>{launchArgs=args;return {pid:4321};},
+  readEdgeDevToolsEndpoint:async()=>({port:9333,wsEndpoint:"ws://127.0.0.1:9333/devtools/browser/test"}),
+  isLocalTcpPortListening:async port=>port===9333,
+  connect:async endpoint=>{connectedEndpoint=endpoint;return browser;},
+  timeoutMs:100,now:()=>0,sleep:async()=>{}
+ });
+ assert.equal(result.browser,browser);
+ assert.equal(result.endpoint.port,9333);
+ assert.equal(result.endpointSource,"cosmos-auto-attach");
+ assert.ok(launchArgs.includes("--remote-debugging-port=0"));
+ assert.ok(launchArgs.includes("--user-data-dir=C:\\Cosmos\\EdgeProfile"));
+ assert.equal(connectedEndpoint.port,9333);
+});
+
+test("Cosmos attach never launches a duplicate when the isolated profile has a live owner",async()=>{
+ const fn=vm.runInNewContext("("+extractFunction("launchCosmosEdgeForAttach",true)+")",{
+  process:{platform:"win32"},path,addDiagnosticLog:()=>{},activeEdgeUserDataDir:null,
+  BROWSER_PROFILE_DIR:"C:\\Cosmos\\EdgeProfile"
+ });
+ let launched=false;
+ await assert.rejects(fn({},{
+  profileMode:"cosmos",platform:"win32",userDataDir:"C:\\Cosmos\\EdgeProfile",
+  getRunningEdgeProcesses:()=>[{ProcessId:77}],
+  findEdgeProcessesUsingProfile:processes=>processes,
+  edgeExecutable:"msedge.exe",launchDetached:async()=>{launched=true;return {pid:1};},
+  timeoutMs:100
+ }),error=>error.code==="EDGE_COSMOS_PROFILE_IN_USE");
+ assert.equal(launched,false);
+});
+
+test("Cosmos attach reports an owned launch PID when DevToolsActivePort never appears",async()=>{
+ const sandbox={
+  process:{platform:"win32"},path,addDiagnosticLog:(event,data)=>logs.push({event,data}),
+  activeEdgeUserDataDir:"C:\\Cosmos\\EdgeProfile",BROWSER_PROFILE_DIR:"C:\\Cosmos\\EdgeProfile"
+ };
+ const fn=vm.runInNewContext("("+extractFunction("launchCosmosEdgeForAttach",true)+")",sandbox);
+ const logs=[];
+ let clock=0,launchCount=0,processChecks=0;
+ await assert.rejects(fn({},{
+  profileMode:"cosmos",platform:"win32",userDataDir:"C:\\Cosmos\\EdgeProfile",
+  getRunningEdgeProcesses:()=>++processChecks===1?[]:[{ProcessId:9876,CommandLine:'msedge.exe --user-data-dir="C:\\Cosmos\\EdgeProfile"'}],
+  findEdgeProcessesUsingProfile:processes=>processes,
+  edgeExecutable:"msedge.exe",launchDetached:async()=>{launchCount++;return {pid:9876};},
+  killProcessTree:async pid=>{assert.equal(pid,9876);return true;},
+  readEdgeDevToolsEndpoint:async()=>{const e=new Error("ENOENT");e.code="ENOENT";throw e;},
+  isLocalTcpPortListening:async()=>false,
+  timeoutMs:500,now:()=>clock,sleep:async ms=>{clock+=ms;},
+  dispatcherFactory:()=>({})
+ }),error=>{
+  assert.equal(error.code,"EDGE_LAUNCH_ENDPOINT_TIMEOUT");
+  assert.equal(error.details.launchPid,9876);
+  assert.equal(error.details.processTerminated,true);
+  assert.equal(sandbox.activeEdgeUserDataDir,null);
+  assert.match(error.message,/PID 9876/);
+  assert.match(error.message,/состояние профиля очищено/);
+  return true;
+ });
+ assert.equal(launchCount,1);
+ const failure=logs.find(item=>item.event==="edge_launch_cdp_failed");
+ assert.equal(failure.data.launchPid,9876);
+ assert.equal(failure.data.code,"EDGE_LAUNCH_ENDPOINT_TIMEOUT");
+});
+
+test("a restarted Bridge reattaches to the persisted Cosmos Edge endpoint instead of launching another browser",async()=>{
+ const helper=extractFunction("connectToExistingEdgeProfile",true);
+ const getContext=extractFunction("getPuppeteerContext",true);
+ const calls={read:[],connect:[],launch:0,logs:[]};
+ const browser={browserContexts:()=>[{}],on:()=>{}};
+ const puppeteer={connect:async options=>{calls.connect.push(options);return browser;}};
+ const context={
+  path,Set,Map,WeakMap,Promise,Error,String,Number,Date,
+  puppeteerBrowser:null,puppeteerContext:null,puppeteerConnectPromise:null,
+  activeEdgeUserDataDir:null,activeBrowserTargetId:null,
+  puppeteerPageById:new Map(),puppeteerSessions:new WeakMap(),
+  browserProfileSelection:{mode:"cosmos"},EDGE_USER_DATA_DIR:"C:\\Edge\\Default",
+  loadPuppeteerCore:async()=>puppeteer,
+  currentEdgeLaunchConfig:()=>({userDataDir:"C:\\Cosmos\\EdgeProfile"}),
+  readEdgeDevToolsEndpoint:async dir=>{calls.read.push(dir);return {port:9444,wsEndpoint:"ws://127.0.0.1:9444/devtools/browser/persisted",filePath:dir+"\\DevToolsActivePort"};},
+  isLocalTcpPortListening:async port=>port===9444,
+  addDiagnosticLog:(event,data)=>calls.logs.push({event,data}),
+  launchCosmosEdgeForAttach:async()=>{calls.launch++;throw new Error("must not launch");}
+ };
+ const fn=vm.runInNewContext("(async()=>{const connectToExistingEdgeProfile=("+helper+");const getPuppeteerContext=("+getContext+");return await getPuppeteerContext();})()",context);
+ const result=await fn;
+ assert.ok(result);
+ assert.deepEqual(calls.read,["C:\\Cosmos\\EdgeProfile"]);
+ assert.equal(calls.connect.length,1);
+ assert.equal(calls.connect[0].browserWSEndpoint,"ws://127.0.0.1:9444/devtools/browser/persisted");
+ assert.equal(calls.launch,0);
+ assert.ok(calls.logs.some(item=>item.event==="edge_puppeteer_connected"&&item.data.endpointSource==="selected-profile"));
+});
+
+test("Cosmos auto-attach is disabled for a selected personal Edge profile",async()=>{
+ const fn=vm.runInNewContext("("+extractFunction("launchCosmosEdgeForAttach",true)+")",{
+  process:{platform:"win32"},path,addDiagnosticLog:()=>{},activeEdgeUserDataDir:null,
+  BROWSER_PROFILE_DIR:"C:\\Cosmos\\EdgeProfile"
+ });
+ const result=await fn({}, {profileMode:"user"});
+ assert.equal(result,null);
+});
+
+test("getPuppeteerContext invokes the isolated auto-launch fallback only in Cosmos mode",()=>{
+ const block=extractFunction("getPuppeteerContext",true);
+ assert.match(block,/if \(!browser && browserProfileSelection\.mode === "cosmos"\)/);
+ assert.match(block,/launchCosmosEdgeForAttach\(puppeteer\)/);
+ assert.match(source,/--remote-debugging-port=0/);
+});
+
+test("Edge profile messaging distinguishes isolated Cosmos mode from personal tabs",()=>{
+ assert.match(source,/Переключение на Cosmos не даёт доступа к личным вкладкам/);
+ assert.doesNotMatch(source,/обычные окна Edge должны быть закрыты/i);
+ assert.doesNotMatch(source,/Порт 9222 не слушается/);
+ assert.match(source,/edge:\/\/inspect/);
+});
+
 test("Edge profile detection finds an already-running default profile and ignores child processes",()=>{
  const normalize=vm.runInNewContext("("+extractFunction("normalizeEdgeProfilePath")+")",{path});
  const find=vm.runInNewContext("("+extractFunction("findEdgeProcessesUsingProfile")+")",{
@@ -112,7 +310,8 @@ test("Edge launch refuses to create a recovery window when the selected profile 
  assert.match(block,/EDGE_PROFILE_IN_USE_WITHOUT_CDP/);
  assert.match(block,/duplicateLaunchPrevented:\s*true/);
  assert.ok(block.indexOf("EDGE_PROFILE_IN_USE_WITHOUT_CDP")<block.indexOf("const edge = findEdgeExecutable()"));
- assert.match(block,/Закрой все окна Edge обычным способом/);
+ assert.doesNotMatch(block,/Закрой все окна Edge обычным способом/);
+ assert.match(block,/Bridge не будет закрывать обычные окна Edge/);
 });
 
 test("browser navigation delegates DOM readiness to Puppeteer",()=>{
@@ -162,7 +361,8 @@ test("DevToolsActivePort accepts Edge's actual local port and validates the WebS
  await assert.rejects(()=>fn("C:/Edge",invalid),error=>error.code==="EDGE_DEVTOOLS_ENDPOINT_INVALID");
 });
 test("Puppeteer attaches through the DevToolsActivePort WebSocket and never closes the user browser",()=>{
- assert.match(source,/puppeteer\.connect\(\{[\s\S]*?browserWSEndpoint: candidateEndpoint\.wsEndpoint/);
+ assert.match(source,/async function connectToExistingEdgeProfile/);
+ assert.match(source,/browserWSEndpoint: endpoint\.wsEndpoint/);
  assert.match(source,/browser\.browserContexts\(\)/);
  assert.match(source,/browser\.disconnect\(\)/);
  assert.doesNotMatch(source,/browser\.close\(/);
@@ -208,8 +408,72 @@ test("working folders include Desktop Ai and validate saved output",()=>{
   assert.ok(source.includes("verification?.verified!==true"));
   assert.ok(source.includes("Number(result.sheets)!==normalized.length"));
 });
+test("diagnostic redaction preserves interactive accessible names and hides text-entry values",()=>{
+  const fn=vm.runInNewContext("("+extractFunction("safeLogValue")+")",{String,URL});
+  const result=fn({
+    elements:[
+      {tag:"button",text:"Найти"},
+      {tag:"input",type:"search",text:"Поиск",value:"Кукушка Кино"},
+      {tag:"div",text:"private page body"}
+    ],
+    text:"private page body"
+  });
+  assert.equal(result.elements[0].text,"Найти");
+  assert.equal(result.elements[1].text,"Поиск");
+  assert.equal(result.elements[1].value,"[скрыто]");
+  assert.match(result.elements[2].text,/содержимое скрыто/);
+  assert.match(result.text,/содержимое скрыто/);
+});
+test("browser snapshot exposes accessible names but never returns text-entry values",async()=>{
+  const code=extractFunction("getBrowserSnapshot",true);
+  const root={nodeType:1,tagName:"HTML",id:"",children:[],parentElement:null};
+  const makeElement=(tag,attrs,props)=>{
+    const element={nodeType:1,tagName:tag.toUpperCase(),id:attrs.id||"",children:[],parentElement:root,labels:[],disabled:false,readOnly:false,isContentEditable:false,...props};
+    element.getAttribute=name=>Object.prototype.hasOwnProperty.call(attrs,name)?attrs[name]:null;
+    element.getBoundingClientRect=()=>({x:10,y:20,width:80,height:30,left:10,top:20,right:90,bottom:50});
+    return element;
+  };
+  const button=makeElement("button",{}, {innerText:"Найти",textContent:"Найти",value:"",type:"button"});
+  const search=makeElement("input",{type:"search",placeholder:"Поиск"}, {innerText:"",textContent:"",value:"Кукушка Кино",type:"search"});
+  root.children=[button,search];
+  const document={documentElement:root,querySelectorAll:()=>[button,search],getElementById:()=>null};
+  const browserSnapshots=new Map();
+  const fn=vm.runInNewContext("("+code+")",{
+    activeSiteTarget:async()=>({id:"tab-1",url:"https://vk.ru/audios"}),
+    edgeEvaluate:async(_target,expression)=>vm.runInNewContext(expression,{
+      document,getComputedStyle:()=>({display:"block",visibility:"visible",opacity:"1"}),
+      CSS:{escape:value=>value},innerWidth:1280,innerHeight:800,Array,Set,String,Math,Number
+    }),
+    browserSnapshots,crypto:{randomUUID:()=>"snapshot-1"},Date,Promise,Array,Set,String,Math,Number
+  });
+  const snapshot=await fn("current");
+  assert.equal(snapshot.elements[0].text,"Найти");
+  assert.equal(snapshot.elements[1].text,"Поиск");
+  assert.equal(snapshot.elements[1].value,null);
+  assert.notEqual(snapshot.elements[1].text,"Кукушка Кино");
+});
+test("text element match failure is typed and returns actionable fresh snapshot refs",async()=>{
+  const code=extractFunction("clickBrowserElement",true);
+  const attach=extractFunction("attachFreshSnapshot",true);
+  const fresh={snapshotId:"fresh-snapshot",url:"https://vk.ru/audios",elements:[
+    {ref:"e3",tag:"button",role:"",text:"Найти",ariaLabel:"",title:"",placeholder:"",disabled:false}
+  ]};
+  const attachFn=vm.runInNewContext("("+attach+")",{getBrowserSnapshot:async()=>fresh,Array,String});
+  const fn=vm.runInNewContext("("+code+")",{
+    activeSiteTarget:async()=>({id:"tab-1",url:"https://vk.ru/audios"}),
+    edgeEvaluate:async()=>({ok:false,error:"Не найден элемент. Видимые доступные элементы: []"}),
+    attachFreshSnapshot:attachFn,process:{env:{}},String,Error,JSON
+  });
+  await assert.rejects(fn("current","Найти",false),error=>{
+    assert.equal(error.code,"ELEMENT_MATCH_FAILED");
+    assert.equal(error.details.snapshotId,"fresh-snapshot");
+    assert.equal(error.details.availableElements[0].ref,"e3");
+    assert.match(error.message,/"ref":"e3"/);
+    return true;
+  });
+});
 test("expired and missing browser refs trigger a fresh snapshot",()=>{
-  assert.match(source,/\["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED","OVERLAY_STILL_PRESENT"\]\.includes\(error\.code\)/);
+  assert.match(source,/\["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","ELEMENT_MATCH_FAILED","STALE_REF","CLICK_BLOCKED","OVERLAY_STILL_PRESENT"\]\.includes\(error\.code\)/);
   assert.ok(source.includes("totalElements: fresh.elements.length"));
 });
 
@@ -245,13 +509,18 @@ test("confirmed actions are recorded and repeated confirmed failures stop",()=>{
   assert.match(failed.stopReason,/три раза подряд/);
 });
 
-test("Edge timeout recovery inspects open tabs without replaying the command",async()=>{
+test("Edge timeout recovery uses the actual DevToolsActivePort instead of hardcoded 9222",async()=>{
   const code=extractFunction("getEdgeRecoveryContext",true);
   const fn=vm.runInNewContext("("+code+")",{
-    URL,AbortSignal:{timeout:ms=>({timeout:ms})},activeBrowserTargetId:"tab-1",puppeteerBrowser:null,puppeteerContext:null
+    URL,AbortSignal:{timeout:ms=>({timeout:ms})},path,activeBrowserTargetId:"tab-1",
+    puppeteerBrowser:null,puppeteerContext:null,activeEdgeUserDataDir:null,
+    browserProfileSelection:{mode:"user"},EDGE_USER_DATA_DIR:"C:/Cosmos/Edge",
+    currentEdgeLaunchConfig:()=>({userDataDir:"C:/Users/User1/AppData/Local/Microsoft/Edge/User Data"}),
+    readEdgeDevToolsEndpoint:async()=>({port:9333,filePath:"C:/Users/User1/AppData/Local/Microsoft/Edge/User Data/DevToolsActivePort"}),
+    isLocalTcpPortListening:async port=>port===9333
   });
   const result=await fn("tab-1",async(url,options)=>{
-    assert.equal(url,"http://127.0.0.1:9222/json/list");
+    assert.equal(url,"http://127.0.0.1:9333/json/list");
     assert.equal(options.signal.timeout,3000);
     return {ok:true,json:async()=>[
       {id:"tab-1",type:"page",title:"VK",url:"https://vk.com/audio?token=private#player"},
@@ -271,13 +540,19 @@ test("Edge timeout recovery inspects open tabs without replaying the command",as
 test("Edge timeout recovery reports an unavailable CDP endpoint safely",async()=>{
   const code=extractFunction("getEdgeRecoveryContext",true);
   const fn=vm.runInNewContext("("+code+")",{
-    URL,AbortSignal:{timeout:()=>({})},activeBrowserTargetId:null,puppeteerBrowser:null,puppeteerContext:null
+    URL,AbortSignal:{timeout:()=>({})},path,activeBrowserTargetId:null,puppeteerBrowser:null,puppeteerContext:null,
+    activeEdgeUserDataDir:null,browserProfileSelection:{mode:"user"},EDGE_USER_DATA_DIR:"C:/Cosmos/Edge",
+    currentEdgeLaunchConfig:()=>({userDataDir:"C:/Edge/User Data"}),
+    readEdgeDevToolsEndpoint:async()=>({port:9333,filePath:"C:/Edge User Data/DevToolsActivePort"}),
+    isLocalTcpPortListening:async port=>port===9333?false:true
   });
-  const result=await fn("missing",async()=>{throw new Error("connection refused")});
+  let fetchCalled=false;
+  const result=await fn("missing",async()=>{fetchCalled=true;throw new Error("fetch must not run when CDP port is closed")});
   assert.equal(result.cdpReachable,false);
   assert.equal(result.targetStillOpen,false);
   assert.deepEqual(JSON.parse(JSON.stringify(result.tabs)),[]);
-  assert.match(result.error,/connection refused/);
+  assert.match(result.error,/CDP port 9333.*not listening/);
+  assert.equal(fetchCalled,false);
 });
 
 
@@ -573,9 +848,154 @@ test("GigaChat image download refreshes an expired bearer token once after HTTP 
  assert.match(source,/gigachat_token_refresh/);
 });
 
+test("model transport failure skips a second finalization request",()=>{
+ const start=source.indexOf("async function runAssistantTurn(");
+ const end=source.indexOf("\nconst server",start+1);
+ const turn=source.slice(start,end);
+ assert.match(turn,/state\.modelRequestFailed = true/);
+ assert.match(turn,/if\(state\.modelRequestFailed\)/);
+ assert.match(turn,/Повторный запрос для генерации отчёта не отправлялся/);
+ assert.ok(turn.indexOf("if(state.modelRequestFailed)")<turn.indexOf("const finalTranscript = compactTranscript"));
+});
+
+test("GigaChat provider retries only transient connection failures",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("isRetryableProviderConnectionError")+")",{
+  getErrorCauseChain:error=>({nativeCode:error.nativeCode||error.code||error.cause?.code||null})
+ });
+ assert.equal(fn({nativeCode:"UND_ERR_CONNECT_TIMEOUT"}),true);
+ assert.equal(fn({code:"UND_ERR_SOCKET"}),true);
+ assert.equal(fn({code:"ETIMEDOUT"}),true);
+ assert.equal(fn({code:"ECONNRESET"}),true);
+ assert.equal(fn({code:"ECONNREFUSED"}),false);
+ assert.equal(fn({code:"ENOTFOUND"}),false);
+ assert.equal(fn({code:"EAI_AGAIN"}),false);
+ const request=source.slice(source.indexOf("async function requestProvider"),source.indexOf("function normalizeTranscript"));
+ assert.match(request,/fetchWithNetworkRetry\(/);
+ assert.doesNotMatch(request,/networkAttempt/);
+ assert.match(source,/new Agent\(\{ connect: \{ timeout: 30_000 \} \}\)/);
+ assert.match(source,/waitMs = 2500/);
+});
+
+test("fetchWithNetworkRetry retries a connect timeout once with the Undici dispatcher",async()=>{
+ const logs=[],waits=[],calls=[];
+ const fn=vm.runInNewContext("("+extractFunction("fetchWithNetworkRetry",true)+")",{
+  getErrorCauseChain:error=>({nativeCode:error.cause?.code||error.code||null,chain:[]}),
+  isRetryableProviderConnectionError:error=>["UND_ERR_CONNECT_TIMEOUT","UND_ERR_SOCKET","ECONNRESET","ETIMEDOUT"].includes(error.cause?.code||error.code),
+  addDiagnosticLog:(event,data)=>logs.push({event,data}),
+  modelConfig:{provider:"gigachat",model:"GigaChat-3-Ultra"}
+ });
+ const dispatcher={id:"test-agent"};
+ let attempts=0;
+ const response={ok:true,status:200};
+ const result=await fn("https://api.giga.chat/chat/completions",{method:"POST"},1,async(url,options)=>{
+  calls.push({url,options});
+  attempts++;
+  if(attempts===1)throw Object.assign(new TypeError("fetch failed"),{cause:{code:"UND_ERR_CONNECT_TIMEOUT"}});
+  return response;
+ },()=>dispatcher,async ms=>waits.push(ms));
+ assert.equal(result,response);
+ assert.equal(attempts,2);
+ assert.equal(calls[0].options.dispatcher,dispatcher);
+ assert.equal(calls[1].options.dispatcher,dispatcher);
+ assert.deepEqual(waits,[2500]);
+ assert.equal(logs.length,1);
+ assert.equal(logs[0].event,"provider_network_retry");
+ assert.equal(logs[0].data.maxAttempts,2);
+});
+
+test("provider Undici Agent is a module-scoped singleton",()=>{
+ let creations=0;
+ const fn=vm.runInNewContext("(()=>{let providerFetchDispatcher=null;"+extractFunction("getProviderFetchDispatcher")+";return getProviderFetchDispatcher;})()",{
+  require:name=>{assert.equal(name,"undici");return {Agent:class{constructor(options){creations++;this.options=options;}}};}
+ });
+ const first=fn(),second=fn();
+ assert.equal(first,second);
+ assert.equal(creations,1);
+ assert.deepEqual(JSON.parse(JSON.stringify(first.options)),{connect:{timeout:30000}});
+});
+
+test("requestProvider rejects GigaChat functions with a system-only transcript before authorization or fetch",async()=>{
+  let authorizationCalls=0,fetchCalls=0;
+  const logs=[];
+  const requestFn=extractFunction("requestProvider",true);
+  const fn=vm.runInNewContext("("+requestFn+")",{
+    modelConfig:{provider:"gigachat",model:"GigaChat-3-Ultra"},
+    normalizeGigaChatTranscript:messages=>messages,
+    addDiagnosticLog:(event,data)=>logs.push({event,data}),
+    providerAuthorization:async()=>{authorizationCalls++;return "token";},
+    fetch:async()=>{fetchCalls++;throw new Error("must not fetch");},
+    String,Error
+  });
+  await assert.rejects(fn([{role:"system",content:"system only"}],true),error=>{
+    assert.equal(error.code,"GIGACHAT_TRANSCRIPT_MISSING_USER_OR_FUNCTION");
+    assert.match(error.message,/последний запрос пользователя/);
+    return true;
+  });
+  assert.equal(authorizationCalls,0);
+  assert.equal(fetchCalls,0);
+  assert.equal(logs[0].event,"provider_request_rejected");
+  assert.equal(logs[0].data.messageRoles[0],"system");
+});
+test("requestProvider composes HTTP 401 refresh with a subsequent network retry",async()=>{
+ const logs=[],calls=[];
+ let authCalls=0,fetchCalls=0;
+ const response=(status,body)=>({
+  status,ok:status>=200&&status<300,text:async()=>JSON.stringify(body),
+  headers:{get:()=>null}
+ });
+ const context={
+  modelConfig:{provider:"gigachat",model:"GigaChat-3-Ultra"},
+  providerAuthorization:async()=>++authCalls===1?"initial-token":"refreshed-token",
+  providerUrl:()=>"https://api.giga.chat/chat/completions",
+  normalizeGigaChatTranscript:messages=>messages,
+  summarizeProviderRequest:()=>({messageCount:1}),
+  LOCAL_FUNCTIONS:[],AbortSignal,Buffer,Date,JSON,String,Number,Promise,
+  gigaAccessToken:"cached",gigaAccessTokenExpiresAt:999999,
+  getErrorCauseChain:error=>({nativeCode:error.cause?.code||error.code||null,chain:[]}),
+  isRetryableProviderConnectionError:error=>["UND_ERR_CONNECT_TIMEOUT","UND_ERR_SOCKET","ECONNRESET","ETIMEDOUT"].includes(error.cause?.code||error.code),
+  getProviderFetchDispatcher:()=>({id:"shared-agent"}),
+  setTimeout:fn=>{fn();return 0;},
+  addDiagnosticLog:(event,data)=>logs.push({event,data}),
+  imageResponseErrorDetails:()=>({message:"provider error"}),
+  parseImageGenerationFailure:()=>null
+ };
+ const fetchImpl=async(url,options)=>{
+  calls.push({url,authorization:options.headers.Authorization});
+  fetchCalls++;
+  if(fetchCalls===1)return response(401,{error:{message:"expired"}});
+  if(fetchCalls===2)throw Object.assign(new TypeError("fetch failed"),{cause:{code:"UND_ERR_CONNECT_TIMEOUT"}});
+  return response(200,{model:"GigaChat-3-Ultra",choices:[{message:{content:"ok"}}],usage:{prompt_tokens:12,completion_tokens:3,total_tokens:15}});
+ };
+ const fetchFn=extractFunction("fetchWithNetworkRetry",true);
+ const requestFn=extractFunction("requestProvider",true);
+ const run=vm.runInNewContext("(async()=>{const fetchWithNetworkRetry=("+fetchFn+");const requestProvider=("+requestFn+");return await requestProvider([{role:'user',content:'test'}],false);})()",{...context,fetch:fetchImpl});
+ const result=await run;
+ assert.equal(result.choices[0].message.content,"ok");
+ assert.equal(authCalls,2);
+ assert.equal(fetchCalls,3);
+ assert.equal(calls[0].authorization,"initial-token");
+ assert.equal(calls[1].authorization,"Bearer refreshed-token");
+ assert.equal(calls[2].authorization,"Bearer refreshed-token");
+ assert.ok(logs.some(item=>item.event==="gigachat_token_refresh"));
+ assert.equal(logs.filter(item=>item.event==="provider_network_retry").length,1);
+});
+
+test("fetchWithNetworkRetry does not retry non-connection errors",async()=>{
+ let attempts=0;
+ const fn=vm.runInNewContext("("+extractFunction("fetchWithNetworkRetry",true)+")",{
+  getErrorCauseChain:error=>({nativeCode:error.code||null,chain:[]}),
+  isRetryableProviderConnectionError:error=>error.code==="UND_ERR_CONNECT_TIMEOUT",
+  addDiagnosticLog:()=>{},
+  modelConfig:{provider:"gigachat",model:"test"}
+ });
+ await assert.rejects(fn("https://api.giga.chat",{method:"POST"},1,async()=>{attempts++;throw Object.assign(new Error("bad request"),{code:"ERR_INVALID_ARG_TYPE"});},()=>({}),async()=>{}),/bad request/);
+ assert.equal(attempts,1);
+});
+
 test("network failures have stable DNS, timeout, connection and HTTP classifications",()=>{
  const fn=vm.runInNewContext("("+extractFunction("classifyNetworkFailure")+")");
  assert.equal(fn({code:"ENOTFOUND",message:"dns"}).code,"DNS_RESOLUTION_FAILED");
+ assert.equal(fn({code:"DNS_RESOLUTION_FAILED",details:{nativeCode:"ENOTFOUND"},message:"dns"}).nativeCode,"ENOTFOUND");
  assert.equal(fn({code:"DNS_RESOLUTION_FAILED",message:"dns retries exhausted"}).code,"DNS_RESOLUTION_FAILED");
  assert.equal(fn({message:"fetch failed",cause:{code:"EAI_AGAIN"}}).code,"DNS_RESOLUTION_FAILED");
  assert.equal(fn({code:"ETIMEDOUT",message:"timeout"}).code,"NETWORK_TIMEOUT");
@@ -736,6 +1156,9 @@ test("Edge launch records process startup and CDP failure diagnostics",()=>{
   const open=extractFunction("openBrowserSite",true);
   assert.match(open,/edge_launch_requested/);
   assert.match(open,/edge_launch_cdp_ready/);
+  assert.match(open,/--remote-debugging-port=0/);
+  assert.match(open,/debuggingPort: 0/);
+  assert.doesNotMatch(open,/9222/);
   assert.match(open,/edge_launch_cdp_failed/);
   assert.match(open,/getEdgeRecoveryContext\(null\)/);
 });
@@ -746,6 +1169,20 @@ test("CDP diagnostics preserve nested native errors such as ECONNREFUSED",()=>{
   assert.equal(result.chain.length,2);
   assert.match(source,/wrapped/);
   assert.match(source,/errorChain: causeInfo\.chain/);
+});
+test("current request scope prevents replaying unrelated historical tasks",()=>{
+ assert.match(html,/последняя реплика пользователя в текущем запросе определяет единственное поручение/);
+ assert.match(html,/не возобновляй, не повторяй и не выполняй старые поручения/);
+ assert.match(html,/Отчёт, список действий, файлы и изображения учитывай только из текущего запроса/);
+ assert.match(html,/\.slice\(-12\)/);
+ assert.match(html,/x\.dataset\.generatedImageSources&&\/сохранить\|сохрани\|переместить\|скопировать\/i/);
+ assert.doesNotMatch(html,/x\.dataset\.functionsStateId\?\{functions_state_id/);
+});
+
+test("assistant prompt forbids closing ordinary Edge windows to recover CDP",()=>{
+ const ui=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
+ assert.match(ui,/Никогда не советуй закрывать обычные окна Edge/);
+ assert.match(ui,/включить remote debugging в текущем экземпляре/);
 });
 test("assistant prompt forbids invented directory results and distinguishes provider text2image",()=>{
   const ui=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
@@ -771,8 +1208,12 @@ test("Edge recovery reuses the latest persistent profile to preserve authenticat
   assert.match(open,/launchAttempt\(\{ userDataDir: recoveryDir, profileDirectory: null \}, 2, true\)/);
   assert.doesNotMatch(open,/Recovery-.*Date\.now|crypto\.randomBytes/);
   assert.match(open,/ровно одна повторная попытка/i);
-  assert.doesNotMatch(open,/taskkill|process\.kill|Stop-Process/i);
-  assert.match(open,/обычное ручное открытие сайта не восстанавливает CDP/i);
+  assert.match(open,/--remote-debugging-port=0/);
+  const attach=extractFunction("launchCosmosEdgeForAttach",true);
+  assert.match(attach,/taskkill\.exe/);
+  assert.match(attach,/isOurProfileProcess/);
+  assert.match(attach,/activeEdgeUserDataDir = null/);
+  assert.match(open,/включать её вручную через edge:\/\/inspect не требуется/i);
 });
 test("waitForNewBrowserTarget does not disguise a dead CDP connection as navigation timeout",()=>{
   const wait=extractFunction("waitForNewBrowserTarget",true);
@@ -916,6 +1357,56 @@ test("natural image-edit requests with an existing chat image route to image edi
  assert.match(source,/поуютнее\|уютнее\|красивее\|лежак\|шезлонг/);
  assert.match(source,/api\.openai\.com\/v1\/images\/edits/);
 });
+test("journal token totals remain numeric when sensitive diagnostic fields are masked",()=>{
+ const match=html.match(/function summarizeJournalUsage\(entries\)\s*\{[\s\S]*?\n\}/);
+ assert.ok(match,"journal usage summary helper exists");
+ const fn=vm.runInNewContext("("+match[0]+")");
+ const result=fn([
+  {type:"model_final_usage",promptTokens:"[скрыто]",completionTokens:"[скрыто]",totalTokens:"[скрыто]",usage:{prompt_tokens:120,completion_tokens:30,total_tokens:150}},
+  {type:"model_usage",promptTokens:10,completionTokens:5,totalTokens:15},
+  {type:"diagnostic",promptTokens:999,completionTokens:999,totalTokens:1998}
+ ]);
+ assert.deepEqual(JSON.parse(JSON.stringify(result)),{prompt:130,completion:35,total:165});
+ assert.equal(typeof result.prompt,"number");
+ assert.equal(typeof result.completion,"number");
+ assert.equal(typeof result.total,"number");
+});
+
+test("GigaChat image-edit requests without a separate OpenAI key fail with an explicit instruction",()=>{
+ const start=source.indexOf('if (req.method === "POST" && url.pathname === "/api/assistant/vision")');
+ assert.notEqual(start,-1);
+ const route=source.slice(start,start+5200);
+ assert.match(route,/if \(editIntent && imageOnly\)/);
+ assert.match(route,/if \(!imageEditApiKey\) return send\(res, 400/);
+ assert.match(route,/отдельный OpenAI API key/);
+ assert.match(route,/Анализ и сравнение фото по-прежнему выполняются через GigaChat/);
+ assert.match(route,/api\.openai\.com\/v1\/images\/edits/);
+});
+
+test("control_browser_media succeeds only with verified playback or pause state",async()=>{
+ const fn=vm.runInNewContext("("+extractFunction("controlBrowserMedia",true)+")",{
+  activeSiteTarget:async()=>({id:"vk-tab",url:"https://vk.com/music"}),
+  edgeEvaluate:async(_target,expression)=>vm.runInNewContext(expression,{
+   document:{querySelectorAll:selector=>selector==="audio,video"?[media]:[]},
+   getComputedStyle:()=>({visibility:"visible",display:"block"}),
+   setTimeout,Promise,URL,Number,String,media
+  })
+ });
+ const media={
+  paused:true,ended:false,readyState:4,currentTime:0,duration:180,
+  currentSrc:"https://cdn.example.test/song.mp3",src:"",play:async function(){this.paused=false;this.currentTime=1;},
+  pause:function(){this.paused=true;}
+ };
+ const play=await fn("current","play");
+ assert.equal(play.ok,true);
+ assert.equal(play.verified,true);
+ assert.equal(play.paused,false);
+ const pause=await fn("current","pause");
+ assert.equal(pause.ok,true);
+ assert.equal(pause.verified,true);
+ assert.equal(pause.paused,true);
+});
+
 test("image edit provider failures preserve stage, HTTP status, request ID and error code",()=>{
  assert.match(source,/image_edit_request_started/);
  assert.match(source,/stage:"request"/);
@@ -1023,24 +1514,332 @@ test("browser driver uses Puppeteer for Edge attachment, page navigation and eva
  assert.match(command,/page\.createCDPSession\(\)/);
  assert.doesNotMatch(command,/new WebSocket/);
  assert.match(wait,/page\.waitForFunction\(\(\) => document\.readyState/);
- assert.match(source,/puppeteer\.connect\(\{[\s\S]*?browserWSEndpoint: candidateEndpoint\.wsEndpoint/);
+ assert.match(source,/async function connectToExistingEdgeProfile/);
+ assert.match(source,/browserWSEndpoint: endpoint\.wsEndpoint/);
  assert.match(source,/page\.goto\(targetUrl, \{ waitUntil: "domcontentloaded"/);
  assert.match(source,/context\.newPage\(\)/);
  assert.match(source,/bringToFront\(\)/);
 });
 
-test("Edge CDP attach checks the selected profile first and only uses the live personal Edge fallback in Cosmos mode",()=>{
+test("Edge CDP attach keeps Cosmos mode isolated from the personal Edge profile",()=>{
  const block=extractFunction("getPuppeteerContext",true);
  assert.match(block,/activeEdgeUserDataDir/);
  assert.match(block,/launchConfig\.userDataDir/);
  assert.match(block,/browserProfileSelection\.mode === "cosmos"/);
- assert.match(block,/isLocalTcpPortListening\(candidateEndpoint\.port\)/);
- assert.match(block,/existing-user-edge-fallback/);
+ assert.ok(block.includes("connectToExistingEdgeProfile(puppeteer, userDataDir, candidate.source)"));
+ assert.doesNotMatch(block,/existing-user-edge-fallback/);
+ assert.doesNotMatch(block,/EDGE_USER_DATA_DIR, source:/);
  assert.match(block,/wrapped\.code = cause && cause\.code \|\| "EDGE_CONNECTION_FAILED"/);
  assert.doesNotMatch(block,/wrapped\.code = "EDGE_CONNECTION_TIMEOUT"/);
+});
+test("Edge CDP attach ignores stale DevToolsActivePort files when the port is not listening",()=>{
+ const block=extractFunction("getPuppeteerContext",true);
+ const attach=extractFunction("connectToExistingEdgeProfile",true);
+ assert.ok(block.includes("connectToExistingEdgeProfile(puppeteer, userDataDir, candidate.source)"));
+ assert.ok(attach.includes("isListening(endpoint.port)"));
+ assert.match(block,/EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
+ assert.match(attach,/staleEndpointIgnored:\s*true/);
+ assert.match(attach,/edge_cdp_not_listening/);
+ assert.match(block,/не будет закрывать окна/);
+});
+test("ECONNREFUSED is not retried as a transient Edge target failure",()=>{
+ const block=extractFunction("isRetryableEdgeTargetsError");
+ assert.match(block,/code === "ECONNREFUSED"/);
+ assert.match(block,/EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
+});
+test("Edge user-profile failure never instructs the user to close normal Edge windows",()=>{
+ assert.doesNotMatch(source,/Закрой все окна Edge/);
+ assert.doesNotMatch(source,/закрой Edge обычным способом/);
+ assert.match(source,/Bridge не будет закрывать обычные окна Edge/);
 });
 test("Edge target enumeration preserves the original CDP error code after retries",()=>{
  const block=source.slice(source.indexOf("async function edgeTargets"),source.indexOf("async function waitForPageNetworkQuiet"));
  assert.match(block,/if \(!error\.code\) error\.code = "EDGE_CONNECTION_FAILED"/);
  assert.doesNotMatch(block,/error\.code = "EDGE_CONNECTION_TIMEOUT"/);
+});
+
+
+test("CDP retry guard counts the same CDP error across different tools",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("registerToolFailure")+")",{
+  String,Number,Map,addDiagnosticLog:()=>{}
+ });
+ const state={repeatedFailures:new Map(),failuresByTool:new Map(),failuresByCode:new Map(),totalToolFailures:0,lastFailureKey:null,consecutiveFailureCount:0,stopReason:""};
+ fn(state,"list_browser_tabs","EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE");
+ fn(state,"open_website","EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE");
+ const result=fn(state,"read_browser_page","EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE");
+ assert.equal(state.failuresByCode.get("EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE"),3);
+ assert.equal(result.codeFailureCount,3);
+ assert.match(state.stopReason,/CDP недоступен/);
+ assert.match(state.stopReason,/select_edge_profile/);
+});
+
+test("CDP recovery protocol is appended once and preserves provider context",()=>{
+ const normalize=vm.runInNewContext("("+extractFunction("normalizeTranscript")+")",{Array,String});
+ const apply=vm.runInNewContext("("+extractFunction("applyProviderCapabilityContext")+")",{String});
+ const first=normalize([{role:"system",content:"Base instructions"}]);
+ const enriched=apply(first,"gigachat");
+ const second=normalize(enriched);
+ const content=second[0].content;
+ assert.equal((content.match(/ПРОТОКОЛ CDP\/EDGE — ОБЯЗАТЕЛЕН:/g)||[]).length,1);
+ assert.match(content,/EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
+ assert.match(content,/select_edge_profile с аргументом/);
+ assert.match(content,/Не советуй edge:\/\/flags/);
+ assert.match(content,/не переключайся молча в Cosmos/);
+ assert.match(content,/ТЕКУЩИЙ ПРОВАЙДЕР BRIDGE/);
+ assert.match(content,/сначала open_website и дождись успешного результата навигации/);
+ assert.match(content,/Не читай вкладку до открытия/);
+ assert.match(content,/text2image/);
+});
+
+test("open_application blocks Edge launches and command-line flags",()=>{
+ const start=source.indexOf('if (name === "open_application")');
+ const end=source.indexOf('if (name === "list_edge_profiles")',start);
+ const block=source.slice(start,end);
+ assert.match(block,/EDGE_LAUNCH_FLAGS_NOT_SUPPORTED/);
+ assert.match(block,/app === "edge"/);
+ assert.match(block,/EDGE_MANAGED_LAUNCH_REQUIRED/);
+ assert.match(source,/ручные флаги запуска не поддерживаются/);
+});
+
+test("select_edge_profile accepts explicit Cosmos mode without a personal directory",()=>{
+ assert.match(source,/mode: \{ type: "string", enum: \["cosmos", "user"\] \}/);
+ assert.match(source,/args\.mode === "cosmos" \|\| args\.directory === "cosmos"/);
+ assert.match(source,/setEdgeProfile\("cosmos"\)/);
+});
+
+
+test("switching Edge profile drops stale CDP state without closing the browser",()=>{
+ const block=extractFunction("setEdgeProfile",true);
+ assert.match(block,/puppeteerBrowser\.disconnect\(\)/);
+ assert.match(block,/puppeteerBrowser = null/);
+ assert.match(block,/activeEdgeUserDataDir = null/);
+ assert.match(block,/puppeteerSessions = new WeakMap\(\)/);
+ assert.doesNotMatch(block,/\.close\(\)/);
+});
+
+
+test("CDP errors expose a machine-readable Cosmos recovery action",()=>{
+ const endpoint=extractFunction("readEdgeDevToolsEndpoint",true);
+ const attach=extractFunction("connectToExistingEdgeProfile",true);
+ const open=extractFunction("openBrowserSite",true);
+ assert.match(endpoint,/recoveryAction: \{ tool: "select_edge_profile", args: \{ mode: "cosmos" \} \}/);
+ assert.match(attach,/recoveryAction: \{ tool: "select_edge_profile", args: \{ mode: "cosmos" \} \}/);
+ assert.match(open,/recoveryAction: \{ tool: "select_edge_profile", args: \{ mode: "cosmos" \} \}/);
+ assert.doesNotMatch(endpoint,/включи Remote debugging в edge:\/\/inspect/);
+});
+
+
+test("browser DOM reader falls back from innerText to textContent and accepts short text",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("browserPageReadInPage")+")",{
+  document:{
+   body:{innerText:"",textContent:" OK "},
+   documentElement:{innerText:" OK ",textContent:" OK "},
+   title:"Short page",readyState:"complete",
+   querySelectorAll:()=>[]
+  },
+  location:{href:"https://example.org/"},Array,String
+ });
+ const result=fn();
+ assert.equal(result.text,"OK");
+ assert.equal(result.title,"Short page");
+ assert.equal(result.bodyExists,true);
+ assert.equal(result.bodyTextLength,0);
+ assert.equal(result.bodyTextContentLength,4);
+});
+
+test("empty browser DOM read preserves target title and URL plus evaluate diagnostics",async()=>{
+ const code=extractFunction("readActiveBrowserPage",true);
+ const target={id:"tab-1",type:"page",title:"Example Domain",url:"https://example.org/"};
+ const diagnostics=page=>({title:String(page&&page.title||""),url:String(page&&page.url||""),readyState:String(page&&page.readyState||""),bodyExists:page&&page.bodyExists===true,bodyTextLength:Number(page&&page.bodyTextLength||0),bodyTextContentLength:Number(page&&page.bodyTextContentLength||0),htmlTextLength:Number(page&&page.htmlTextLength||0),textLength:String(page&&page.text||"").trim().length});
+ const logs=[];
+ let clock=1000;
+ const fakeDate={now:()=>{const current=clock;clock+=6000;return current;}};
+ const fn=vm.runInNewContext("("+code+")",{
+  activeSiteTarget:async()=>target,
+  browserPageReadInPage:()=>({}),
+  edgeEvaluate:async()=>({}),
+  browserPageReadDiagnostics:diagnostics,
+  addDiagnosticLog:(name,data)=>logs.push({name,data}),
+  Date:fakeDate,Promise,setTimeout
+ });
+ await assert.rejects(fn("current"),error=>{
+  assert.equal(error.code,"BROWSER_PAGE_TEXT_EMPTY");
+  assert.equal(error.details.title,"Example Domain");
+  assert.equal(error.details.url,"https://example.org/");
+  assert.deepEqual(JSON.parse(JSON.stringify(error.details.evaluateReturnType)),{type:"object",keys:[]});
+  assert.equal(error.details.evaluateError,null);
+  assert.equal(error.details.attempt,1);
+  return true;
+ });
+ assert.equal(logs[0].name,"browser_page_read_empty");
+ assert.equal(logs[0].data.targetType,"page");
+});
+test("browser DOM evaluate exceptions are retained in diagnostics without blind retries",async()=>{
+ const code=extractFunction("readActiveBrowserPage",true);
+ const target={id:"tab-2",type:"page",title:"Example Domain",url:"https://example.org/"};
+ const logs=[];
+ const fn=vm.runInNewContext("("+code+")",{
+  activeSiteTarget:async()=>target,
+  browserPageReadInPage:()=>({}),
+  edgeEvaluate:async()=>{throw Object.assign(new Error("execution context was destroyed"),{code:"INTERNAL_ERROR"});},
+  browserPageReadDiagnostics:()=>({title:"",url:"",readyState:"",bodyExists:false,bodyTextLength:0,bodyTextContentLength:0,htmlTextLength:0,textLength:0}),
+  addDiagnosticLog:(name,data)=>logs.push({name,data}),
+  Date,Promise,setTimeout
+ });
+ await assert.rejects(fn("current"),error=>{
+  assert.equal(error.details.evaluateError.message,"execution context was destroyed");
+  assert.equal(error.details.title,"Example Domain");
+  assert.equal(error.details.url,"https://example.org/");
+  assert.equal(error.details.attempt,1);
+  return true;
+ });
+ assert.equal(logs[0].data.evaluateError.code,"INTERNAL_ERROR");
+});
+test("selecting the already active Cosmos profile is a no-op and preserves the CDP session",async()=>{
+ const code=extractFunction("setEdgeProfile",true);
+ let targetCalls=0,disconnectCalls=0,writeCalls=0;
+ const selection={mode:"cosmos",directory:null};
+ const fn=vm.runInNewContext("("+code+")",{
+  String,browserProfileSelection:selection,
+  edgeTargets:async()=>{targetCalls++;return [{id:"tab-1"}];},
+  addDiagnosticLog:()=>{},
+  fs:{writeFileSync:()=>{writeCalls++;}},
+  EDGE_PROFILE_CONFIG_FILE:"profile.json",
+  puppeteerBrowser:{disconnect:()=>{disconnectCalls++;}},
+  puppeteerContext:{},puppeteerConnectPromise:null,activeEdgeUserDataDir:"profile",
+  activeBrowserTargetId:"tab-1",puppeteerPageById:new Map([["tab-1",{}]]),
+  puppeteerSessions:new WeakMap()
+ });
+ const result=await fn("cosmos");
+ assert.equal(result.success,true);
+ assert.equal(result.unchanged,true);
+ assert.equal(result.message,"Cosmos-профиль уже активен. Существующие вкладки и соединение сохранены.");
+ assert.equal(targetCalls,0);
+ assert.equal(disconnectCalls,0);
+ assert.equal(writeCalls,0);
+});
+test("browser page read exposes bounded diagnostics instead of requiring 30 characters",()=>{
+ const read=extractFunction("readActiveBrowserPage",true);
+ assert.ok(read.includes("browserPageReadInPage.toString()"));
+ assert.match(read,/BROWSER_PAGE_TEXT_EMPTY/);
+ assert.match(read,/browser_page_read_empty/);
+ assert.ok(read.includes("deadline=startedAt+5000"));
+ assert.doesNotMatch(read,/length>30|length<=30|10 секунд/);
+});
+
+test("wait_browser_page polls DOM directly and does not recursively call read_browser_page",()=>{
+ const wait=extractFunction("waitBrowserPage",true);
+ assert.ok(wait.includes("browserPageReadInPage.toString()"));
+ assert.match(wait,/pageReady:false/);
+ assert.match(wait,/browser_page_wait_empty/);
+ assert.ok(!wait.includes("readActiveBrowserPage("));
+});
+
+test("terminal DNS failures stop immediately and repeated empty-page reads stop after one wait",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("registerToolFailure")+")",{
+  String,Number,Map,addDiagnosticLog:()=>{}
+ });
+ const state=()=>({repeatedFailures:new Map(),failuresByTool:new Map(),failuresByCode:new Map(),totalToolFailures:0,lastFailureKey:null,consecutiveFailureCount:0,stopReason:""});
+ const dns=state();
+ fn(dns,"open_website","DNS_RESOLUTION_FAILED");
+ assert.match(dns.stopReason,/терминальной ошибкой/);
+ const page=state();
+ fn(page,"read_browser_page","BROWSER_PAGE_TEXT_EMPTY");
+ assert.equal(page.stopReason,"");
+ fn(page,"wait_browser_page","OK");
+ const result=fn(page,"read_browser_page","BROWSER_PAGE_TEXT_EMPTY");
+ assert.equal(result.sameFailureCount,2);
+ assert.match(page.stopReason,/повторное чтение/);
+});
+
+test("Edge protocol limits empty page recovery to one wait attempt",()=>{
+ const normalize=vm.runInNewContext("("+extractFunction("normalizeTranscript")+")",{Array,String});
+ const result=normalize([{role:"system",content:"Base instructions"}]);
+ assert.match(result[0].content,/BROWSER_PAGE_TEXT_EMPTY/);
+ assert.match(result[0].content,/один вызов wait_browser_page/);
+ assert.match(result[0].content,/pageReady=false/);
+});
+
+
+test("edgeEvaluate executes the guarded source expression and invokes bare function expressions",async()=>{
+  const code=extractFunction("edgeEvaluate",true);
+  const seen=[];
+  const page={evaluate:async expression=>{
+   seen.push(expression);
+   return await new Function("return ("+expression+")")();
+  },url:()=>"https://example.org/"};
+  const fn=vm.runInNewContext("("+code+")",{
+   getPuppeteerPage:()=>page,Promise,setTimeout,clearTimeout,Object,Array,String,Error,addDiagnosticLog:()=>{}
+  });
+  const result=await fn({id:"tab-real-evaluate"},"(()=>({text:'Example Domain',url:'https://example.org/'}))()");
+  assert.deepEqual(JSON.parse(JSON.stringify(result)),{text:"Example Domain",url:"https://example.org/"});
+  assert.equal(seen.length,1);
+  assert.match(seen[0],/^\(async\(\)=>/);
+  const bare=await fn({id:"tab-bare-function"},"() => ({text:'invoked bare function'})");
+  assert.deepEqual(JSON.parse(JSON.stringify(bare)),{text:"invoked bare function"});
+ });
+test("edgeEvaluate unwraps only a valid Cosmos success envelope",async()=>{
+ const code=extractFunction("edgeEvaluate",true);
+ const page={evaluate:async()=>({__cosmosEvalOk:true,value:{text:"Example Domain",url:"https://example.org/"}}),url:()=>"https://example.org/"};
+ const fn=vm.runInNewContext("("+code+")",{getPuppeteerPage:()=>page,Promise,setTimeout,clearTimeout,Object,Array,String,Error,addDiagnosticLog:()=>{}});
+ const result=await fn({id:"tab-success"},"({text:'Example Domain'})");
+ assert.deepEqual(JSON.parse(JSON.stringify(result)),{text:"Example Domain",url:"https://example.org/"});
+});
+test("edgeEvaluate keeps guarded expression failures distinct from unexpected envelopes",async()=>{
+ const code=extractFunction("edgeEvaluate",true);
+ const page={evaluate:async()=>({__cosmosEvalOk:false,name:"TypeError",message:"bad expression",stack:"stack"}),url:()=>"https://example.org/"};
+ const fn=vm.runInNewContext("("+code+")",{getPuppeteerPage:()=>page,Promise,setTimeout,clearTimeout,Object,Array,String,Error,addDiagnosticLog:()=>{}});
+ await assert.rejects(fn({id:"tab-failure"},"throw new Error('bad')"),error=>{
+  assert.equal(error.code,"INTERNAL_ERROR");
+  assert.equal(error.details.name,"TypeError");
+  assert.equal(error.details.message,"bad expression");
+  return true;
+ });
+});
+test("edgeEvaluate rejects page-like objects without the Cosmos envelope marker",async()=>{
+ const code=extractFunction("edgeEvaluate",true);
+ const page={evaluate:async()=>({url:"https://example.org/",title:"Example Domain"}),url:()=>"https://example.org/"};
+ const logs=[];
+ const fn=vm.runInNewContext("("+code+")",{getPuppeteerPage:()=>page,Promise,setTimeout,clearTimeout,Object,Array,String,Error,addDiagnosticLog:(name,data)=>logs.push({name,data})});
+ await assert.rejects(fn({id:"tab-unexpected"},"({title:'Example Domain'})"),error=>{
+  assert.equal(error.code,"EDGE_EVALUATE_UNEXPECTED_FORMAT");
+  assert.deepEqual(JSON.parse(JSON.stringify(error.details.actualKeys)),["url","title"]);
+  assert.equal(error.details.hasCosmosEvalOk,false);
+  assert.equal(error.details.url,"https://example.org/");
+  return true;
+ });
+ assert.equal(logs[0].name,"edge_evaluate_unexpected_format");
+});
+test("empty browser page error includes the actual target title and URL",async()=>{
+ const code=extractFunction("readActiveBrowserPage",true);
+ const target={id:"tab-message",type:"page",title:"Example Domain",url:"https://example.org/"};
+ const diagnostics=page=>({title:"",url:"",readyState:"complete",bodyExists:true,bodyTextLength:0,bodyTextContentLength:0,htmlTextLength:0,textLength:0});
+ const fn=vm.runInNewContext("("+code+")",{
+  activeSiteTarget:async()=>target,browserPageReadInPage:()=>({}),edgeEvaluate:async()=>({title:"",url:"",text:""}),
+  browserPageReadDiagnostics:diagnostics,addDiagnosticLog:()=>{},Date:{now:(()=>{let clock=1000;return()=>{const current=clock;clock+=6000;return current;};})()},
+  Promise,setTimeout
+ });
+ await assert.rejects(fn("current"),error=>{
+  assert.equal(error.code,"BROWSER_PAGE_TEXT_EMPTY");
+  assert.match(error.message,/Заголовок: Example Domain/);
+  assert.match(error.message,/URL: https:\/\/example\.org\//);
+  return true;
+ });
+});
+
+test("edgeEvaluate preserves the dedicated timeout error and recovery diagnostics",async()=>{
+ const code=extractFunction("edgeEvaluate",true);
+ const page={evaluate:()=>new Promise(()=>{}),url:()=>"https://example.org/"};
+ const fn=vm.runInNewContext("("+code+")",{
+  getPuppeteerPage:()=>page,getEdgeRecoveryContext:async()=>({mode:"cosmos"}),
+  Promise,setTimeout:(callback,ms)=>{assert.equal(ms,20000);Promise.resolve().then(callback);return 77;},
+  clearTimeout:()=>{},Object,Array,String,Error,addDiagnosticLog:()=>{}
+ });
+ await assert.rejects(fn({id:"tab-timeout"},"new Promise(()=>{})"),error=>{
+  assert.equal(error.code,"EDGE_EVALUATE_TIMEOUT");
+  assert.equal(error.details.timeoutMs,20000);
+  assert.equal(error.details.mayHaveCompleted,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(error.details.recovery)),{mode:"cosmos"});
+  return true;
+ });
 });

@@ -82,3 +82,38 @@ GitHub Actions also runs the Windows Office script validation job. Passing CI do
 - GitHub Actions run `49117139514`: `node-check` success; `npm test` **133/133 passed, 0 failed**; `windows-office-script-check` success.
 - Additional run `49117139542`: `bridge-syntax` success.
 - These results validate syntax and automated regression tests only. A live GigaChat function-call replay, attachment to the user's running Edge session, page read-back and VK media playback still require Windows E2E acceptance.
+
+
+## Дополнение 14.12.2026 — DNS fail-fast и начальная вкладка Edge
+
+Диагностика Windows: `example.com` не разрешался через системный DNS и Google DNS по UDP, но успешно разрешался через Google DNS по TCP; `vk.ru` разрешался. Это указывает на проблему UDP DNS-пути/обработки отдельных запросов, но само по себе не доказывает блокировку со стороны провайдера.
+
+Изменения на `cosmos-agent-0.8-edge-fix`:
+- DNS resolver использует системный `dns.lookup` без дополнительных A/AAAA fallback-запросов после терминальной ошибки.
+- `ENOTFOUND`, `ENODATA`, `EAI_FAIL` завершаются сразу; только `EAI_AGAIN` получает одну повторную попытку с паузой 250 мс.
+- Один lookup ограничен тайм-аутом 5 секунд.
+- Успешные DNS-ответы кэшируются по hostname на 90 секунд; терминальные отрицательные результаты — на 5 секунд, чтобы повторные инструменты в рамках одного поручения не создавали новый запрос к тому же сломанному домену.
+- Ошибка Bridge сохраняет исходный native DNS code в `details.nativeCode` и классификации журнала.
+- `edgeTargets()` назначает первую управляемую страницу активной, включая начальную `about:blank`.
+- `openBrowserUrl()` и `activeSiteTarget("current")` могут переиспользовать `about:blank`; удалено требование вручную запускать Edge кнопкой Cosmos Assistant.
+- Системный протокол планирования требует сначала успешно выполнить `open_website`, и только затем читать страницу через `read_browser_page`.
+
+Добавлены регрессионные проверки кэша, отрицательного кэша, fail-fast для терминальных DNS-кодов, единственного retry для `EAI_AGAIN`, DNS timeout, выбора `about:blank` и последовательности открытия/чтения страницы.
+
+
+## Дополнение 14.12.2026 — чтение DOM и ограничение повторов
+
+Живой тест в Windows подтвердил успешную навигацию на `https://example.org/` дважды в одной вкладке Cosmos Edge (`readyState=complete`, `reusedTab=true`), но чтение страницы завершилось ошибкой после 10 секунд; последующие вызовы `wait_browser_page` повторяли тот же путь чтения.
+
+Изменения на `cosmos-agent-0.8-edge-fix`:
+- DOM reader использует `innerText`, а при пустом результате — `textContent`; короткий непустой текст больше не отбрасывается по порогу 30 символов.
+- Ожидание чтения ограничено 5 секундами с короткими проверками DOM.
+- При отсутствии текста возвращается код `BROWSER_PAGE_TEXT_EMPTY` и диагностические метаданные: URL, заголовок, readyState, наличие body и длины innerText/textContent/document text.
+- `wait_browser_page` теперь самостоятельно ожидает текст DOM и возвращает `pageReady`; он больше не вызывает повторно полный read-функционал и не маскирует ту же ошибку.
+- Терминальная `DNS_RESOLUTION_FAILED` блокирует повторные идентичные попытки сразу.
+- Для `BROWSER_PAGE_TEXT_EMPTY` допускается одно ожидание; второе неудачное чтение блокирует дальнейшие повторы в рамках задания.
+- Системный протокол GigaChat явно ограничивает восстановление одной попыткой ожидания.
+
+Регрессионные тесты покрывают fallback `textContent`, короткие страницы, диагностические данные, отсутствие рекурсивного чтения в wait-инструменте и блокировку повторных терминальных ошибок.
+
+CI остаётся обязательной проверкой. Успешная навигация подтверждена ручным тестом пользователя; чтение DOM и фактический вывод текста ещё требуют повторной проверки на Windows.

@@ -56,17 +56,26 @@ const confirmationCleanupTimer=setInterval(()=>pruneExpiredConfirmations(),60_00
 if(confirmationCleanupTimer&&typeof confirmationCleanupTimer.unref==="function")confirmationCleanupTimer.unref();
 
 const resumableTasks = new Map();
-function safeLogValue(value, key = "") {
+function safeLogValue(value, key = "", parent = null) {
   if (/token|password|secret|cookie|authorization|api.?key/i.test(key)) return "[скрыто]";
+  if (key === "value" && parent && typeof parent === "object") {
+    const tag=String(parent.tag||"").toLowerCase(),type=String(parent.type||"").toLowerCase();
+    const textEntry=tag==="textarea"||(tag==="input"&&!["button","submit","reset","checkbox","radio","range","color"].includes(type));
+    if(textEntry)return "[скрыто]";
+  }
   if (value == null || typeof value === "number" || typeof value === "boolean") return value;
   if (typeof value === "string") {
-    if (/^(text|content|body|html|pageText)$/i.test(key)) return `[содержимое скрыто; ${value.length} символов]`;
+    if (/^(text|content|body|html|pageText)$/i.test(key)) {
+      const tag=String(parent&&parent.tag||"").toLowerCase(),role=String(parent&&parent.role||"").toLowerCase();
+      const interactiveName=["button","a","input","textarea","select"].includes(tag)||["button","link","tab","menuitem","option","checkbox","radio","switch"].includes(role);
+      if(key!=="text"||!interactiveName)return `[содержимое скрыто; ${value.length} символов]`;
+    }
     if (/^message$/i.test(key)) return value.replace(/(?:Bearer\s+)[A-Za-z0-9._~-]+/gi,"Bearer [скрыто]").replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*)[^\s,;]+/gi,"$1[скрыто]").slice(0,1200);
     if (/^(url|href)$/i.test(key)) { try { const url = new URL(value); for (const name of [...url.searchParams.keys()]) if (/token|key|auth|code|secret|signature|session|password/i.test(name)) url.searchParams.set(name, "[скрыто]"); return url.toString().slice(0, 1200); } catch {} }
     return value.slice(0, 1200);
   }
-  if (Array.isArray(value)) return value.slice(0, 20).map(item => safeLogValue(item));
-  if (typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, 40).map(([k, v]) => [k, safeLogValue(v, k)]));
+  if (Array.isArray(value)) return value.slice(0, 20).map(item => safeLogValue(item, "", value));
+  if (typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, 40).map(([k, v]) => [k, safeLogValue(v, k, value)]));
   return String(value).slice(0, 300);
 }
 function addDiagnosticLog(type, data = {}) {
@@ -591,9 +600,9 @@ const LOCAL_FUNCTIONS = [
   { name: "write_project_file", description: "Создать или изменить текстовый файл внутри существующего Git-проекта в рабочих папках Cosmos. Перед перезаписью создаёт резервную копию. Разрешены только JS/JSON/HTML/CSS/Markdown/TXT/BAT/PS1/YAML.", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
-  { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint", "powershell", "cmd"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
+  { name: "open_application", description: "Открыть разрешённую программу Windows. Не используй для запуска Edge в браузерных/CDP-задачах и никогда не передавай аргументы или флаги запуска; для управляемого Edge используй select_edge_profile с mode='cosmos'.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint", "powershell", "cmd"], description: "Идентификатор приложения" }, path: { type: "string", description: "Путь к объекту; не аргументы или флаги запуска" } }, required: ["app"] } },
   { name: "list_edge_profiles", description: "Показать имена доступных профилей Microsoft Edge без чтения паролей, cookie или токенов. Используй, когда пользователь просит работать в уже авторизованной сессии своего браузера.", parameters: { type: "object", properties: {} } },
-  { name: "select_edge_profile", description: "Выбрать профиль Microsoft Edge по directory из list_edge_profiles. Перед выбором убедись, что пользователь явно разрешил работу в своём профиле; обычные окна Edge должны быть закрыты.", parameters: { type: "object", properties: { directory: { type: "string", description: "Точное поле directory из list_edge_profiles; например Default" } }, required: ["directory"] } },
+  { name: "select_edge_profile", description: "Выбрать режим Edge. Для изолированного управляемого браузера передай mode='cosmos'; Bridge сам запустит отдельный профиль с динамическим CDP-портом. Для личного профиля передай точный directory из list_edge_profiles. Переключение на Cosmos не даёт доступа к личным вкладкам и не закрывает личные окна.", parameters: { type: "object", properties: { mode: { type: "string", enum: ["cosmos", "user"] }, directory: { type: "string", description: "Точное поле directory из list_edge_profiles; требуется для mode='user'" } } } },
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
   { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Проверяет сигнатуру, видимость и перекрытие в точке клика; безопасно восстанавливает только уникальный STALE_REF на той же вкладке и странице. Для рискованных действий нужно подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
   { name: "dismiss_browser_overlay", description: "Закрыть оверлей после CLICK_BLOCKED. Передавай только overlaySelector из blocker.overlay.selector в диагностике. Использует единственную явную кнопку закрытия или Escape и проверяет, что слой исчез.", parameters: { type: "object", properties: { site: { type: "string" }, overlaySelector: { type: "string" } }, required: ["site", "overlaySelector"] } },
@@ -691,27 +700,84 @@ function isPublicIp(address) {
   return false;
 }
 
-async function resolvePublicAddresses(host) {
+const dnsResolutionCache = new Map();
+
+async function resolvePublicAddresses(host, options) {
+  options = options || {};
+  const DNS_CACHE_TTL_MS = 90_000;
+  const DNS_NEGATIVE_CACHE_TTL_MS = 5_000;
+  const DNS_LOOKUP_TIMEOUT_MS = 5_000;
+  const hostname = String(host || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!hostname) throw new Error("Не указан DNS hostname.");
+  const cache = options.cache || dnsResolutionCache;
+  const now = options.now || Date.now;
+  const lookup = options.lookup || ((name, flags) => dns.lookup(name, flags));
+  const sleep = options.sleep || (ms => new Promise(resolve => setTimeout(resolve, ms)));
+  const cached = cache.get(hostname);
+  if (cached && cached.expiresAt > now()) {
+    if (cached.error) {
+      const error = new Error(cached.error.message);
+      error.code = cached.error.code;
+      error.details = { ...cached.error.details, cached: true };
+      throw error;
+    }
+    return cached.addresses.map(item => ({ ...item }));
+  }
+  if (cached) cache.delete(hostname);
+
   let lastError = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let attempts = 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    attempts++;
     try {
-      const addresses = await dns.lookup(host, { all: true, verbatim: true });
-      if (addresses.length) return addresses;
-      throw new Error("DNS вернул пустой список адресов.");
+      const addresses = await new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          const error = new Error("Истекло время ожидания системного DNS lookup (" + DNS_LOOKUP_TIMEOUT_MS + " мс).");
+          error.code = "DNS_LOOKUP_TIMEOUT";
+          reject(error);
+        }, DNS_LOOKUP_TIMEOUT_MS);
+        Promise.resolve()
+          .then(() => lookup(hostname, { all: true, verbatim: true }))
+          .then(value => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(value);
+          }, error => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(error);
+          });
+      });
+      if (Array.isArray(addresses) && addresses.length) {
+        const result = addresses.map(item => ({ address: String(item.address), family: Number(item.family) }));
+        cache.set(hostname, { addresses: result, expiresAt: now() + DNS_CACHE_TTL_MS });
+        return result.map(item => ({ ...item }));
+      }
+      const emptyError = new Error("DNS вернул пустой список адресов.");
+      emptyError.code = "ENODATA";
+      throw emptyError;
     } catch (error) {
       lastError = error;
-      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+      const code = String(error && error.code || "").toUpperCase();
+      // Only EAI_AGAIN is treated as transient. ENOTFOUND, ENODATA and EAI_FAIL
+      // are terminal for this lookup and must not trigger A/AAAA fallback queries.
+      if (code !== "EAI_AGAIN" || attempt === 1) break;
+      await sleep(250);
     }
   }
-  const fallback = await Promise.allSettled([
-    dns.resolve4(host).then(values => values.map(address => ({ address, family: 4 }))),
-    dns.resolve6(host).then(values => values.map(address => ({ address, family: 6 })))
-  ]);
-  const resolved = fallback.flatMap(result => result.status === "fulfilled" ? result.value : []);
-  if (resolved.length) return resolved;
-  const error = new Error("Не удалось разрешить публичный домен через системный DNS после повторных попыток: " + String(lastError?.message || lastError || "DNS error"));
+
+  const nativeCode = String(lastError && lastError.code || "").toUpperCase() || null;
+  const error = new Error("Не удалось разрешить публичный домен через системный DNS: " + String(lastError?.message || lastError || "DNS error"));
   error.code = "DNS_RESOLUTION_FAILED";
-  error.details = { host, attempts: 3, fallbackResolvers: ["resolve4", "resolve6"] };
+  error.details = { host: hostname, attempts, nativeCode, retryable: nativeCode === "EAI_AGAIN" };
+  if (["ENOTFOUND", "ENODATA", "EAI_FAIL"].includes(nativeCode)) {
+    cache.set(hostname, { error: { code: error.code, message: error.message, details: error.details }, expiresAt: now() + DNS_NEGATIVE_CACHE_TTL_MS });
+  }
   throw error;
 }
 
@@ -735,7 +801,7 @@ function getErrorCauseChain(error, maxDepth = 5) {
 }
 
 function classifyNetworkFailure(error) {
- const code=String(error&&((error.code)||(error.cause&&error.cause.code)||(error.cause&&error.cause.cause&&error.cause.cause.code))||"").toUpperCase(),message=String(error&&error.message||error||"");
+ const code=String(error&&((error.details&&error.details.nativeCode)||(error.code)||(error.cause&&error.cause.code)||(error.cause&&error.cause.cause&&error.cause.cause.code))||"").toUpperCase(),message=String(error&&error.message||error||"");
  if(code==="DNS_RESOLUTION_FAILED"||["ENOTFOUND","EAI_AGAIN","EAI_FAIL","ENODATA"].includes(code))return {code:"DNS_RESOLUTION_FAILED",stage:"dns",nativeCode:code,message};
  if(["ETIMEDOUT","ESOCKETTIMEDOUT","ECONNABORTED"].includes(code)||/timeout|timed out|истекло время ожидания/i.test(message))return {code:"NETWORK_TIMEOUT",stage:"connection",nativeCode:code||null,message};
  if(["ECONNRESET","ECONNREFUSED","EHOSTUNREACH","ENETUNREACH","EPIPE"].includes(code))return {code:"NETWORK_CONNECTION_FAILED",stage:"connection",nativeCode:code,message};
@@ -867,22 +933,44 @@ function listEdgeProfiles() {
 }
 async function setEdgeProfile(directory) {
   const requested = String(directory || "").trim();
+  if (requested === "cosmos" && browserProfileSelection.mode === "cosmos") {
+    addDiagnosticLog("edge_profile_already_active", { mode: "cosmos", noOp: true });
+    return {
+      success: true,
+      selected: { mode: "cosmos", directory: null },
+      unchanged: true,
+      message: "Cosmos-профиль уже активен. Существующие вкладки и соединение сохранены."
+    };
+  }
   const tabs = await edgeTargets().catch(() => []);
-  if (tabs.length) throw new Error("Сначала закрой вкладки Edge Cosmos, затем выбери профиль. Текущая сессия не будет принудительно закрыта.");
+  if (tabs.length) throw new Error("Смена профиля невозможна, пока открыты управляемые вкладки. Текущая сессия и окна не закрываются.");
+  let nextSelection;
   if (requested === "cosmos") {
-    browserProfileSelection = { mode: "cosmos", directory: null };
+    nextSelection = { mode: "cosmos", directory: null };
   } else {
     const available = listEdgeProfiles().profiles;
     if (!available.some(item => item.directory === requested)) throw new Error("Профиль Edge не найден. Обнови список профилей.");
-    browserProfileSelection = { mode: "user", directory: requested };
+    nextSelection = { mode: "user", directory: requested };
   }
+  if (nextSelection.mode !== browserProfileSelection.mode || nextSelection.directory !== browserProfileSelection.directory) {
+    // Drop only the Puppeteer CDP connection; never close the browser or its windows.
+    try { if (puppeteerBrowser) puppeteerBrowser.disconnect(); } catch {}
+    puppeteerBrowser = null;
+    puppeteerContext = null;
+    puppeteerConnectPromise = null;
+    activeEdgeUserDataDir = null;
+    activeBrowserTargetId = null;
+    puppeteerPageById.clear();
+    puppeteerSessions = new WeakMap();
+  }
+  browserProfileSelection = nextSelection;
   fs.writeFileSync(EDGE_PROFILE_CONFIG_FILE, JSON.stringify(browserProfileSelection), "utf8");
   addDiagnosticLog("edge_profile_selected", { mode: browserProfileSelection.mode, directory: browserProfileSelection.directory });
   return {
     success: true, selected: browserProfileSelection,
     message: browserProfileSelection.mode === "cosmos"
       ? "Выбран изолированный профиль Cosmos Assistant."
-      : "Выбран профиль Edge «" + requested + "». Перед запуском закрой все обычные окна Edge, чтобы браузер открылся с удалённой отладкой. Пароли и cookie не извлекаются."
+      : "Выбран профиль Edge «" + requested + "». Для управления уже открытыми вкладками требуется активная удалённая отладка (CDP). Bridge не закрывает обычные окна и не запускает дубликат профиля. Пароли и cookie не извлекаются."
   };
 }
 try {
@@ -1024,7 +1112,7 @@ async function openBrowserSite(input) {
         duplicateLaunchPrevented: true
       });
       const wrapped = new Error(
-        "Не удалось безопасно проверить, занят ли выбранный профиль Edge. Чтобы не создавать второе окно и не затрагивать авторизацию, запуск отменён. Закрой Edge обычным способом и повтори команду."
+        "Не удалось безопасно проверить, занят ли выбранный профиль Edge. Чтобы не создавать второе окно и не затрагивать авторизацию, запуск отменён. Текущие окна Edge оставлены без изменений; проверь доступность удалённой отладки."
       );
       wrapped.code = "EDGE_PROCESS_CHECK_FAILED";
       wrapped.details = { duplicateLaunchPrevented: true, cause: String(error.message || error).slice(0, 400) };
@@ -1037,13 +1125,17 @@ async function openBrowserSite(input) {
     const processIds = profileOwners.map(item => Number(item.ProcessId || item.processId)).filter(Number.isFinite);
     addDiagnosticLog("edge_profile_busy_without_cdp", {
       profileMode: browserProfileSelection.mode, profileDirectory: primaryConfig.profileDirectory,
-      processIds, debuggingPort: 9222, duplicateLaunchPrevented: true
+      processIds, endpointSource: "selected-user-profile", duplicateLaunchPrevented: true
     });
     const error = new Error(
-      "Выбранный профиль Edge уже открыт обычным браузером, но CDP (порт 9222) недоступен. Второе окно и резервный профиль не запускались, чтобы сохранить текущую авторизованную сессию. Закрой все окна Edge обычным способом (не через диспетчер задач), затем повтори команду: CosmosAssistant запустит тот же профиль с CDP."
+      "Выбранный профиль Edge уже используется обычным окном, но доступный CDP endpoint не найден. Второе окно и резервный профиль не запускались; Bridge не будет закрывать обычные окна Edge, личный профиль не затрагивался. Для задач без доступа к личным вкладкам можно выбрать изолированный профиль Cosmos."
     );
     error.code = "EDGE_PROFILE_IN_USE_WITHOUT_CDP";
-    error.details = { processIds, profileDirectory: primaryConfig.profileDirectory, debuggingPort: 9222, duplicateLaunchPrevented: true };
+    error.details = {
+      processIds, profileDirectory: primaryConfig.profileDirectory, endpointSource: "selected-user-profile", duplicateLaunchPrevented: true,
+      recoveryAction: { tool: "select_edge_profile", args: { mode: "cosmos" } },
+      recoveryHint: 'Профиль занят без CDP. Если задача не требует личных вкладок и пользователь разрешил изолированный профиль, вызови select_edge_profile с mode:"cosmos". Не запускай Edge вручную и не проси закрывать обычные окна.'
+    };
     throw error;
   }
 
@@ -1052,7 +1144,7 @@ async function openBrowserSite(input) {
     await fs.promises.mkdir(config.userDataDir, { recursive: true });
     const launchArgs = [
       "--user-data-dir=" + config.userDataDir,
-      "--remote-debugging-port=9222",
+      "--remote-debugging-port=0",
       "--no-first-run",
       "--no-default-browser-check"
     ];
@@ -1060,7 +1152,7 @@ async function openBrowserSite(input) {
     launchArgs.push(targetUrl);
     addDiagnosticLog("edge_launch_requested", {
       executable: path.basename(edge), profileMode: recoveryProfile ? "isolated-recovery" : browserProfileSelection.mode,
-      userDataDir: config.userDataDir, debuggingPort: 9222, attempt: attemptNumber,
+      userDataDir: config.userDataDir, debuggingPort: 0, attempt: attemptNumber,
       targetOrigin: new URL(targetUrl).origin
     });
     activeEdgeUserDataDir = config.userDataDir;
@@ -1075,9 +1167,10 @@ async function openBrowserSite(input) {
       };
       throw error;
     }
+    const launchedEndpoint = await readEdgeDevToolsEndpoint(config.userDataDir);
     addDiagnosticLog("edge_launch_cdp_ready", {
       pid: processInfo?.pid || null, targetId: loaded.id,
-      targetOrigin: new URL(loaded.url).origin, debuggingPort: 9222, attempt: attemptNumber,
+      targetOrigin: new URL(loaded.url).origin, debuggingPort: launchedEndpoint.port, attempt: attemptNumber,
       userDataDir: config.userDataDir
     });
     return {
@@ -1098,7 +1191,7 @@ async function openBrowserSite(input) {
     const recoverable = ["EDGE_CONNECTION_TIMEOUT", "EDGE_NAVIGATION_TIMEOUT", "EDGE_WEBSOCKET_ERROR", "EDGE_COMMAND_TIMEOUT"].includes(error?.code);
     const recovery = await getEdgeRecoveryContext(null);
     addDiagnosticLog("edge_launch_cdp_failed", {
-      attempt: 1, pid: error.details?.launchPid || null, debuggingPort: 9222,
+      attempt: 1, pid: error.details?.launchPid || null, debuggingPort: 0,
       cdpReachable: recovery.cdpReachable === true, recoveryError: recovery.error || null,
       code: error.code || null, message: error.message || String(error), recovery
     });
@@ -1139,19 +1232,19 @@ async function openBrowserSite(input) {
     const recovery = await getEdgeRecoveryContext(null);
     const causeInfo = retryError.details?.nativeCode || firstError?.details?.nativeCode || null;
     addDiagnosticLog("edge_launch_recovery_failed", {
-      attempts: 2, debuggingPort: 9222, nativeCode: causeInfo,
+      attempts: 2, debuggingPort: 0, nativeCode: causeInfo,
       firstCode: firstError?.code || null, retryCode: retryError.code || null,
       firstError: firstError?.message || String(firstError),
       retryError: retryError?.message || String(retryError), recovery
     });
     const error = new Error(
       causeInfo === "ECONNREFUSED"
-        ? "После двух попыток порт 9222 не слушается (ECONNREFUSED). Edge не запустил CDP: возможно, экземпляр с выбранным профилем уже работает и передал ему ссылку без флага отладки. Резервный изолированный запуск также не подтвердил CDP. Закрой только зависший процесс Cosmos Edge, затем повтори запуск; обычные окна Edge не завершай принудительно."
-        : "После двух попыток Cosmos Assistant не подтвердил CDP на 127.0.0.1:9222. Проверь, что Edge доступен, а профиль Bridge не занят другим экземпляром. Обычное ручное открытие сайта не восстанавливает CDP."
+        ? "Не удалось подключиться к CDP управляемого Edge (127.0.0.1 с динамическим портом DevToolsActivePort). Личный профиль и обычные окна не затрагивались. Для профиля Cosmos Bridge самостоятельно запускает Edge с удалённой отладкой; включать её вручную через edge://inspect не требуется."
+        : "После двух попыток Bridge не подтвердил CDP управляемого Edge на 127.0.0.1 с динамическим портом DevToolsActivePort. Личный профиль не затрагивался. Bridge использует изолированный профиль Cosmos и не просит закрывать обычные окна."
     );
     error.code = causeInfo === "ECONNREFUSED" ? "EDGE_CONNECTION_TIMEOUT" : (retryError.code || "EDGE_NAVIGATION_TIMEOUT");
     error.details = {
-      attempts: 2, endpoint: "127.0.0.1:9222", nativeCode: causeInfo,
+      attempts: 2, endpoint: "DevToolsActivePort", nativeCode: causeInfo,
       firstError: { code: firstError?.code || null, message: String(firstError?.message || firstError).slice(0, 500) },
       retryError: { code: retryError?.code || null, message: String(retryError?.message || retryError).slice(0, 500) },
       recovery
@@ -1177,21 +1270,41 @@ async function getEdgeRecoveryContext(targetId,fetchImpl=fetch) {
       return {cdpReachable:false,targetId,targetStillOpen:false,tabs:[],error:String(error&&error.message||error).slice(0,300)};
     }
   }
-  // Older Edge builds may still expose the legacy HTTP discovery endpoint.
-  // Newer Edge remote debugging exposes the browser WebSocket via DevToolsActivePort instead.
-  try {
-    const response=await fetchImpl("http://127.0.0.1:9222/json/list",{signal:AbortSignal.timeout(3000)});
-    if(!response.ok) return {cdpReachable:false,httpStatus:response.status,targetId,targetStillOpen:false,tabs:[]};
-    const targets=await response.json();
-    const pages=(Array.isArray(targets)?targets:[]).filter(item=>item&&item.type==="page").slice(0,20);
-    return {
-      cdpReachable:true,targetId,targetStillOpen:pages.some(item=>item.id===targetId),
-      activeTargetId:activeBrowserTargetId||null,
-      tabs:pages.map(item=>({id:String(item.id||""),title:String(item.title||"").slice(0,160),url:safeUrl(item.url)}))
-    };
-  } catch(error) {
-    return {cdpReachable:false,targetId,targetStillOpen:false,tabs:[],error:String(error&&error.message||error).slice(0,300)};
+  // The Edge port is dynamic. Never assume 9222: resolve the endpoint from the selected profile.
+  const launchConfig=currentEdgeLaunchConfig();
+  const candidates=[
+    {userDataDir:activeEdgeUserDataDir,source:"active-session"},
+    {userDataDir:launchConfig.userDataDir,source:"selected-profile"}
+  ];
+  if(browserProfileSelection.mode==="cosmos") candidates.push({userDataDir:EDGE_USER_DATA_DIR,source:"existing-user-edge-fallback"});
+  const seen=new Set();
+  const errors=[];
+  for(const candidate of candidates){
+    if(!candidate.userDataDir) continue;
+    const key=path.resolve(candidate.userDataDir);
+    if(seen.has(key)) continue;
+    seen.add(key);
+    let endpoint;
+    try{endpoint=await readEdgeDevToolsEndpoint(candidate.userDataDir);}
+    catch(error){errors.push(String(error&&error.message||error));continue;}
+    if(!(await isLocalTcpPortListening(endpoint.port))){
+      errors.push("CDP port "+endpoint.port+" from DevToolsActivePort is not listening ("+candidate.source+").");
+      continue;
+    }
+    try{
+      const response=await fetchImpl("http://127.0.0.1:"+endpoint.port+"/json/list",{signal:AbortSignal.timeout(3000)});
+      if(!response.ok){errors.push("CDP HTTP discovery returned "+response.status+" on port "+endpoint.port+".");continue;}
+      const targets=await response.json();
+      const pages=(Array.isArray(targets)?targets:[]).filter(item=>item&&item.type==="page").slice(0,20);
+      return {
+        cdpReachable:true,targetId,targetStillOpen:pages.some(item=>item.id===targetId),
+        activeTargetId:activeBrowserTargetId||null,
+        endpointPort:endpoint.port,endpointSource:candidate.source,
+        tabs:pages.map(item=>({id:String(item.id||""),title:String(item.title||"").slice(0,160),url:safeUrl(item.url)}))
+      };
+    }catch(error){errors.push(String(error&&error.message||error).slice(0,240));}
   }
+  return {cdpReachable:false,targetId,targetStillOpen:false,tabs:[],error:errors.join("; ").slice(0,500)||"No DevToolsActivePort endpoint was found for the selected Edge profile."};
 }
 
 async function loadPuppeteerCore() {
@@ -1215,9 +1328,13 @@ async function readEdgeDevToolsEndpoint(userDataDir, fsImpl = fs) {
   try {
     raw = await fsImpl.promises.readFile(filePath, "utf8");
   } catch (cause) {
-    const error = new Error("Edge не предоставил файл DevToolsActivePort. Включи Remote debugging в edge://inspect или запусти выбранный профиль с CDP.");
+    const error = new Error("Edge не предоставил файл DevToolsActivePort. Для задач в личном профиле требуется доступный CDP endpoint; если личная вкладка не обязательна, можно перейти в изолированный профиль Cosmos.");
     error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
-    error.details = { filePath, cause: String(cause && cause.message || cause).slice(0, 240) };
+    error.details = {
+      filePath, cause: String(cause && cause.message || cause).slice(0, 240),
+      recoveryAction: { tool: "select_edge_profile", args: { mode: "cosmos" } },
+      recoveryHint: 'CDP в пользовательском профиле недоступен. Если задача не требует личных вкладок и пользователь разрешил изолированный профиль, вызови select_edge_profile с mode:"cosmos" — Bridge сам запустит управляемый Edge с динамическим портом.'
+    };
     throw error;
   }
   const lines = String(raw).trim().split(/\r?\n/);
@@ -1244,6 +1361,153 @@ async function isLocalTcpPortListening(port, timeoutMs = 500) {
   });
 }
 
+async function launchCosmosEdgeForAttach(puppeteer, deps) {
+  deps = deps || {};
+  const profileMode = deps.profileMode || browserProfileSelection.mode;
+  if (profileMode !== "cosmos") return null;
+  const platform = deps.platform || process.platform;
+  if (platform !== "win32") {
+    const error = new Error("Автозапуск управляемого Edge для attach доступен только в Windows.");
+    error.code = "EDGE_AUTO_LAUNCH_UNSUPPORTED";
+    throw error;
+  }
+
+  const profileDir = deps.userDataDir || BROWSER_PROFILE_DIR;
+  const getProcesses = deps.getRunningEdgeProcesses || getRunningEdgeProcesses;
+  const findOwners = deps.findEdgeProcessesUsingProfile || findEdgeProcessesUsingProfile;
+  let processes;
+  try {
+    processes = getProcesses();
+  } catch (cause) {
+    const error = new Error("Не удалось проверить владельца профиля Cosmos; запуск Edge отменён, чтобы не создать дубликат.");
+    error.code = "EDGE_PROCESS_CHECK_FAILED";
+    error.cause = cause;
+    throw error;
+  }
+  const owners = findOwners(processes, profileDir);
+  if (owners.length) {
+    const error = new Error("Изолированный профиль Cosmos уже используется запущенным процессом Edge, но его CDP endpoint недоступен. Bridge не запустит второй экземпляр.");
+    error.code = "EDGE_COSMOS_PROFILE_IN_USE";
+    error.details = {
+      processIds: owners.map(item => Number(item.ProcessId || item.processId)).filter(Number.isFinite),
+      profileDir, duplicateLaunchPrevented: true
+    };
+    throw error;
+  }
+
+  const launch = deps.launchDetached || launchDetached;
+  const executable = deps.edgeExecutable || findEdgeExecutable();
+  const readEndpoint = deps.readEdgeDevToolsEndpoint || readEdgeDevToolsEndpoint;
+  const isListening = deps.isLocalTcpPortListening || isLocalTcpPortListening;
+  const connect = deps.connect || ((endpoint) => puppeteer.connect({
+    browserWSEndpoint: endpoint.wsEndpoint, timeout: 7000, protocolTimeout: 15000
+  }));
+  const sleep = deps.sleep || (ms => new Promise(resolve => setTimeout(resolve, ms)));
+  const now = deps.now || Date.now;
+  const timeoutMs = Number.isFinite(deps.timeoutMs) ? deps.timeoutMs : 15000;
+  const args = [
+    "--user-data-dir=" + profileDir,
+    "--remote-debugging-port=0",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "about:blank"
+  ];
+
+  addDiagnosticLog("edge_launch_requested", {
+    executable: path.basename(executable), profileMode: "cosmos-auto-attach",
+    userDataDir: profileDir, debuggingPort: 0, targetOrigin: "about:blank"
+  });
+  activeEdgeUserDataDir = profileDir;
+  const processInfo = await launch(executable, args);
+  const deadline = now() + timeoutMs;
+  let lastError = null;
+  while (now() < deadline) {
+    let endpoint = null;
+    try {
+      endpoint = await readEndpoint(profileDir);
+      if (await isListening(endpoint.port)) {
+        const browser = await connect(endpoint);
+        addDiagnosticLog("edge_launch_cdp_ready", {
+          pid: processInfo?.pid || null, debuggingPort: endpoint.port,
+          endpointSource: "cosmos-auto-attach", userDataDir: profileDir
+        });
+        return { browser, endpoint, endpointSource: "cosmos-auto-attach" };
+      }
+    } catch (error) {
+      lastError = error;
+    }
+    await sleep(250);
+  }
+  const launchPid = Number(processInfo?.pid) || null;
+  let processTerminated = false;
+  let terminationError = null;
+  if (launchPid) {
+    try {
+      const currentProcesses = getProcesses();
+      const currentOwners = findOwners(currentProcesses, profileDir);
+      const isOurProfileProcess = currentOwners.some(item => Number(item.ProcessId || item.processId) === launchPid);
+      if (isOurProfileProcess) {
+        const terminate = deps.killProcessTree || ((pid) => {
+          const result = spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+            encoding: "utf8", timeout: 10000, windowsHide: true
+          });
+          if (result.error) throw result.error;
+          if (result.status !== 0) throw new Error(String(result.stderr || "taskkill не подтвердил завершение процесса.").trim().slice(0, 400));
+          return true;
+        });
+        processTerminated = await terminate(launchPid) !== false;
+      }
+    } catch (cause) {
+      terminationError = String(cause?.message || cause).slice(0, 400);
+    }
+  }
+  if (activeEdgeUserDataDir && path.resolve(activeEdgeUserDataDir) === path.resolve(profileDir)) activeEdgeUserDataDir = null;
+  const error = new Error("Bridge запустил управляемый Edge (PID " + String(launchPid || "неизвестен") + "), но не получил рабочий DevToolsActivePort за " + timeoutMs + " мс. Собственный процесс Edge " + (processTerminated ? "завершён" : "не удалось безопасно подтвердить и завершить") + "; состояние профиля очищено для следующей попытки. Личный профиль и обычные окна не затрагивались.");
+  error.code = "EDGE_LAUNCH_ENDPOINT_TIMEOUT";
+  error.details = {
+    userDataDir: profileDir, launchPid, timeoutMs, processTerminated,
+    terminationError, cause: String(lastError?.message || lastError || "DevToolsActivePort unavailable").slice(0, 400)
+  };
+  addDiagnosticLog("edge_launch_cdp_failed", { code: error.code, ...error.details });
+  throw error;
+}
+
+async function connectToExistingEdgeProfile(puppeteer, userDataDir, source, deps) {
+  deps = deps || {};
+  const readEndpoint = deps.readEdgeDevToolsEndpoint || readEdgeDevToolsEndpoint;
+  const isListening = deps.isLocalTcpPortListening || isLocalTcpPortListening;
+  const connect = deps.connect || ((endpoint) => puppeteer.connect({
+    browserWSEndpoint: endpoint.wsEndpoint, timeout: 7000, protocolTimeout: 15000
+  }));
+  const endpoint = await readEndpoint(userDataDir);
+  if (!(await isListening(endpoint.port))) {
+    const error = new Error(
+      "DevToolsActivePort найден, но порт 127.0.0.1:" + endpoint.port +
+      " не слушается. Текущая сессия Edge не подключена к CDP; обычные окна и профиль не затрагивались."
+    );
+    error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
+    error.details = {
+      endpointFile: endpoint.filePath, endpointSource: source,
+      port: endpoint.port, profileMode: deps.profileMode || browserProfileSelection.mode,
+      staleEndpointIgnored: true,
+      recoveryAction: { tool: "select_edge_profile", args: { mode: "cosmos" } },
+      recoveryHint: 'CDP в пользовательском профиле недоступен. Если задача не требует личных вкладок и пользователь разрешил изолированный профиль, вызови select_edge_profile с mode:"cosmos" — Bridge сам запустит управляемый Edge с динамическим портом.'
+    };
+    (deps.addDiagnosticLog || addDiagnosticLog)("edge_cdp_not_listening", error.details);
+    throw error;
+  }
+  let browser;
+  try {
+    browser = await connect(endpoint);
+  } catch (cause) {
+    const error = cause instanceof Error ? cause : new Error(String(cause));
+    error.edgeEndpoint = endpoint;
+    error.edgeEndpointSource = source;
+    throw error;
+  }
+  return { browser, endpoint, endpointSource: source };
+}
+
 async function getPuppeteerContext() {
   if (puppeteerBrowser && puppeteerContext) return puppeteerContext;
   if (puppeteerConnectPromise) return await puppeteerConnectPromise;
@@ -1254,9 +1518,10 @@ async function getPuppeteerContext() {
       { userDataDir: activeEdgeUserDataDir, source: "active-session", fallback: false },
       { userDataDir: launchConfig.userDataDir, source: "selected-profile", fallback: false }
     ];
-    if (browserProfileSelection.mode === "cosmos") candidates.push({ userDataDir: EDGE_USER_DATA_DIR, source: "existing-user-edge-fallback", fallback: true });
+    // Cosmos mode must remain isolated; never attach to the personal Edge User Data directory.
     const seen = new Set();
     const endpointErrors = [];
+    const unavailableEndpoints = [];
     const connectErrors = [];
     let browser = null;
     let endpoint = null;
@@ -1265,18 +1530,37 @@ async function getPuppeteerContext() {
       const userDataDir = candidate.userDataDir;
       if (!userDataDir || seen.has(path.resolve(userDataDir))) continue;
       seen.add(path.resolve(userDataDir));
-      let candidateEndpoint;
-      try { candidateEndpoint = await readEdgeDevToolsEndpoint(userDataDir); }
-      catch (error) { endpointErrors.push(error); continue; }
-      if (candidate.fallback && !(await isLocalTcpPortListening(candidateEndpoint.port))) continue;
       try {
-        browser = await puppeteer.connect({ browserWSEndpoint: candidateEndpoint.wsEndpoint, timeout: 7000, protocolTimeout: 15000 });
-        endpoint = candidateEndpoint;
-        endpointSource = candidate.source;
+        const attached = await connectToExistingEdgeProfile(puppeteer, userDataDir, candidate.source);
+        browser = attached.browser;
+        endpoint = attached.endpoint;
+        endpointSource = attached.endpointSource;
         break;
-      } catch (error) { connectErrors.push({ error, endpoint: candidateEndpoint, source: candidate.source }); }
+      } catch (error) {
+        if (error.code === "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE") unavailableEndpoints.push(error);
+        else if (error.edgeEndpoint) connectErrors.push({ error, endpoint: error.edgeEndpoint, source: error.edgeEndpointSource || candidate.source });
+        else endpointErrors.push(error);
+      }
+    }
+    let autoLaunchError = null;
+    if (!browser && browserProfileSelection.mode === "cosmos") {
+      try {
+        const launched = await launchCosmosEdgeForAttach(puppeteer);
+        if (launched) {
+          browser = launched.browser;
+          endpoint = launched.endpoint;
+          endpointSource = launched.endpointSource;
+        }
+      } catch (error) {
+        autoLaunchError = error;
+        addDiagnosticLog("edge_auto_attach_launch_failed", {
+          code: error.code || null, message: String(error.message || error).slice(0, 400),
+          details: error.details || null
+        });
+      }
     }
     if (!browser) {
+      if (autoLaunchError) throw autoLaunchError;
       if (connectErrors.length) {
         const failed = connectErrors[connectErrors.length - 1];
         const cause = failed.error;
@@ -1290,8 +1574,17 @@ async function getPuppeteerContext() {
         };
         throw wrapped;
       }
+      if (unavailableEndpoints.length) {
+        const error = unavailableEndpoints[0];
+        error.message = "DevTools/CDP недоступен в выбранном пользовательском профиле. Bridge не будет закрывать окна Edge или запускать второй экземпляр личного профиля. Если личные вкладки не нужны и пользователь разрешил изолированный профиль, выбери Cosmos.";
+        error.details = Object.assign({}, error.details || {}, {
+          recoveryAction: { tool: "select_edge_profile", args: { mode: "cosmos" } },
+          recoveryHint: 'CDP в пользовательском профиле недоступен. Если задача не требует личных вкладок и пользователь разрешил изолированный профиль, вызови select_edge_profile с mode:"cosmos" — Bridge сам запустит управляемый Edge с динамическим портом.'
+        });
+        throw error;
+      }
       if (endpointErrors.length) throw endpointErrors[0];
-      const error = new Error("Не найден активный DevTools endpoint Edge: порт не слушается или файл DevToolsActivePort отсутствует.");
+      const error = new Error(browserProfileSelection.mode === "cosmos" ? "Не найден активный DevTools endpoint Edge: порт не слушается или файл DevToolsActivePort отсутствует. В режиме Cosmos Bridge сам запускает управляемый Edge; личные окна не закрываются." : "Не найден активный DevTools endpoint Edge: порт не слушается или файл DevToolsActivePort отсутствует. Bridge не закрывает окна и не запускает второй экземпляр автоматически.");
       error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
       throw error;
     }
@@ -1348,12 +1641,24 @@ function getPuppeteerPage(target) {
   return page;
 }
 
+function isRetryableEdgeTargetsError(error) {
+  if (!error || error instanceof TypeError) return false;
+  const code = String(error.code || "");
+  if (/^(?:PUPPETEER_NOT_INSTALLED|EDGE_DEVTOOLS_ENDPOINT_INVALID|EDGE_CONTEXT_UNAVAILABLE|EDGE_TARGET_CLOSED)$/.test(code)) return false;
+  if (/^(?:EDGE_CONNECTION_FAILED|EDGE_CONNECTION_TIMEOUT|ECONNRESET|ETIMEDOUT|EPIPE|EHOSTUNREACH|ENETUNREACH|ERR_SOCKET_CLOSED)$/.test(code)) return true;
+  if (code === "ECONNREFUSED" || code === "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE") return false;
+  const message = String(error.message || error);
+  return /(?:websocket|connection).*(?:closed|reset|refused|timeout|timed out)|(?:closed|reset|refused|timeout|timed out).*(?:websocket|connection)/i.test(message);
+}
+
 async function edgeTargets() {
   let lastError = null;
+  let attempts = 0;
   for (let attempt = 0; attempt < 3; attempt++) {
+    attempts++;
     try {
       const context = await getPuppeteerContext();
-      const pages = context.pages();
+      const pages = await context.pages();
       const targets = [];
       for (const page of pages) {
         const id = puppeteerPageId(page);
@@ -1367,18 +1672,21 @@ async function edgeTargets() {
       }
       if (activeBrowserTargetId && !targets.some(target => target.id === activeBrowserTargetId)) {
         activeBrowserTargetId = targets[0] && targets[0].id || null;
+      } else if (!activeBrowserTargetId && targets.length) {
+        // Register the initial about:blank page as the active Cosmos tab.
+        activeBrowserTargetId = targets[0].id;
       }
       return targets;
     } catch (error) {
       lastError = error;
-      if (error && error.code === "PUPPETEER_NOT_INSTALLED") throw error;
-      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
+      if (!isRetryableEdgeTargetsError(error) || attempt >= 2) break;
+      await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
     }
   }
   activeBrowserTargetId = null;
   const causeInfo = getErrorCauseChain(lastError);
   const error = lastError instanceof Error ? lastError : new Error(String(lastError || "Неизвестная ошибка подключения Edge."));
-  error.details = Object.assign({}, error.details && typeof error.details === "object" ? error.details : {}, { attempts: 3, nativeCode: causeInfo.nativeCode, errorChain: causeInfo.chain });
+  error.details = Object.assign({}, error.details && typeof error.details === "object" ? error.details : {}, { attempts, nativeCode: causeInfo.nativeCode, errorChain: causeInfo.chain });
   if (!error.code) error.code = "EDGE_CONNECTION_FAILED";
   addDiagnosticLog("edge_puppeteer_unreachable", { code: error.code, ...error.details, message: error.message });
   throw error;
@@ -1450,11 +1758,11 @@ async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 15000) {
 
 async function edgeEvaluate(target, expression) {
   const page = getPuppeteerPage(target);
-  const guardedExpression = "(async()=>{try{return {__cosmosEvalOk:true,value:await (" + expression + ")}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||" + JSON.stringify("Error") + ",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
+  const guardedExpression = "(async()=>{try{const candidate=await (" + expression + ");const value=typeof candidate===\"function\"?await candidate():candidate;return {__cosmosEvalOk:true,value}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||" + JSON.stringify("Error") + ",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
   let timer;
   try {
     const envelope = await Promise.race([
-      page.evaluate("() => (" + guardedExpression + ")"),
+      page.evaluate(guardedExpression),
       new Promise((_, reject) => {
         timer = setTimeout(async () => {
           const error = new Error("Истекло время ожидания Puppeteer после 20 секунд. Состояние страницы неизвестно: команда могла успеть выполниться; не повторяй её вслепую.");
@@ -1464,13 +1772,29 @@ async function edgeEvaluate(target, expression) {
         }, 20000);
       })
     ]);
-    if (envelope && envelope.__cosmosEvalOk === false) {
+    const isObjectEnvelope = envelope !== null && typeof envelope === "object" && !Array.isArray(envelope);
+    const hasCosmosEvalOk = isObjectEnvelope && Object.prototype.hasOwnProperty.call(envelope, "__cosmosEvalOk");
+    if (hasCosmosEvalOk && envelope.__cosmosEvalOk === false) {
       const error = new Error("INTERNAL_ERROR: " + envelope.name + ": " + envelope.message);
       error.code = "INTERNAL_ERROR";
       error.details = { name: envelope.name, message: envelope.message, stack: envelope.stack, targetId: target.id, url: page.url() };
       throw error;
     }
-    return envelope && envelope.__cosmosEvalOk === true ? envelope.value : envelope;
+    if (hasCosmosEvalOk && envelope.__cosmosEvalOk === true && Object.prototype.hasOwnProperty.call(envelope, "value")) {
+      return envelope.value;
+    }
+    const actualKeys = isObjectEnvelope ? Object.keys(envelope).slice(0, 30) : [];
+    const error = new Error("Puppeteer вернул результат неожиданного формата; ожидался конверт Cosmos evaluate.");
+    error.code = "EDGE_EVALUATE_UNEXPECTED_FORMAT";
+    error.details = {
+      targetId: target && target.id || null,
+      url: page.url(),
+      actualType: envelope === null ? "null" : typeof envelope,
+      actualKeys,
+      hasCosmosEvalOk
+    };
+    addDiagnosticLog("edge_evaluate_unexpected_format", error.details);
+    throw error;
   } catch (error) {
     if (error && error.code) throw error;
     const wrapped = new Error("Puppeteer не смог выполнить действие на странице: " + String(error && error.message || error).slice(0, 400));
@@ -1517,7 +1841,7 @@ async function edgeCommand(target, method, params) {
 async function getBrowserSnapshot(site) {
   const target=await activeSiteTarget(site||"current");
   const collect=function(){
-    function normalizeText(value){return String(value||"").replace(/\\s+/g," ").trim().slice(0,180);}
+    function normalizeText(value){return String(value||"").replace(/\s+/g," ").trim().slice(0,180);}
     function isVisible(element){
       const style=getComputedStyle(element);
       const bounds=element.getBoundingClientRect();
@@ -1546,13 +1870,19 @@ async function getBrowserSnapshot(site) {
       const bounds=element.getBoundingClientRect();
       const labels=element.labels?Array.from(element.labels).map(function(label){return normalizeText(label.innerText);}).filter(Boolean):[];
       const inputType=(element.getAttribute("type")||"").toLowerCase();
-      const textValue=element.innerText||element.textContent||element.value;
+      const visibleText=element.innerText||element.textContent||"";
+      const ariaLabelValue=element.getAttribute("aria-label")||"";
+      const labelledByText=(element.getAttribute("aria-labelledby")||"").split(/\s+/).map(function(id){const node=document.getElementById(id);return node?(node.innerText||node.textContent||""):"";}).filter(Boolean).join(" ");
+      const titleValue=element.getAttribute("title")||"";
+      const altValue=element.getAttribute("alt")||"";
       const roleValue=element.getAttribute("role")||"";
       const nameValue=element.getAttribute("name")||"";
       const placeholderValue=element.getAttribute("placeholder")||"";
+      const inputLabel=["button","submit","reset"].includes(inputType)?element.value||"":"";
+      const accessibleName=normalizeText(ariaLabelValue||labelledByText||labels.join(" ")||titleValue||altValue||visibleText||placeholderValue||inputLabel);
       const signatureParts=[
         element.tagName.toLowerCase(),
-        normalizeText(textValue),
+        normalizeText(visibleText||element.value),
         roleValue,
         nameValue,
         placeholderValue,
@@ -1567,13 +1897,13 @@ async function getBrowserSnapshot(site) {
         selector:selectorPath(element),
         tag:element.tagName.toLowerCase(),
         role:roleValue,
-        text:normalizeText(textValue),
-        ariaLabel:normalizeText(element.getAttribute("aria-label")),
-        title:normalizeText(element.getAttribute("title")),
+        text:accessibleName,
+        ariaLabel:normalizeText(ariaLabelValue),
+        title:normalizeText(titleValue),
         placeholder:normalizeText(placeholderValue),
         name:nameValue,
         type:inputType,
-        value:element.type==="password"?null:(("value" in element)?String(element.value||"").slice(0,300):null),
+        value:(element.tagName==="TEXTAREA"||(element.tagName==="INPUT"&&!["button","submit","reset","checkbox","radio","range","color"].includes(inputType))||element.isContentEditable)?null:(("value" in element)?String(element.value||"").slice(0,300):null),
         checked:("checked" in element)?!!element.checked:null,
         disabled:!!element.disabled,
         readOnly:!!element.readOnly,
@@ -1600,16 +1930,18 @@ async function getBrowserSnapshot(site) {
   };
 }
 async function attachFreshSnapshot(site,error) {
-  if (!["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED","OVERLAY_STILL_PRESENT"].includes(error.code)) return error;
+  if (!["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","ELEMENT_MATCH_FAILED","STALE_REF","CLICK_BLOCKED","OVERLAY_STILL_PRESENT"].includes(error.code)) return error;
   try {
     const fresh = await getBrowserSnapshot(site || "current");
+    const availableElements=fresh.elements.slice(0,40).map(item=>({ref:item.ref,tag:item.tag,role:item.role,text:item.text,ariaLabel:item.ariaLabel,title:item.title,placeholder:item.placeholder,disabled:item.disabled}));
     error.details = {
       ...(error.details || {}),
       snapshotId: fresh.snapshotId,
       targetUrl: fresh.url,
+      availableElements,
       refreshedSnapshot: { snapshotId: fresh.snapshotId, url: fresh.url, elements: fresh.elements.slice(0, 40), totalElements: fresh.elements.length, truncated: fresh.elements.length > 40 }
     };
-    error.message = String(error.message || error.code) + " Автоматически создан новый DOM-снапшот; используй его snapshotId и актуальные ref.";
+    error.message = String(error.message || error.code) + " Автоматически создан новый DOM-снапшот; используй его snapshotId и актуальные ref. Доступные элементы с ref: " + JSON.stringify(availableElements);
   } catch (refreshError) {
     error.details = { ...(error.details || {}), snapshotRefreshError: String(refreshError.message || refreshError) };
   }
@@ -1916,13 +2248,87 @@ async function pressBrowserKey(site,key,confirmed=false){
   return {success:true,key:value,message:"Клавиша "+value+" отправлена активному элементу страницы через DevTools. Снапшоты этой вкладки инвалидированы; снапшоты других вкладок сохранены."};
 }
 
+function browserPageReadInPage() {
+  const body=document.body||null;
+  const innerText=body?String(body.innerText||""):"";
+  const textContent=body?String(body.textContent||""):"";
+  const source=innerText.trim()?innerText:textContent;
+  const text=source.replace(/\u00a0/g," ").replace(/[ \t]+\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim().slice(0,20000);
+  const links=Array.from(document.querySelectorAll("a[href]")).map(a=>({
+    title:String(a.innerText||a.textContent||a.getAttribute("aria-label")||a.title||"").trim().replace(/\s+/g," ").slice(0,240),
+    url:a.href
+  })).filter(a=>a.title&&/^https?:/.test(a.url)).slice(0,100);
+  const html=document.documentElement||null;
+  return {
+    title:document.title||"",
+    url:location.href,
+    readyState:document.readyState||"",
+    bodyExists:!!body,
+    bodyTextLength:innerText.length,
+    bodyTextContentLength:textContent.length,
+    htmlTextLength:html?String(html.innerText||html.textContent||"").length:0,
+    text,
+    links
+  };
+}
+function browserPageReadDiagnostics(page) {
+  return {
+    title:String(page&&page.title||""),
+    url:String(page&&page.url||""),
+    readyState:String(page&&page.readyState||""),
+    bodyExists:page&&page.bodyExists===true,
+    bodyTextLength:Number(page&&page.bodyTextLength||0),
+    bodyTextContentLength:Number(page&&page.bodyTextContentLength||0),
+    htmlTextLength:Number(page&&page.htmlTextLength||0),
+    textLength:String(page&&page.text||"").trim().length
+  };
+}
 async function readActiveBrowserPage(site) {
   const target=await activeSiteTarget(site||"current");
-  const expression="({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title&&/^https?:/.test(a.url)).slice(0,100)})";
-  let page=null;
-  for(let i=0;i<10;i++){page=await edgeEvaluate(target,expression);if(page&&page.text&&page.text.trim().length>30)break;await new Promise(r=>setTimeout(r,1000));}
-  if(!page||!page.text||page.text.trim().length<=30)throw new Error("Текст страницы не появился за 10 секунд. Возможно, сайт загружается или требует авторизации.");
-  return {...page,text:page.text.slice(0,20000),links:(page.links||[]).slice(0,100),message:"Прочитаны заголовок, текст и ссылки активной страницы."};
+  const startedAt=Date.now(),deadline=startedAt+5000;
+  let page=null, evaluateError=null, attempt=0, evaluateReturnType=null;
+  do {
+    attempt++;
+    try {
+      page=await edgeEvaluate(target,"("+browserPageReadInPage.toString()+")()");
+      evaluateReturnType={type:typeof page,keys:page&&typeof page==="object"?Object.keys(page).slice(0,30):[]};
+    } catch(error) {
+      evaluateError={name:String(error&&error.name||"Error"),message:String(error&&error.message||error).slice(0,1000),code:String(error&&error.code||"")};
+      break;
+    }
+    if(page&&String(page.text||"").trim().length>0)break;
+    if(Date.now()>=deadline)break;
+    await new Promise(resolve=>setTimeout(resolve,Math.min(500,Math.max(1,deadline-Date.now()))));
+  } while(Date.now()<=deadline);
+  if(!page||!String(page.text||"").trim()) {
+    const pageDiagnostics=browserPageReadDiagnostics(page);
+    const details={
+      targetId:target.id,
+      title:pageDiagnostics.title||String(target.title||""),
+      url:pageDiagnostics.url||String(target.url||""),
+      readyState:pageDiagnostics.readyState,
+      bodyExists:pageDiagnostics.bodyExists,
+      bodyTextLength:pageDiagnostics.bodyTextLength,
+      bodyTextContentLength:pageDiagnostics.bodyTextContentLength,
+      htmlTextLength:pageDiagnostics.htmlTextLength,
+      textLength:pageDiagnostics.textLength,
+      targetType:String(target.type||"unknown"),
+      targetTitle:String(target.title||""),
+      targetUrl:String(target.url||""),
+      evaluateReturnType,
+      evaluateError,
+      attempt,
+      waitedMs:Date.now()-startedAt
+    };
+    addDiagnosticLog("browser_page_read_empty",details);
+    const visibleTitle=details.title||"недоступен";
+    const visibleUrl=details.url||"недоступен";
+    const error=new Error("Текст страницы не извлечён. Заголовок: "+visibleTitle+". URL: "+visibleUrl+". Подробности сохранены в диагностике browser_page_read_empty.");
+    error.code="BROWSER_PAGE_TEXT_EMPTY";
+    error.details=details;
+    throw error;
+  }
+  return {...page,title:String(page.title||target.title||""),url:String(page.url||target.url||""),text:String(page.text).slice(0,20000),links:(page.links||[]).slice(0,100),message:"Прочитаны заголовок, URL, текст и ссылки активной страницы."};
 }
 async function scrollBrowserPage(site,direction,pixels) {
   if(!["up","down"].includes(direction))throw new Error("Направление прокрутки должно быть up или down.");
@@ -1933,15 +2339,25 @@ async function scrollBrowserPage(site,direction,pixels) {
 }
 async function waitBrowserPage(site,seconds) {
   const delay=Math.max(1,Math.min(10,Number(seconds)||2));
-  await activeSiteTarget(site||"current");
-  await new Promise(resolve=>setTimeout(resolve,delay*1000));
-  return await readActiveBrowserPage(site||"current");
+  const target=await activeSiteTarget(site||"current");
+  const startedAt=Date.now(),deadline=startedAt+delay*1000;
+  let page=null;
+  do {
+    page=await edgeEvaluate(target,"("+browserPageReadInPage.toString()+")()");
+    if(page&&String(page.text||"").trim().length>0) {
+      return {success:true,pageReady:true,...page,waitedMs:Date.now()-startedAt,message:"Текст DOM появился после ожидания; страница прочитана."};
+    }
+    if(Date.now()>=deadline)break;
+    await new Promise(resolve=>setTimeout(resolve,Math.min(500,Math.max(1,deadline-Date.now()))));
+  } while(Date.now()<=deadline);
+  const diagnostics=browserPageReadDiagnostics(page);
+  addDiagnosticLog("browser_page_wait_empty",{targetId:target.id,...diagnostics,waitedMs:Date.now()-startedAt});
+  return {success:true,pageReady:false,...diagnostics,waitedMs:Date.now()-startedAt,message:"Навигация доступна, но текст DOM пока отсутствует. Повторять чтение без изменения состояния страницы не следует."};
 }
-
 async function openBrowserUrl(input) {
   const parsed=new URL(await assertPublicBrowserUrl(input)),targets=await edgeTargets();
-  const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}});
-  if(!target)throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
+  const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}})||targets.find(t=>t.url==="about:blank")||targets[0];
+  if(!target)throw new Error("Не найдена управляемая вкладка Edge Cosmos. Bridge должен сначала подключиться или запустить профиль Cosmos.");
   activeBrowserTargetId=target.id;
   const previousUrl=target.url||"about:blank";
   const page=getPuppeteerPage(target);
@@ -2073,7 +2489,7 @@ function siteDomains(site) {
 }
 async function activeSiteTarget(site) {
   const domains=siteDomains(site),tabs=await edgeTargets();
-  if(site==="current"){const t=tabs.find(x=>x.id===activeBrowserTargetId)||tabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});if(!t)throw new Error("Не найдена активная вкладка Edge Cosmos.");validatePublicUrl(t.url,{allowLocalBridge:true});activeBrowserTargetId=t.id;return t;}
+  if(site==="current"){const t=tabs.find(x=>x.id===activeBrowserTargetId)||tabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}})||tabs.find(x=>x.url==="about:blank")||tabs[0];if(!t)throw new Error("Не найдена активная вкладка Edge Cosmos.");if(t.url!=="about:blank")validatePublicUrl(t.url,{allowLocalBridge:true});activeBrowserTargetId=t.id;return t;}
   if(!domains)throw new Error("Укажи current или домен открытой вкладки.");
   const matches=tabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
   const t=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];if(!t)throw new Error("Не найдена активная вкладка сайта: "+site+".");activeBrowserTargetId=t.id;return t;
@@ -2124,6 +2540,11 @@ async function clickBrowserElement(site,text,confirmed) {
   if(!inspected||!inspected.ok){
     const error=new Error(inspected&&inspected.error||"Не удалось найти элемент.");
     if(inspected&&inspected.diagnostic){error.code=inspected.diagnostic.error;error.details=inspected.diagnostic;}
+    else if(inspected&&String(inspected.error||"").startsWith("Не найден элемент.")){
+      error.code="ELEMENT_MATCH_FAILED";
+      error.details={targetId:target.id,targetUrl:target.url,wanted:label};
+      throw await attachFreshSnapshot(site,error);
+    }
     throw error;
   }
   const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
@@ -2599,6 +3020,11 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "open_application") {
     if (process.platform !== "win32") throw new Error("Открытие приложений доступно только в Windows.");
     const app = String(args.app || "");
+    if (typeof args.path === "string" && /^\s*--/.test(args.path)) {
+      const error = new Error("Для управляемого запуска Edge используй select_edge_profile с режимом cosmos; ручные флаги запуска не поддерживаются.");
+      error.code = "EDGE_LAUNCH_FLAGS_NOT_SUPPORTED";
+      throw error;
+    }
     const allowed = {
       notepad: "notepad.exe",
       calculator: "calc.exe",
@@ -2610,7 +3036,11 @@ async function executeLocalFunction(name, args, context = {}) {
       cmd: "cmd.exe"
     };
     let executable = allowed[app];
-    if (app === "edge") executable = findEdgeExecutable();
+    if (app === "edge") {
+      const error = new Error("Для браузерных задач не запускай Edge через open_application. Используй select_edge_profile с mode='cosmos' для управляемого запуска; обычные окна Edge Bridge не запускает.");
+      error.code = "EDGE_MANAGED_LAUNCH_REQUIRED";
+      throw error;
+    }
     if (app === "chrome") {
       const chromeCandidates = [
         path.join(process.env["ProgramFiles"] || "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"),
@@ -2635,7 +3065,11 @@ async function executeLocalFunction(name, args, context = {}) {
     return { success: true, message: "Запущено приложение: " + app };
   }
   if (name === "list_edge_profiles") return listEdgeProfiles();
-  if (name === "select_edge_profile") return await setEdgeProfile(args.directory);
+  if (name === "select_edge_profile") {
+    if (args.mode === "cosmos" || args.directory === "cosmos") return await setEdgeProfile("cosmos");
+    if (args.mode === "user" || args.directory) return await setEdgeProfile(args.directory);
+    throw new Error("Укажи mode='cosmos' либо точный directory пользовательского профиля.");
+  }
   if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
   if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,userConfirmed);
   if (name === "dismiss_browser_overlay") return await dismissBrowserOverlay(args.site,args.overlaySelector);
@@ -2964,7 +3398,49 @@ function summarizeProviderRequest(payload, body) {
     functionDefinitionCount: Array.isArray(payload && payload.functions) ? payload.functions.length : 0
   };
 }
+let providerFetchDispatcher = null;
+function getProviderFetchDispatcher() {
+  if (!providerFetchDispatcher) {
+    const { Agent } = require("undici");
+    providerFetchDispatcher = new Agent({ connect: { timeout: 30_000 } });
+  }
+  return providerFetchDispatcher;
+}
+
+function isRetryableProviderConnectionError(error) {
+  const causeInfo = getErrorCauseChain(error);
+  return ["UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "ECONNRESET", "ETIMEDOUT"].includes(String(causeInfo.nativeCode || ""));
+}
+
+async function fetchWithNetworkRetry(url, options, retries = 1, fetchImpl = fetch, dispatcherFactory = getProviderFetchDispatcher, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  const dispatcher = dispatcherFactory();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchImpl(url, { ...options, dispatcher });
+    } catch (error) {
+      const causeInfo = getErrorCauseChain(error);
+      if (!isRetryableProviderConnectionError(error) || attempt >= retries) throw error;
+      const waitMs = 2500;
+      addDiagnosticLog("provider_network_retry", {
+        provider: modelConfig.provider, model: modelConfig.model,
+        stage: "chat_completion_request", attempt: attempt + 1,
+        nextAttempt: attempt + 2, maxAttempts: retries + 1,
+        nativeCode: causeInfo.nativeCode, waitMs,
+        errorChain: causeInfo.chain
+      });
+      await sleep(waitMs);
+    }
+  }
+}
+
 async function requestProvider(messages, includeFunctions) {
+  const providerMessages = modelConfig.provider === "gigachat" ? normalizeGigaChatTranscript(messages) : messages;
+  if (modelConfig.provider === "gigachat" && includeFunctions && !providerMessages.some(message => message && ["user","function"].includes(message.role))) {
+    const error = new Error("GIGACHAT_TRANSCRIPT_MISSING_USER_OR_FUNCTION: запрос с функциями не отправлен — в транскрипте отсутствует сообщение user или function. Проверь compactTranscript и сохрани последний запрос пользователя.");
+    error.code = "GIGACHAT_TRANSCRIPT_MISSING_USER_OR_FUNCTION";
+    addDiagnosticLog("provider_request_rejected", { provider: modelConfig.provider, model: modelConfig.model, errorCode: error.code, messageCount: providerMessages.length, messageRoles: providerMessages.map(message => String(message && message.role || "unknown")), functionsRequested: true });
+    throw error;
+  }
   let authorization;
   try{authorization=await providerAuthorization(modelConfig.provider);}catch(error){
     addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"authorization",errorCode:error.code||error.name||"AUTHORIZATION_ERROR",message:String(error.message||error).slice(0,500)});
@@ -2972,7 +3448,6 @@ async function requestProvider(messages, includeFunctions) {
   }
   const headers = { Authorization: authorization, "Content-Type": "application/json" };
   if (modelConfig.provider === "gigachat") headers["User-Agent"] = "CosmosAssistant/0.3";
-  const providerMessages = modelConfig.provider === "gigachat" ? normalizeGigaChatTranscript(messages) : messages;
   const payload = { model: modelConfig.model, messages: providerMessages, temperature: 0.3, stream: false };
   if (includeFunctions) {
     if (modelConfig.provider === "gigachat") {
@@ -3006,12 +3481,19 @@ async function requestProvider(messages, includeFunctions) {
       catch(error){addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"authorization_retry",errorCode:error.code||error.name||"AUTHORIZATION_ERROR",message:String(error.message||error).slice(0,500)});throw error;}
     }
     try {
-      response=await fetch(providerUrl(modelConfig.provider, "/chat/completions"), {
+      response = await fetchWithNetworkRetry(providerUrl(modelConfig.provider, "/chat/completions"), {
         method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(90000)
       });
-    } catch(error) {
-      const causeInfo=getErrorCauseChain(error);
-      addDiagnosticLog("provider_request_failed",{provider:modelConfig.provider,model:modelConfig.model,stage:"chat_completion_request",durationMs:Date.now()-startedAt,errorCode:error.name||"NETWORK_ERROR",nativeCode:causeInfo.nativeCode,errorChain:causeInfo.chain,httpStatus:null,requestId:null,contentType:null,responseReceived:false,...requestDiagnostics,message:String(error.message||error).slice(0,500)});
+    } catch (error) {
+      const causeInfo = getErrorCauseChain(error);
+      addDiagnosticLog("provider_request_failed", {
+        provider: modelConfig.provider, model: modelConfig.model,
+        stage: "chat_completion_request", durationMs: Date.now() - startedAt,
+        errorCode: error.name || "NETWORK_ERROR", nativeCode: causeInfo.nativeCode,
+        errorChain: causeInfo.chain, httpStatus: null, requestId: null,
+        contentType: null, responseReceived: false, ...requestDiagnostics,
+        message: String(error.message || error).slice(0, 500)
+      });
       throw error;
     }
     if(modelConfig.provider!=="gigachat"||response.status!==401||authAttempt===1)break;
@@ -3049,27 +3531,47 @@ function normalizeTranscript(input) {
   const systemMessages = source.filter(message => message && message.role === "system");
   const rest = source.filter(message => message && message.role !== "system");
   const systemContent = systemMessages.map(message => String(message.content || "").trim()).filter(Boolean).join("\n\n");
+  const edgeRecoveryProtocol = [
+    "ПРОТОКОЛ CDP/EDGE — ОБЯЗАТЕЛЕН:",
+    "Если браузерный инструмент вернул EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE или EDGE_PROFILE_IN_USE_WITHOUT_CDP в user-режиме, не повторяй browser-вызовы вслепую, не вызывай open_application для запуска Edge и не передавай ему флаги.",
+    "Если задача требует личную открытую вкладку, не переключайся молча в Cosmos: сообщи, что личный Edge недоступен через CDP, и не утверждай, что Cosmos-профиль содержит личные вкладки.",
+    "Если задача может быть выполнена в отдельном браузере и пользователь разрешил изолированный профиль, выполни recoveryAction из ошибки либо вызови select_edge_profile с аргументом {mode:\"cosmos\"}, затем повтори задачу в Cosmos Edge.",
+    "Не советуй edge://flags и не проси закрывать обычные окна Edge. Не выдумывай пути настроек. Для ручной диагностики личного Edge допустим только edge://inspect, и только если пользователь сам хочет восстановить доступ к личному профилю.",
+    "После трёх ошибок одного CDP-кода за один запрос прекрати повторы и честно сообщи, что CDP недоступен; следующий допустимый шаг — переход в Cosmos-режим, если это разрешено.",
+    "Для задачи «открой сайт и прочитай страницу» строго соблюдай порядок: сначала open_website и дождись успешного результата навигации; только после успеха вызывай read_browser_page. Не читай вкладку до открытия и не вызывай чтение повторно после ошибки открытия.",
+    "Если read_browser_page вернул BROWSER_PAGE_TEXT_EMPTY, допускается один вызов wait_browser_page для ожидания DOM-текста. Если pageReady=false или повторное чтение снова пустое, прекрати чтение этой страницы; не повторяй read_browser_page и wait_browser_page по кругу."
+  ].join("\n");
+  const defaultSystem = "Ты Cosmos Assistant — автономный помощник для безопасной работы с файлами, приложениями Windows и браузером. Выполняй порученные действия последовательно, проверяй результаты и соблюдай границы подтверждения опасных действий.";
+  const protocolMarker = "ПРОТОКОЛ CDP/EDGE — ОБЯЗАТЕЛЕН:";
+  const providerMarker = "\n\nТЕКУЩИЙ ПРОВАЙДЕР BRIDGE: ";
+  let baseSystem = systemContent || defaultSystem;
+  const previousProtocol = baseSystem.indexOf(protocolMarker);
+  if (previousProtocol >= 0) {
+    const providerContext = baseSystem.indexOf(providerMarker, previousProtocol);
+    baseSystem = baseSystem.slice(0, previousProtocol).trim() + (providerContext >= 0 ? baseSystem.slice(providerContext) : "");
+  }
   return [{
     role: "system",
-    content: systemContent || "Ты Cosmos Assistant — автономный помощник для безопасной работы с файлами, приложениями Windows и браузером. Выполняй порученные действия последовательно, проверяй результаты и соблюдай границы подтверждения опасных действий."
+    content: (baseSystem.trim() || defaultSystem) + "\n\n" + edgeRecoveryProtocol
   }, ...rest];
 }
 
 function compactTranscript(input) {
   const normalized=normalizeTranscript(input);
-  const system=normalized[0];
+  const system=normalized[0] || {role:"system",content:""};
   const rest=normalized.slice(1).map((message,index,array)=>{
     const oldTool=index<array.length-20&&["tool","function"].includes(message.role);
     if(oldTool&&typeof message.content==="string"&&message.content.length>1800)return {...message,content:JSON.stringify({contextPreview:message.content.slice(0,1500),truncated:true,note:"старый результат инструмента сокращён для сохранения контекста."})};
     return message;
   });
+  const lastUser=[...rest].reverse().find(message=>message&&message.role==="user")||null;
   const selected=[];
   let chars=JSON.stringify(system).length;
   for(let i=rest.length-1;i>=0;i--){
     const message=rest[i];
     const size=JSON.stringify(message).length;
     if(selected.length>=MAX_TRANSCRIPT_MESSAGES||chars+size>MAX_TRANSCRIPT_CHARS){
-      if(selected.length===0&&typeof message.content==="string"){
+      if(selected.length===0&&typeof message.content==="string"&&!["tool","function"].includes(message.role)){
         const room=Math.max(1000,MAX_TRANSCRIPT_CHARS-chars-500);
         selected.unshift({...message,content:message.content.slice(-room)});
       }
@@ -3078,8 +3580,32 @@ function compactTranscript(input) {
     selected.unshift(message);
     chars+=size;
   }
-  while(selected.length&&["tool","function"].includes(selected[0].role))selected.shift();
-  return [system,...selected];
+
+  // Never send orphan tool results or assistant tool calls whose results were compacted away.
+  const toolResultIds=new Set(selected.filter(message=>message.role==="tool"&&message.tool_call_id).map(message=>String(message.tool_call_id)));
+  const completeToolCallMessages=new Set();
+  const completeToolCallIds=new Set();
+  for(const message of selected){
+    if(message.role!=="assistant"||!Array.isArray(message.tool_calls)||!message.tool_calls.length)continue;
+    const ids=message.tool_calls.map(call=>String(call&&call.id||""));
+    if(ids.every(id=>id&&toolResultIds.has(id))){
+      completeToolCallMessages.add(message);
+      ids.forEach(id=>completeToolCallIds.add(id));
+    }
+  }
+  const functionResultNames=new Set(selected.filter(message=>message.role==="function"&&message.name).map(message=>String(message.name)));
+  const completeFunctionCalls=new Set(selected.filter(message=>message.role==="assistant"&&message.function_call&&functionResultNames.has(String(message.function_call.name||""))));
+  const completeFunctionNames=new Set([...completeFunctionCalls].map(message=>String(message.function_call.name||"")));
+  const cleaned=selected.filter(message=>{
+    if(message.role==="tool")return completeToolCallIds.has(String(message.tool_call_id||""));
+    if(message.role==="assistant"&&Array.isArray(message.tool_calls))return completeToolCallMessages.has(message);
+    if(message.role==="function")return completeFunctionNames.has(String(message.name||""));
+    if(message.role==="assistant"&&message.function_call)return completeFunctionCalls.has(message);
+    return true;
+  });
+  // The latest user instruction is mandatory even when a large tool-only tail exceeds the budget.
+  if(lastUser&&!cleaned.includes(lastUser))cleaned.unshift(lastUser);
+  return [system,...cleaned];
 }
 
 function fallbackFromTrace(actions) {
@@ -3099,26 +3625,37 @@ function normalizeToolBudget(value) {
 }
 
 function registerToolFailure(state,name,code) {
-  const failureKey=String(name)+":"+String(code||"TOOL_ERROR");
+  const errorCode=String(code||"TOOL_ERROR");
+  const failureKey=String(name)+":"+errorCode;
   state.repeatedFailures=state.repeatedFailures instanceof Map?state.repeatedFailures:new Map(state.repeatedFailures||[]);
   state.failuresByTool=state.failuresByTool instanceof Map?state.failuresByTool:new Map(state.failuresByTool||[]);
+  state.failuresByCode=state.failuresByCode instanceof Map?state.failuresByCode:new Map(state.failuresByCode||[]);
   const sameFailureCount=(state.repeatedFailures.get(failureKey)||0)+1;
   const toolFailureCount=(state.failuresByTool.get(String(name))||0)+1;
+  const codeFailureCount=(state.failuresByCode.get(errorCode)||0)+1;
   const totalFailureCount=(Number(state.totalToolFailures)||0)+1;
   state.repeatedFailures.set(failureKey,sameFailureCount);
   state.failuresByTool.set(String(name),toolFailureCount);
+  state.failuresByCode.set(errorCode,codeFailureCount);
   state.totalToolFailures=totalFailureCount;
   state.consecutiveFailureCount=state.lastFailureKey===failureKey?(state.consecutiveFailureCount||0)+1:1;
   state.lastFailureKey=failureKey;
   let reason="";
-  if(state.consecutiveFailureCount>=3) reason="одна и та же ошибка повторилась три раза подряд";
+  if(errorCode==="DNS_RESOLUTION_FAILED") {
+    reason="DNS lookup завершился терминальной ошибкой; повторный идентичный запрос в рамках задания запрещён";
+  } else if(name==="read_browser_page"&&errorCode==="BROWSER_PAGE_TEXT_EMPTY"&&sameFailureCount>=2) {
+    reason="после одного ожидания повторное чтение той же пустой страницы снова не дало текста";
+  } else if(["EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE","EDGE_PROFILE_IN_USE_WITHOUT_CDP"].includes(errorCode)&&codeFailureCount>=3) {
+    reason="один и тот же CDP-код ошибки встретился три раза в разных или одинаковых инструментах";
+    state.stopReason="CDP недоступен. Повторные вызовы остановлены; если задача не требует личных вкладок и пользователь разрешил изолированный профиль, следующий шаг — select_edge_profile с mode:\"cosmos\".";
+  } else if(state.consecutiveFailureCount>=3) reason="одна и та же ошибка повторилась три раза подряд";
   else if(toolFailureCount>=5) reason="инструмент достиг пяти ошибок за один запрос, даже с разными кодами";
   else if(totalFailureCount>=8) reason="достигнут общий предел восьми неудачных вызовов за один запрос";
   if(reason&&!state.stopReason){
-    state.stopReason="Защита остановила повторы: "+reason+". Инструмент: "+name+"; последняя ошибка: "+String(code||"TOOL_ERROR")+". Новые попытки в этом запросе запрещены.";
-    addDiagnosticLog("tool_retry_guard_triggered",{tool:name,errorCode:String(code||"TOOL_ERROR"),sameFailureCount,toolFailureCount,totalFailureCount,reason});
+    state.stopReason="Защита остановила повторы: "+reason+". Инструмент: "+name+"; последняя ошибка: "+errorCode+". Новые попытки в этом запросе запрещены.";
   }
-  return {sameFailureCount,toolFailureCount,totalFailureCount,stopReason:state.stopReason||null};
+  if(reason) addDiagnosticLog("tool_retry_guard_triggered",{tool:name,errorCode,sameFailureCount,toolFailureCount,codeFailureCount,totalFailureCount,reason});
+  return {sameFailureCount,toolFailureCount,codeFailureCount,totalFailureCount,stopReason:state.stopReason||null};
 }
 
 function recordConfirmedAction(state,name,result) {
@@ -3175,6 +3712,7 @@ async function runAssistantTurn(messages, options = {}) {
     images: [],
     repeatedFailures: new Map(),
     failuresByTool: new Map(),
+    failuresByCode: new Map(),
     totalToolFailures: 0,
     stopReason: "",
     totalUsage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
@@ -3185,6 +3723,7 @@ async function runAssistantTurn(messages, options = {}) {
   };
   if (!(state.repeatedFailures instanceof Map)) state.repeatedFailures = new Map(state.repeatedFailures || []);
   if (!(state.failuresByTool instanceof Map)) state.failuresByTool = new Map(state.failuresByTool || []);
+  if (!(state.failuresByCode instanceof Map)) state.failuresByCode = new Map(state.failuresByCode || []);
   state.totalToolFailures = Number(state.totalToolFailures) || 0;
   state.transcript=applyProviderCapabilityContext(state.transcript,modelConfig.provider);
   if (options.completedCall) appendToolResult(state, options.completedCall.item, options.completedCall.result);
@@ -3240,6 +3779,7 @@ async function runAssistantTurn(messages, options = {}) {
             images: (state.images || []).slice(),
             repeatedFailures: new Map(state.repeatedFailures),
             failuresByTool: new Map(state.failuresByTool),
+            failuresByCode: new Map(state.failuresByCode),
             totalToolFailures: state.totalToolFailures
           };
           const pending = {
@@ -3324,6 +3864,7 @@ async function runAssistantTurn(messages, options = {}) {
       data = await requestProvider(compactTranscript(state.transcript), true);
     } catch (error) {
       state.stopReason = "Ошибка запроса к модели: " + String(error.message || error).slice(0, 500);
+      state.modelRequestFailed = true;
       addDiagnosticLog("model_request_error", { round: state.modelRounds, error: state.stopReason });
       break;
     }
@@ -3389,6 +3930,18 @@ async function runAssistantTurn(messages, options = {}) {
         toolCallsUsed: state.toolCallsUsed, toolBudget: state.toolBudget
       };
     }
+  }
+
+  if(state.modelRequestFailed){
+    const failureText=state.actions.length
+      ? fallbackFromTrace(state.actions)+"\n\n"+state.stopReason
+      : "Запрос не выполнен: "+state.stopReason+". Повторный запрос для генерации отчёта не отправлялся.";
+    return {
+      text:failureText,images:state.images||[],files:state.files,
+      serverSummary:await buildServerSummary(state,[]),
+      model:modelConfig.model,usage:state.totalUsage,provider:modelConfig.provider,
+      actions:state.actions,toolCallsUsed:state.toolCallsUsed,toolBudget:state.toolBudget
+    };
   }
 
   const finalTranscript = compactTranscript(state.transcript);
