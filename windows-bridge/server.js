@@ -591,9 +591,9 @@ const LOCAL_FUNCTIONS = [
   { name: "write_project_file", description: "Создать или изменить текстовый файл внутри существующего Git-проекта в рабочих папках Cosmos. Перед перезаписью создаёт резервную копию. Разрешены только JS/JSON/HTML/CSS/Markdown/TXT/BAT/PS1/YAML.", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
-  { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint", "powershell", "cmd"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
+  { name: "open_application", description: "Открыть разрешённую программу Windows. Не используй для запуска Edge в браузерных/CDP-задачах и никогда не передавай аргументы или флаги запуска; для управляемого Edge используй select_edge_profile с mode='cosmos'.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint", "powershell", "cmd"], description: "Идентификатор приложения" }, path: { type: "string", description: "Путь к объекту; не аргументы или флаги запуска" } }, required: ["app"] } },
   { name: "list_edge_profiles", description: "Показать имена доступных профилей Microsoft Edge без чтения паролей, cookie или токенов. Используй, когда пользователь просит работать в уже авторизованной сессии своего браузера.", parameters: { type: "object", properties: {} } },
-  { name: "select_edge_profile", description: "Выбрать профиль Microsoft Edge по directory из list_edge_profiles. Перед выбором убедись, что пользователь явно разрешил работу в своём профиле. Bridge не закрывает обычные окна; для управления уже открытым пользовательским профилем требуется включённая удалённая отладка (CDP).", parameters: { type: "object", properties: { directory: { type: "string", description: "Точное поле directory из list_edge_profiles; например Default" } }, required: ["directory"] } },
+  { name: "select_edge_profile", description: "Выбрать режим Edge. Для изолированного управляемого браузера передай mode='cosmos'; Bridge сам запустит отдельный профиль с динамическим CDP-портом. Для личного профиля передай точный directory из list_edge_profiles. Переключение на Cosmos не даёт доступа к личным вкладкам и не закрывает личные окна.", parameters: { type: "object", properties: { mode: { type: "string", enum: ["cosmos", "user"] }, directory: { type: "string", description: "Точное поле directory из list_edge_profiles; требуется для mode='user'" } } } },
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
   { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Проверяет сигнатуру, видимость и перекрытие в точке клика; безопасно восстанавливает только уникальный STALE_REF на той же вкладке и странице. Для рискованных действий нужно подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
   { name: "dismiss_browser_overlay", description: "Закрыть оверлей после CLICK_BLOCKED. Передавай только overlaySelector из blocker.overlay.selector в диагностике. Использует единственную явную кнопку закрытия или Escape и проверяет, что слой исчез.", parameters: { type: "object", properties: { site: { type: "string" }, overlaySelector: { type: "string" } }, required: ["site", "overlaySelector"] } },
@@ -1040,10 +1040,14 @@ async function openBrowserSite(input) {
       processIds, endpointSource: "selected-user-profile", duplicateLaunchPrevented: true
     });
     const error = new Error(
-      "Выбранный профиль Edge уже используется обычным окном, но доступный CDP endpoint не найден. Второе окно и резервный профиль не запускались, чтобы сохранить авторизованную сессию. Bridge не будет закрывать обычные окна Edge. Для управления этой уже открытой сессией включи удалённую отладку в текущем экземпляре Edge либо выбери изолированный профиль Cosmos."
+      "Выбранный профиль Edge уже используется обычным окном, но доступный CDP endpoint не найден. Второе окно и резервный профиль не запускались; личные окна и профиль не затрагивались. Для задач без доступа к личным вкладкам можно выбрать изолированный профиль Cosmos."
     );
     error.code = "EDGE_PROFILE_IN_USE_WITHOUT_CDP";
-    error.details = { processIds, profileDirectory: primaryConfig.profileDirectory, endpointSource: "selected-user-profile", duplicateLaunchPrevented: true };
+    error.details = {
+      processIds, profileDirectory: primaryConfig.profileDirectory, endpointSource: "selected-user-profile", duplicateLaunchPrevented: true,
+      recoveryAction: { tool: "select_edge_profile", args: { mode: "cosmos" } },
+      recoveryHint: 'Профиль занят без CDP. Если задача не требует личных вкладок и пользователь разрешил изолированный профиль, вызови select_edge_profile с mode:"cosmos". Не запускай Edge вручную и не проси закрывать обычные окна.'
+    };
     throw error;
   }
 
@@ -1236,9 +1240,13 @@ async function readEdgeDevToolsEndpoint(userDataDir, fsImpl = fs) {
   try {
     raw = await fsImpl.promises.readFile(filePath, "utf8");
   } catch (cause) {
-    const error = new Error("Edge не предоставил файл DevToolsActivePort. Включи Remote debugging в edge://inspect или запусти выбранный профиль с CDP.");
+    const error = new Error("Edge не предоставил файл DevToolsActivePort. Для задач в личном профиле требуется доступный CDP endpoint; если личная вкладка не обязательна, можно перейти в изолированный профиль Cosmos.");
     error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
-    error.details = { filePath, cause: String(cause && cause.message || cause).slice(0, 240) };
+    error.details = {
+      filePath, cause: String(cause && cause.message || cause).slice(0, 240),
+      recoveryAction: { tool: "select_edge_profile", args: { mode: "cosmos" } },
+      recoveryHint: 'CDP в пользовательском профиле недоступен. Если задача не требует личных вкладок и пользователь разрешил изолированный профиль, вызови select_edge_profile с mode:"cosmos" — Bridge сам запустит управляемый Edge с динамическим портом.'
+    };
     throw error;
   }
   const lines = String(raw).trim().split(/\r?\n/);
@@ -1393,7 +1401,9 @@ async function connectToExistingEdgeProfile(puppeteer, userDataDir, source, deps
     error.details = {
       endpointFile: endpoint.filePath, endpointSource: source,
       port: endpoint.port, profileMode: deps.profileMode || browserProfileSelection.mode,
-      staleEndpointIgnored: true
+      staleEndpointIgnored: true,
+      recoveryAction: { tool: "select_edge_profile", args: { mode: "cosmos" } },
+      recoveryHint: 'CDP в пользовательском профиле недоступен. Если задача не требует личных вкладок и пользователь разрешил изолированный профиль, вызови select_edge_profile с mode:"cosmos" — Bridge сам запустит управляемый Edge с динамическим портом.'
     };
     (deps.addDiagnosticLog || addDiagnosticLog)("edge_cdp_not_listening", error.details);
     throw error;
@@ -1478,7 +1488,11 @@ async function getPuppeteerContext() {
       }
       if (unavailableEndpoints.length) {
         const error = unavailableEndpoints[0];
-        error.message += " Чтобы читать уже открытую вкладку, включи разрешение удалённой отладки для текущего экземпляра Edge. Bridge не будет закрывать окна, перезапускать личный профиль или открывать второе окно.";
+        error.message = "DevTools/CDP недоступен в выбранном пользовательском профиле. Bridge не будет закрывать обычные окна или запускать второй экземпляр личного профиля. Если личные вкладки не нужны и пользователь разрешил изолированный профиль, выбери Cosmos.";
+        error.details = Object.assign({}, error.details || {}, {
+          recoveryAction: { tool: "select_edge_profile", args: { mode: "cosmos" } },
+          recoveryHint: 'CDP в пользовательском профиле недоступен. Если задача не требует личных вкладок и пользователь разрешил изолированный профиль, вызови select_edge_profile с mode:"cosmos" — Bridge сам запустит управляемый Edge с динамическим портом.'
+        });
         throw error;
       }
       if (endpointErrors.length) throw endpointErrors[0];
@@ -2802,6 +2816,11 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "open_application") {
     if (process.platform !== "win32") throw new Error("Открытие приложений доступно только в Windows.");
     const app = String(args.app || "");
+    if (typeof args.path === "string" && /^\s*--/.test(args.path)) {
+      const error = new Error("Для управляемого запуска Edge используй select_edge_profile с режимом cosmos; ручные флаги запуска не поддерживаются.");
+      error.code = "EDGE_LAUNCH_FLAGS_NOT_SUPPORTED";
+      throw error;
+    }
     const allowed = {
       notepad: "notepad.exe",
       calculator: "calc.exe",
@@ -2838,7 +2857,11 @@ async function executeLocalFunction(name, args, context = {}) {
     return { success: true, message: "Запущено приложение: " + app };
   }
   if (name === "list_edge_profiles") return listEdgeProfiles();
-  if (name === "select_edge_profile") return await setEdgeProfile(args.directory);
+  if (name === "select_edge_profile") {
+    if (args.mode === "cosmos" || args.directory === "cosmos") return await setEdgeProfile("cosmos");
+    if (args.mode === "user" || args.directory) return await setEdgeProfile(args.directory);
+    throw new Error("Укажи mode='cosmos' либо точный directory пользовательского профиля.");
+  }
   if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
   if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,userConfirmed);
   if (name === "dismiss_browser_overlay") return await dismissBrowserOverlay(args.site,args.overlaySelector);
@@ -3294,9 +3317,18 @@ function normalizeTranscript(input) {
   const systemMessages = source.filter(message => message && message.role === "system");
   const rest = source.filter(message => message && message.role !== "system");
   const systemContent = systemMessages.map(message => String(message.content || "").trim()).filter(Boolean).join("\n\n");
+  const edgeRecoveryProtocol = [
+    "ПРОТОКОЛ CDP/EDGE — ОБЯЗАТЕЛЕН:",
+    "Если браузерный инструмент вернул EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE или EDGE_PROFILE_IN_USE_WITHOUT_CDP в user-режиме, не повторяй browser-вызовы вслепую, не вызывай open_application для запуска Edge и не передавай ему флаги.",
+    "Если задача требует личную открытую вкладку, не переключайся молча в Cosmos: сообщи, что личный Edge недоступен через CDP, и не утверждай, что Cosmos-профиль содержит личные вкладки.",
+    "Если задача может быть выполнена в отдельном браузере и пользователь разрешил изолированный профиль, выполни recoveryAction из ошибки либо вызови select_edge_profile с аргументом {mode:\"cosmos\"}, затем повтори задачу в Cosmos Edge.",
+    "Не советуй edge://flags и не проси закрывать обычные окна Edge. Не выдумывай пути настроек. Для ручной диагностики личного Edge допустим только edge://inspect, и только если пользователь сам хочет восстановить доступ к личному профилю.",
+    "После трёх ошибок одного CDP-кода за один запрос прекрати повторы и честно сообщи, что CDP недоступен; следующий допустимый шаг — переход в Cosmos-режим, если это разрешено."
+  ].join("\n");
+  const baseSystem = systemContent || "Ты Cosmos Assistant — автономный помощник для безопасной работы с файлами, приложениями Windows и браузером. Выполняй порученные действия последовательно, проверяй результаты и соблюдай границы подтверждения опасных действий.";
   return [{
     role: "system",
-    content: systemContent || "Ты Cosmos Assistant — автономный помощник для безопасной работы с файлами, приложениями Windows и браузером. Выполняй порученные действия последовательно, проверяй результаты и соблюдай границы подтверждения опасных действий."
+    content: baseSystem + "\n\n" + edgeRecoveryProtocol
   }, ...rest];
 }
 
@@ -3344,26 +3376,33 @@ function normalizeToolBudget(value) {
 }
 
 function registerToolFailure(state,name,code) {
-  const failureKey=String(name)+":"+String(code||"TOOL_ERROR");
+  const errorCode=String(code||"TOOL_ERROR");
+  const failureKey=String(name)+":"+errorCode;
   state.repeatedFailures=state.repeatedFailures instanceof Map?state.repeatedFailures:new Map(state.repeatedFailures||[]);
   state.failuresByTool=state.failuresByTool instanceof Map?state.failuresByTool:new Map(state.failuresByTool||[]);
+  state.failuresByCode=state.failuresByCode instanceof Map?state.failuresByCode:new Map(state.failuresByCode||[]);
   const sameFailureCount=(state.repeatedFailures.get(failureKey)||0)+1;
   const toolFailureCount=(state.failuresByTool.get(String(name))||0)+1;
+  const codeFailureCount=(state.failuresByCode.get(errorCode)||0)+1;
   const totalFailureCount=(Number(state.totalToolFailures)||0)+1;
   state.repeatedFailures.set(failureKey,sameFailureCount);
   state.failuresByTool.set(String(name),toolFailureCount);
+  state.failuresByCode.set(errorCode,codeFailureCount);
   state.totalToolFailures=totalFailureCount;
   state.consecutiveFailureCount=state.lastFailureKey===failureKey?(state.consecutiveFailureCount||0)+1:1;
   state.lastFailureKey=failureKey;
   let reason="";
-  if(state.consecutiveFailureCount>=3) reason="одна и та же ошибка повторилась три раза подряд";
+  if(["EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE","EDGE_PROFILE_IN_USE_WITHOUT_CDP"].includes(errorCode)&&codeFailureCount>=3) {
+    reason="один и тот же CDP-код ошибки встретился три раза в разных или одинаковых инструментах";
+    state.stopReason="CDP недоступен. Повторные вызовы остановлены; если задача не требует личных вкладок и пользователь разрешил изолированный профиль, следующий шаг — select_edge_profile с mode:\"cosmos\".";
+  } else if(state.consecutiveFailureCount>=3) reason="одна и та же ошибка повторилась три раза подряд";
   else if(toolFailureCount>=5) reason="инструмент достиг пяти ошибок за один запрос, даже с разными кодами";
   else if(totalFailureCount>=8) reason="достигнут общий предел восьми неудачных вызовов за один запрос";
   if(reason&&!state.stopReason){
-    state.stopReason="Защита остановила повторы: "+reason+". Инструмент: "+name+"; последняя ошибка: "+String(code||"TOOL_ERROR")+". Новые попытки в этом запросе запрещены.";
-    addDiagnosticLog("tool_retry_guard_triggered",{tool:name,errorCode:String(code||"TOOL_ERROR"),sameFailureCount,toolFailureCount,totalFailureCount,reason});
+    state.stopReason="Защита остановила повторы: "+reason+". Инструмент: "+name+"; последняя ошибка: "+errorCode+". Новые попытки в этом запросе запрещены.";
   }
-  return {sameFailureCount,toolFailureCount,totalFailureCount,stopReason:state.stopReason||null};
+  if(reason) addDiagnosticLog("tool_retry_guard_triggered",{tool:name,errorCode,sameFailureCount,toolFailureCount,codeFailureCount,totalFailureCount,reason});
+  return {sameFailureCount,toolFailureCount,codeFailureCount,totalFailureCount,stopReason:state.stopReason||null};
 }
 
 function recordConfirmedAction(state,name,result) {
@@ -3420,6 +3459,7 @@ async function runAssistantTurn(messages, options = {}) {
     images: [],
     repeatedFailures: new Map(),
     failuresByTool: new Map(),
+    failuresByCode: new Map(),
     totalToolFailures: 0,
     stopReason: "",
     totalUsage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
@@ -3430,6 +3470,7 @@ async function runAssistantTurn(messages, options = {}) {
   };
   if (!(state.repeatedFailures instanceof Map)) state.repeatedFailures = new Map(state.repeatedFailures || []);
   if (!(state.failuresByTool instanceof Map)) state.failuresByTool = new Map(state.failuresByTool || []);
+  if (!(state.failuresByCode instanceof Map)) state.failuresByCode = new Map(state.failuresByCode || []);
   state.totalToolFailures = Number(state.totalToolFailures) || 0;
   state.transcript=applyProviderCapabilityContext(state.transcript,modelConfig.provider);
   if (options.completedCall) appendToolResult(state, options.completedCall.item, options.completedCall.result);
@@ -3485,6 +3526,7 @@ async function runAssistantTurn(messages, options = {}) {
             images: (state.images || []).slice(),
             repeatedFailures: new Map(state.repeatedFailures),
             failuresByTool: new Map(state.failuresByTool),
+            failuresByCode: new Map(state.failuresByCode),
             totalToolFailures: state.totalToolFailures
           };
           const pending = {
