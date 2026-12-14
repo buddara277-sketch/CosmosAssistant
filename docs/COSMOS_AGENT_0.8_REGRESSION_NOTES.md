@@ -82,3 +82,20 @@ GitHub Actions also runs the Windows Office script validation job. Passing CI do
 - GitHub Actions run `49117139514`: `node-check` success; `npm test` **133/133 passed, 0 failed**; `windows-office-script-check` success.
 - Additional run `49117139542`: `bridge-syntax` success.
 - These results validate syntax and automated regression tests only. A live GigaChat function-call replay, attachment to the user's running Edge session, page read-back and VK media playback still require Windows E2E acceptance.
+
+
+## Дополнение 14.12.2026 — DNS fail-fast и начальная вкладка Edge
+
+Диагностика Windows: `example.com` не разрешался через системный DNS и Google DNS по UDP, но успешно разрешался через Google DNS по TCP; `vk.ru` разрешался. Это указывает на проблему UDP DNS-пути/обработки отдельных запросов, но само по себе не доказывает блокировку со стороны провайдера.
+
+Изменения на `cosmos-agent-0.8-edge-fix`:
+- DNS resolver использует системный `dns.lookup` без дополнительных A/AAAA fallback-запросов после терминальной ошибки.
+- `ENOTFOUND`, `ENODATA`, `EAI_FAIL` завершаются сразу; только `EAI_AGAIN` получает одну повторную попытку с паузой 250 мс.
+- Один lookup ограничен тайм-аутом 5 секунд.
+- Успешные DNS-ответы кэшируются по hostname на 90 секунд; терминальные отрицательные результаты — на 5 секунд, чтобы повторные инструменты в рамках одного поручения не создавали новый запрос к тому же сломанному домену.
+- Ошибка Bridge сохраняет исходный native DNS code в `details.nativeCode` и классификации журнала.
+- `edgeTargets()` назначает первую управляемую страницу активной, включая начальную `about:blank`.
+- `openBrowserUrl()` и `activeSiteTarget("current")` могут переиспользовать `about:blank`; удалено требование вручную запускать Edge кнопкой Cosmos Assistant.
+- Системный протокол планирования требует сначала успешно выполнить `open_website`, и только затем читать страницу через `read_browser_page`.
+
+Добавлены регрессионные проверки кэша, отрицательного кэша, fail-fast для терминальных DNS-кодов, единственного retry для `EAI_AGAIN`, DNS timeout, выбора `about:blank` и последовательности открытия/чтения страницы.
