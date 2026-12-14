@@ -1470,6 +1470,8 @@ test("CDP recovery protocol is appended once and preserves provider context",()=
  assert.match(content,/Не советуй edge:\/\/flags/);
  assert.match(content,/не переключайся молча в Cosmos/);
  assert.match(content,/ТЕКУЩИЙ ПРОВАЙДЕР BRIDGE/);
+ assert.match(content,/сначала open_website и дождись успешного результата навигации/);
+ assert.match(content,/Не читай вкладку до открытия/);
  assert.match(content,/text2image/);
 });
 
