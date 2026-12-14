@@ -1536,13 +1536,15 @@ test("empty browser DOM read preserves target title and URL plus evaluate diagno
  const target={id:"tab-1",type:"page",title:"Example Domain",url:"https://example.org/"};
  const diagnostics=page=>({title:String(page&&page.title||""),url:String(page&&page.url||""),readyState:String(page&&page.readyState||""),bodyExists:page&&page.bodyExists===true,bodyTextLength:Number(page&&page.bodyTextLength||0),bodyTextContentLength:Number(page&&page.bodyTextContentLength||0),htmlTextLength:Number(page&&page.htmlTextLength||0),textLength:String(page&&page.text||"").trim().length});
  const logs=[];
+ let clock=1000;
+ const fakeDate={now:()=>{const current=clock;clock+=6000;return current;}};
  const fn=vm.runInNewContext("("+code+")",{
   activeSiteTarget:async()=>target,
   browserPageReadInPage:()=>({}),
   edgeEvaluate:async()=>({}),
   browserPageReadDiagnostics:diagnostics,
   addDiagnosticLog:(name,data)=>logs.push({name,data}),
-  Date,Promise,setTimeout
+  Date:fakeDate,Promise,setTimeout
  });
  await assert.rejects(fn("current"),error=>{
   assert.equal(error.code,"BROWSER_PAGE_TEXT_EMPTY");
