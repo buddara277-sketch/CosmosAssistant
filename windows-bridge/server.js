@@ -3603,7 +3603,7 @@ function compactTranscript(input) {
     if(message.role==="assistant"&&message.function_call)return completeFunctionCalls.has(message);
     return true;
   });
-  // The user's latest instruction is mandatory even when a large tool-only tail exceeds the budget.
+  // The latest user instruction is mandatory even when a large tool-only tail exceeds the budget.
   if(lastUser&&!cleaned.includes(lastUser))cleaned.unshift(lastUser);
   return [system,...cleaned];
 }
