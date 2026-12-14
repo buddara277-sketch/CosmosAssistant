@@ -1538,6 +1538,7 @@ test("empty browser DOM read preserves target title and URL plus evaluate diagno
  const logs=[];
  const fn=vm.runInNewContext("("+code+")",{
   activeSiteTarget:async()=>target,
+  browserPageReadInPage:()=>({}),
   edgeEvaluate:async()=>({}),
   browserPageReadDiagnostics:diagnostics,
   addDiagnosticLog:(name,data)=>logs.push({name,data}),
@@ -1561,6 +1562,7 @@ test("browser DOM evaluate exceptions are retained in diagnostics without blind 
  const logs=[];
  const fn=vm.runInNewContext("("+code+")",{
   activeSiteTarget:async()=>target,
+  browserPageReadInPage:()=>({}),
   edgeEvaluate:async()=>{throw Object.assign(new Error("execution context was destroyed"),{code:"INTERNAL_ERROR"});},
   browserPageReadDiagnostics:()=>({title:"",url:"",readyState:"",bodyExists:false,bodyTextLength:0,bodyTextContentLength:0,htmlTextLength:0,textLength:0}),
   addDiagnosticLog:(name,data)=>logs.push({name,data}),
