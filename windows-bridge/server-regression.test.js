@@ -1643,3 +1643,53 @@ test("Edge protocol limits empty page recovery to one wait attempt",()=>{
  assert.match(result[0].content,/один вызов wait_browser_page/);
  assert.match(result[0].content,/pageReady=false/);
 });
+
+
+test("edgeEvaluate unwraps only a valid Cosmos success envelope",async()=>{
+ const code=extractFunction("edgeEvaluate",true);
+ const page={evaluate:async()=>({__cosmosEvalOk:true,value:{text:"Example Domain",url:"https://example.org/"}}),url:()=>"https://example.org/"};
+ const fn=vm.runInNewContext("("+code+")",{getPuppeteerPage:()=>page,Promise,setTimeout,clearTimeout,Object,Array,String,Error,addDiagnosticLog:()=>{}});
+ const result=await fn({id:"tab-success"},"({text:'Example Domain'})");
+ assert.deepEqual(JSON.parse(JSON.stringify(result)),{text:"Example Domain",url:"https://example.org/"});
+});
+test("edgeEvaluate keeps guarded expression failures distinct from unexpected envelopes",async()=>{
+ const code=extractFunction("edgeEvaluate",true);
+ const page={evaluate:async()=>({__cosmosEvalOk:false,name:"TypeError",message:"bad expression",stack:"stack"}),url:()=>"https://example.org/"};
+ const fn=vm.runInNewContext("("+code+")",{getPuppeteerPage:()=>page,Promise,setTimeout,clearTimeout,Object,Array,String,Error,addDiagnosticLog:()=>{}});
+ await assert.rejects(fn({id:"tab-failure"},"throw new Error('bad')"),error=>{
+  assert.equal(error.code,"INTERNAL_ERROR");
+  assert.equal(error.details.name,"TypeError");
+  assert.equal(error.details.message,"bad expression");
+  return true;
+ });
+});
+test("edgeEvaluate rejects page-like objects without the Cosmos envelope marker",async()=>{
+ const code=extractFunction("edgeEvaluate",true);
+ const page={evaluate:async()=>({url:"https://example.org/",title:"Example Domain"}),url:()=>"https://example.org/"};
+ const logs=[];
+ const fn=vm.runInNewContext("("+code+")",{getPuppeteerPage:()=>page,Promise,setTimeout,clearTimeout,Object,Array,String,Error,addDiagnosticLog:(name,data)=>logs.push({name,data})});
+ await assert.rejects(fn({id:"tab-unexpected"},"({title:'Example Domain'})"),error=>{
+  assert.equal(error.code,"EDGE_EVALUATE_UNEXPECTED_FORMAT");
+  assert.deepEqual(JSON.parse(JSON.stringify(error.details.actualKeys)),["url","title"]);
+  assert.equal(error.details.hasCosmosEvalOk,false);
+  assert.equal(error.details.url,"https://example.org/");
+  return true;
+ });
+ assert.equal(logs[0].name,"edge_evaluate_unexpected_format");
+});
+test("empty browser page error includes the actual target title and URL",async()=>{
+ const code=extractFunction("readActiveBrowserPage",true);
+ const target={id:"tab-message",type:"page",title:"Example Domain",url:"https://example.org/"};
+ const diagnostics=page=>({title:"",url:"",readyState:"complete",bodyExists:true,bodyTextLength:0,bodyTextContentLength:0,htmlTextLength:0,textLength:0});
+ const fn=vm.runInNewContext("("+code+")",{
+  activeSiteTarget:async()=>target,browserPageReadInPage:()=>({}),edgeEvaluate:async()=>({title:"",url:"",text:""}),
+  browserPageReadDiagnostics:diagnostics,addDiagnosticLog:()=>{},Date:{now:()=>1000},
+  Promise,setTimeout
+ });
+ await assert.rejects(fn("current"),error=>{
+  assert.equal(error.code,"BROWSER_PAGE_TEXT_EMPTY");
+  assert.match(error.message,/Заголовок: Example Domain/);
+  assert.match(error.message,/URL: https:\/\/example\.org\//);
+  return true;
+ });
+});
