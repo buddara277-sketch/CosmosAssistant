@@ -2213,7 +2213,7 @@ function browserPageReadInPage() {
   const source=innerText.trim()?innerText:textContent;
   const text=source.replace(/\u00a0/g," ").replace(/[ \t]+\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim().slice(0,20000);
   const links=Array.from(document.querySelectorAll("a[href]")).map(a=>({
-    title:String(a.innerText||a.textContent||a.getAttribute("aria-label")||a.title||"").trim().replace(/\\s+/g," ").slice(0,240),
+    title:String(a.innerText||a.textContent||a.getAttribute("aria-label")||a.title||"").trim().replace(/\s+/g," ").slice(0,240),
     url:a.href
   })).filter(a=>a.title&&/^https?:/.test(a.url)).slice(0,100);
   const html=document.documentElement||null;
