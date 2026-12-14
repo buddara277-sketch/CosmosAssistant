@@ -473,7 +473,7 @@ test("text element match failure is typed and returns actionable fresh snapshot 
   });
 });
 test("expired and missing browser refs trigger a fresh snapshot",()=>{
-  assert.match(source,/\["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED","OVERLAY_STILL_PRESENT"\]\.includes\(error\.code\)/);
+  assert.match(source,/\["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","ELEMENT_MATCH_FAILED","STALE_REF","CLICK_BLOCKED","OVERLAY_STILL_PRESENT"\]\.includes\(error\.code\)/);
   assert.ok(source.includes("totalElements: fresh.elements.length"));
 });
 
