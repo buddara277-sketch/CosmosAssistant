@@ -1488,7 +1488,7 @@ async function getPuppeteerContext() {
       }
       if (unavailableEndpoints.length) {
         const error = unavailableEndpoints[0];
-        error.message = "DevTools/CDP недоступен в выбранном пользовательском профиле. Bridge не будет закрывать обычные окна или запускать второй экземпляр личного профиля. Если личные вкладки не нужны и пользователь разрешил изолированный профиль, выбери Cosmos.";
+        error.message = "DevTools/CDP недоступен в выбранном пользовательском профиле. Bridge не будет закрывать окна Edge или запускать второй экземпляр личного профиля. Если личные вкладки не нужны и пользователь разрешил изолированный профиль, выбери Cosmos.";
         error.details = Object.assign({}, error.details || {}, {
           recoveryAction: { tool: "select_edge_profile", args: { mode: "cosmos" } },
           recoveryHint: 'CDP в пользовательском профиле недоступен. Если задача не требует личных вкладок и пользователь разрешил изолированный профиль, вызови select_edge_profile с mode:"cosmos" — Bridge сам запустит управляемый Edge с динамическим портом.'
@@ -3330,10 +3330,17 @@ function normalizeTranscript(input) {
     "После трёх ошибок одного CDP-кода за один запрос прекрати повторы и честно сообщи, что CDP недоступен; следующий допустимый шаг — переход в Cosmos-режим, если это разрешено."
   ].join("\n");
   const defaultSystem = "Ты Cosmos Assistant — автономный помощник для безопасной работы с файлами, приложениями Windows и браузером. Выполняй порученные действия последовательно, проверяй результаты и соблюдай границы подтверждения опасных действий.";
-  const baseSystem = (systemContent || defaultSystem).split("ПРОТОКОЛ CDP/EDGE — ОБЯЗАТЕЛЕН:")[0].trim();
+  const protocolMarker = "ПРОТОКОЛ CDP/EDGE — ОБЯЗАТЕЛЕН:";
+  const providerMarker = "\n\nТЕКУЩИЙ ПРОВАЙДЕР BRIDGE: ";
+  let baseSystem = systemContent || defaultSystem;
+  const previousProtocol = baseSystem.indexOf(protocolMarker);
+  if (previousProtocol >= 0) {
+    const providerContext = baseSystem.indexOf(providerMarker, previousProtocol);
+    baseSystem = baseSystem.slice(0, previousProtocol).trim() + (providerContext >= 0 ? baseSystem.slice(providerContext) : "");
+  }
   return [{
     role: "system",
-    content: (baseSystem || defaultSystem) + "\n\n" + edgeRecoveryProtocol
+    content: (baseSystem.trim() || defaultSystem) + "\n\n" + edgeRecoveryProtocol
   }, ...rest];
 }
 
