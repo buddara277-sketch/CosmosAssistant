@@ -408,6 +408,22 @@ test("working folders include Desktop Ai and validate saved output",()=>{
   assert.ok(source.includes("verification?.verified!==true"));
   assert.ok(source.includes("Number(result.sheets)!==normalized.length"));
 });
+test("diagnostic redaction preserves interactive accessible names and hides text-entry values",()=>{
+  const fn=vm.runInNewContext("("+extractFunction("safeLogValue")+")",{String,URL});
+  const result=fn({
+    elements:[
+      {tag:"button",text:"Найти"},
+      {tag:"input",type:"search",text:"Поиск",value:"Кукушка Кино"},
+      {tag:"div",text:"private page body"}
+    ],
+    text:"private page body"
+  });
+  assert.equal(result.elements[0].text,"Найти");
+  assert.equal(result.elements[1].text,"Поиск");
+  assert.equal(result.elements[1].value,"[скрыто]");
+  assert.match(result.elements[2].text,/содержимое скрыто/);
+  assert.match(result.text,/содержимое скрыто/);
+});
 test("browser snapshot exposes accessible names but never returns text-entry values",async()=>{
   const code=extractFunction("getBrowserSnapshot",true);
   const root={nodeType:1,tagName:"HTML",id:"",children:[],parentElement:null};
