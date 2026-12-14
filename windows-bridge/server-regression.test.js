@@ -879,6 +879,7 @@ test("fetchWithNetworkRetry does not retry non-connection errors",async()=>{
 test("network failures have stable DNS, timeout, connection and HTTP classifications",()=>{
  const fn=vm.runInNewContext("("+extractFunction("classifyNetworkFailure")+")");
  assert.equal(fn({code:"ENOTFOUND",message:"dns"}).code,"DNS_RESOLUTION_FAILED");
+ assert.equal(fn({code:"DNS_RESOLUTION_FAILED",details:{nativeCode:"ENOTFOUND"},message:"dns"}).nativeCode,"ENOTFOUND");
  assert.equal(fn({code:"DNS_RESOLUTION_FAILED",message:"dns retries exhausted"}).code,"DNS_RESOLUTION_FAILED");
  assert.equal(fn({message:"fetch failed",cause:{code:"EAI_AGAIN"}}).code,"DNS_RESOLUTION_FAILED");
  assert.equal(fn({code:"ETIMEDOUT",message:"timeout"}).code,"NETWORK_TIMEOUT");
