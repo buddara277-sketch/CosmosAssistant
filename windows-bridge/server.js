@@ -1749,11 +1749,11 @@ async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 15000) {
 
 async function edgeEvaluate(target, expression) {
   const page = getPuppeteerPage(target);
-  const guardedExpression = "(async()=>{try{return {__cosmosEvalOk:true,value:await (" + expression + ")}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||" + JSON.stringify("Error") + ",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
+  const guardedExpression = "(async()=>{try{const candidate=await (" + expression + ");const value=typeof candidate===\"function\"?await candidate():candidate;return {__cosmosEvalOk:true,value}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||" + JSON.stringify("Error") + ",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
   let timer;
   try {
     const envelope = await Promise.race([
-      page.evaluate("() => (" + guardedExpression + ")"),
+      page.evaluate(guardedExpression),
       new Promise((_, reject) => {
         timer = setTimeout(async () => {
           const error = new Error("Истекло время ожидания Puppeteer после 20 секунд. Состояние страницы неизвестно: команда могла успеть выполниться; не повторяй её вслепую.");
