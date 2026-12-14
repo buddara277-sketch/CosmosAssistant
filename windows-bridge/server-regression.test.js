@@ -207,11 +207,11 @@ test("getPuppeteerContext invokes the isolated auto-launch fallback only in Cosm
  assert.match(source,/--remote-debugging-port=0/);
 });
 
-test("Edge profile messaging distinguishes Cosmos auto-launch from user mode",()=>{
- assert.match(source,/Bridge не закрывает обычные окна; для управления уже открытым пользовательским профилем требуется включённая удалённая отладка/);
+test("Edge profile messaging distinguishes isolated Cosmos mode from personal tabs",()=>{
+ assert.match(source,/Переключение на Cosmos не даёт доступа к личным вкладкам/);
  assert.doesNotMatch(source,/обычные окна Edge должны быть закрыты/i);
  assert.doesNotMatch(source,/Порт 9222 не слушается/);
- assert.match(source,/включать её вручную через edge:\/\/inspect не требуется/);
+ assert.match(source,/edge:\/\/inspect/);
 });
 
 test("Edge profile detection finds an already-running default profile and ignores child processes",()=>{
@@ -1363,13 +1363,14 @@ test("browser driver uses Puppeteer for Edge attachment, page navigation and eva
  assert.match(source,/bringToFront\(\)/);
 });
 
-test("Edge CDP attach checks the selected profile first and only uses the live personal Edge fallback in Cosmos mode",()=>{
+test("Edge CDP attach keeps Cosmos mode isolated from the personal Edge profile",()=>{
  const block=extractFunction("getPuppeteerContext",true);
  assert.match(block,/activeEdgeUserDataDir/);
  assert.match(block,/launchConfig\.userDataDir/);
  assert.match(block,/browserProfileSelection\.mode === "cosmos"/);
  assert.ok(block.includes("connectToExistingEdgeProfile(puppeteer, userDataDir, candidate.source)"));
- assert.match(block,/existing-user-edge-fallback/);
+ assert.doesNotMatch(block,/existing-user-edge-fallback/);
+ assert.doesNotMatch(block,/EDGE_USER_DATA_DIR, source:/);
  assert.match(block,/wrapped\.code = cause && cause\.code \|\| "EDGE_CONNECTION_FAILED"/);
  assert.doesNotMatch(block,/wrapped\.code = "EDGE_CONNECTION_TIMEOUT"/);
 });
@@ -1397,4 +1398,47 @@ test("Edge target enumeration preserves the original CDP error code after retrie
  const block=source.slice(source.indexOf("async function edgeTargets"),source.indexOf("async function waitForPageNetworkQuiet"));
  assert.match(block,/if \(!error\.code\) error\.code = "EDGE_CONNECTION_FAILED"/);
  assert.doesNotMatch(block,/error\.code = "EDGE_CONNECTION_TIMEOUT"/);
+});
+
+
+test("CDP retry guard counts the same CDP error across different tools",()=>{
+ const fn=vm.runInNewContext("("+extractFunction("registerToolFailure")+")",{
+  String,Number,Map,addDiagnosticLog:()=>{}
+ });
+ const state={repeatedFailures:new Map(),failuresByTool:new Map(),failuresByCode:new Map(),totalToolFailures:0,lastFailureKey:null,consecutiveFailureCount:0,stopReason:""};
+ fn(state,"list_browser_tabs","EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE");
+ fn(state,"open_website","EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE");
+ const result=fn(state,"read_browser_page","EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE");
+ assert.equal(state.failuresByCode.get("EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE"),3);
+ assert.equal(result.codeFailureCount,3);
+ assert.match(state.stopReason,/CDP недоступен/);
+ assert.match(state.stopReason,/select_edge_profile/);
+});
+
+test("CDP recovery protocol is appended once and directs the model to the correct tool",()=>{
+ const normalize=vm.runInNewContext("("+extractFunction("normalizeTranscript")+")",{Array,String});
+ const first=normalize([{role:"system",content:"Base instructions"}]);
+ const second=normalize(first);
+ const content=second[0].content;
+ assert.equal((content.match(/ПРОТОКОЛ CDP\/EDGE — ОБЯЗАТЕЛЕН:/g)||[]).length,1);
+ assert.match(content,/EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
+ assert.match(content,/select_edge_profile с аргументом/);
+ assert.match(content,/Не советуй edge:\/\/flags/);
+ assert.match(content,/не переключайся молча в Cosmos/);
+});
+
+test("open_application blocks Edge launches and command-line flags",()=>{
+ const start=source.indexOf('if (name === "open_application")');
+ const end=source.indexOf('if (name === "list_edge_profiles")',start);
+ const block=source.slice(start,end);
+ assert.match(block,/EDGE_LAUNCH_FLAGS_NOT_SUPPORTED/);
+ assert.match(block,/app === "edge"/);
+ assert.match(block,/EDGE_MANAGED_LAUNCH_REQUIRED/);
+ assert.match(source,/ручные флаги запуска не поддерживаются/);
+});
+
+test("select_edge_profile accepts explicit Cosmos mode without a personal directory",()=>{
+ assert.match(source,/mode: \{ type: "string", enum: \["cosmos", "user"\] \}/);
+ assert.match(source,/args\.mode === "cosmos" \|\| args\.directory === "cosmos"/);
+ assert.match(source,/setEdgeProfile\("cosmos"\)/);
 });
