@@ -791,7 +791,7 @@ function getErrorCauseChain(error, maxDepth = 5) {
 }
 
 function classifyNetworkFailure(error) {
- const code=String(error&&((error.code)||(error.cause&&error.cause.code)||(error.cause&&error.cause.cause&&error.cause.cause.code))||"").toUpperCase(),message=String(error&&error.message||error||"");
+ const code=String(error&&((error.details&&error.details.nativeCode)||(error.code)||(error.cause&&error.cause.code)||(error.cause&&error.cause.cause&&error.cause.cause.code))||"").toUpperCase(),message=String(error&&error.message||error||"");
  if(code==="DNS_RESOLUTION_FAILED"||["ENOTFOUND","EAI_AGAIN","EAI_FAIL","ENODATA"].includes(code))return {code:"DNS_RESOLUTION_FAILED",stage:"dns",nativeCode:code,message};
  if(["ETIMEDOUT","ESOCKETTIMEDOUT","ECONNABORTED"].includes(code)||/timeout|timed out|истекло время ожидания/i.test(message))return {code:"NETWORK_TIMEOUT",stage:"connection",nativeCode:code||null,message};
  if(["ECONNRESET","ECONNREFUSED","EHOSTUNREACH","ENETUNREACH","EPIPE"].includes(code))return {code:"NETWORK_CONNECTION_FAILED",stage:"connection",nativeCode:code,message};
