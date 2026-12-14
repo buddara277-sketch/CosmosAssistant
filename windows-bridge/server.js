@@ -1807,7 +1807,7 @@ async function edgeCommand(target, method, params) {
 async function getBrowserSnapshot(site) {
   const target=await activeSiteTarget(site||"current");
   const collect=function(){
-    function normalizeText(value){return String(value||"").replace(/\\s+/g," ").trim().slice(0,180);}
+    function normalizeText(value){return String(value||"").replace(/\s+/g," ").trim().slice(0,180);}
     function isVisible(element){
       const style=getComputedStyle(element);
       const bounds=element.getBoundingClientRect();
@@ -2211,7 +2211,7 @@ function browserPageReadInPage() {
   const innerText=body?String(body.innerText||""):"";
   const textContent=body?String(body.textContent||""):"";
   const source=innerText.trim()?innerText:textContent;
-  const text=source.replace(/\\u00a0/g," ").replace(/[ \\t]+\\n/g,"\\n").replace(/\\n{3,}/g,"\\n\\n").trim().slice(0,20000);
+  const text=source.replace(/\u00a0/g," ").replace(/[ \t]+\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim().slice(0,20000);
   const links=Array.from(document.querySelectorAll("a[href]")).map(a=>({
     title:String(a.innerText||a.textContent||a.getAttribute("aria-label")||a.title||"").trim().replace(/\\s+/g," ").slice(0,240),
     url:a.href
