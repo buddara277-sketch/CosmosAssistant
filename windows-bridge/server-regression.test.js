@@ -1415,16 +1415,20 @@ test("CDP retry guard counts the same CDP error across different tools",()=>{
  assert.match(state.stopReason,/select_edge_profile/);
 });
 
-test("CDP recovery protocol is appended once and directs the model to the correct tool",()=>{
+test("CDP recovery protocol is appended once and preserves provider context",()=>{
  const normalize=vm.runInNewContext("("+extractFunction("normalizeTranscript")+")",{Array,String});
+ const apply=vm.runInNewContext("("+extractFunction("applyProviderCapabilityContext")+")",{String});
  const first=normalize([{role:"system",content:"Base instructions"}]);
- const second=normalize(first);
+ const enriched=apply(first,"gigachat");
+ const second=normalize(enriched);
  const content=second[0].content;
  assert.equal((content.match(/ПРОТОКОЛ CDP\/EDGE — ОБЯЗАТЕЛЕН:/g)||[]).length,1);
  assert.match(content,/EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
  assert.match(content,/select_edge_profile с аргументом/);
  assert.match(content,/Не советуй edge:\/\/flags/);
  assert.match(content,/не переключайся молча в Cosmos/);
+ assert.match(content,/ТЕКУЩИЙ ПРОВАЙДЕР BRIDGE/);
+ assert.match(content,/text2image/);
 });
 
 test("open_application blocks Edge launches and command-line flags",()=>{
@@ -1441,4 +1445,14 @@ test("select_edge_profile accepts explicit Cosmos mode without a personal direct
  assert.match(source,/mode: \{ type: "string", enum: \["cosmos", "user"\] \}/);
  assert.match(source,/args\.mode === "cosmos" \|\| args\.directory === "cosmos"/);
  assert.match(source,/setEdgeProfile\("cosmos"\)/);
+});
+
+
+test("switching Edge profile drops stale CDP state without closing the browser",()=>{
+ const block=extractFunction("setEdgeProfile",true);
+ assert.match(block,/puppeteerBrowser\.disconnect\(\)/);
+ assert.match(block,/puppeteerBrowser = null/);
+ assert.match(block,/activeEdgeUserDataDir = null/);
+ assert.match(block,/puppeteerSessions = new WeakMap\(\)/);
+ assert.doesNotMatch(block,/\.close\(\)/);
 });
