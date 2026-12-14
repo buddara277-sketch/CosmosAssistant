@@ -696,7 +696,8 @@ const DNS_NEGATIVE_CACHE_TTL_MS = 5_000;
 const DNS_LOOKUP_TIMEOUT_MS = 5_000;
 const dnsResolutionCache = new Map();
 
-async function resolvePublicAddresses(host, options = {}) {
+async function resolvePublicAddresses(host, options) {
+  options = options || {};
   const hostname = String(host || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
   if (!hostname) throw new Error("Не указан DNS hostname.");
   const cache = options.cache || dnsResolutionCache;
