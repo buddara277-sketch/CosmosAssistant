@@ -14,7 +14,9 @@ const githubMonitor = require("./github-monitor");
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
 const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
-const BROWSER_PROFILE_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "CosmosAssistant", "EdgeProfile");
+const EDGE_USER_DATA_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Microsoft", "Edge", "User Data");
+const EDGE_PROFILE_DIRECTORY = "Default";
+const EDGE_DEVTOOLS_ACTIVE_PORT = path.join(EDGE_USER_DATA_DIR, "DevToolsActivePort");
 const BROWSER_SITES = {
   hh: "https://hh.ru/",
   avito: "https://www.avito.ru/",
@@ -464,48 +466,136 @@ async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 20000) {
   throw error;
 }
 
-async function openBrowserSite(input) {
-  if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
-  const targetUrl = await assertPublicBrowserUrl(input);
-  await fs.promises.mkdir(BROWSER_PROFILE_DIR, { recursive: true });
+function normalizeEdgeProfilePath(value) {
+  return path.win32.normalize(String(value || "")).replace(/[\\/]+/g, "\\\\").replace(/\\\\+$/, "").toLowerCase();
+}
 
-  // Reuse the tracked page and wait until CDP confirms the destination document.
+function getRunningEdgeProcesses() {
+  if (process.platform !== "win32") return [];
+  const script = "$ErrorActionPreference='Stop'; $items=Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'msedge.exe' } | Select-Object ProcessId,CommandLine; if($null -eq $items){'[]'}else{@($items) | ConvertTo-Json -Compress}";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8", timeout: 10000, windowsHide: true, maxBuffer: 1024 * 1024
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    const error = new Error(String(result.stderr || "Не удалось проверить запущенные процессы Edge.").trim().slice(0, 500));
+    error.code = "EDGE_PROCESS_CHECK_FAILED";
+    throw error;
+  }
+  const output = String(result.stdout || "").trim();
+  if (!output) return [];
+  let parsed;
+  try { parsed = JSON.parse(output); }
+  catch {
+    const error = new Error("Не удалось разобрать список процессов Edge; запуск отменён.");
+    error.code = "EDGE_PROCESS_CHECK_FAILED";
+    throw error;
+  }
+  return Array.isArray(parsed) ? parsed : [parsed];
+}
+
+function findEdgeProcessesUsingDefaultProfile(processes) {
+  const requested = normalizeEdgeProfilePath(EDGE_USER_DATA_DIR);
+  return (Array.isArray(processes) ? processes : []).filter(item => {
+    const commandLine = String(item && (item.CommandLine || item.commandLine) || "");
+    if (!commandLine || /(?:^|\\s)--type=/i.test(commandLine)) return false;
+    const normalized = commandLine.replaceAll('"', "").replaceAll("'", "").replace(/[\\/]+/g, "\\\\").toLowerCase();
+    return normalized.includes("--user-data-dir=" + requested) ||
+      (!/--user-data-dir(?:=|\\s)/i.test(commandLine) && /(?:^|\\s)msedge(?:\.exe)?(?:\\s|$)/i.test(commandLine));
+  });
+}
+
+async function openBrowserSite(input) {
+  if (process.platform !== "win32") throw new Error("Управление Edge Default доступно только в Windows.");
+  const targetUrl = await assertPublicBrowserUrl(input);
+
+  // Reuse the authenticated Default profile whenever its CDP endpoint is available.
   let existing = [];
-  try { existing = await edgeTargets(); } catch {}
+  let cdpError = null;
+  try { existing = await edgeTargets(); } catch (error) { cdpError = error; }
   if (existing.length) {
-    const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
+    const target = existing.find(item => item.id === activeBrowserTargetId) ||
+      existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
     activeBrowserTargetId = target.id;
+    const previousUrl = target.url || "about:blank";
     await edgeEvaluate(target, "location.assign(" + JSON.stringify(targetUrl) + ")");
-    const loaded = await waitForBrowserNavigation(target.id, targetUrl, target.url || null, 20000);
+    const loaded = await waitForBrowserNavigation(target.id, targetUrl, previousUrl, 20000);
     browserSnapshots.clear();
     return {
       success: true, tabId: target.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
-      reusedTab: true, profile: BROWSER_PROFILE_DIR,
-      message: "Переход выполнен и подтверждён в существующей вкладке Edge Cosmos. Новая вкладка не создавалась."
+      reusedTab: true, profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
+      message: "Переход выполнен в авторизованной вкладке обычного Edge (Default). Новое окно и новый профиль не создавались."
     };
+  }
+
+  // Never start a second Edge process against a profile that is already in use.
+  let running;
+  try { running = getRunningEdgeProcesses(); }
+  catch (error) {
+    error.details = { ...(error.details || {}), duplicateLaunchPrevented: true };
+    throw error;
+  }
+  const owners = findEdgeProcessesUsingDefaultProfile(running);
+  if (owners.length) {
+    const error = new Error("Обычный Edge с профилем Default уже запущен, но CDP недоступен. Bridge не будет закрывать окна, перезапускать браузер или открывать отдельный профиль. Чтобы сохранить авторизацию, один раз перезапусти Edge с удалённой отладкой (remote debugging); после этого Cosmos подключится к тем же вкладкам.");
+    error.code = "EDGE_DEFAULT_PROFILE_IN_USE_WITHOUT_CDP";
+    error.details = {
+      processIds: owners.map(item => Number(item.ProcessId || item.processId)).filter(Number.isFinite),
+      profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
+      cdpError: String(cdpError && cdpError.message || cdpError || "").slice(0, 300),
+      duplicateLaunchPrevented: true
+    };
+    throw error;
   }
 
   const edge = findEdgeExecutable();
   await launchDetached(edge, [
-    "--user-data-dir=" + BROWSER_PROFILE_DIR,
-    "--remote-debugging-port=9222",
+    "--user-data-dir=" + EDGE_USER_DATA_DIR,
+    "--profile-directory=" + EDGE_PROFILE_DIRECTORY,
+    "--remote-debugging-port=0",
     "--no-first-run",
     "--no-default-browser-check",
     targetUrl
   ]);
-  const loaded = await waitForNewBrowserTarget(targetUrl, 25000);
+  const loaded = await waitForNewBrowserTarget(targetUrl, 30000);
   browserSnapshots.clear();
+  const port = await readEdgeDevToolsPort();
   return {
     success: true, tabId: loaded.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
-    reusedTab: false, profile: BROWSER_PROFILE_DIR,
-    message: "Edge Cosmos запущен; целевая вкладка и готовность документа подтверждены."
+    reusedTab: false, profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY, cdpPort: port,
+    message: "Обычный Microsoft Edge запущен с профилем Default; CDP и загрузка страницы подтверждены."
   };
 }
 
 
+async function readEdgeDevToolsPort() {
+  let raw;
+  try { raw = await fs.promises.readFile(EDGE_DEVTOOLS_ACTIVE_PORT, "utf8"); }
+  catch (cause) {
+    const error = new Error("Не найден DevToolsActivePort профиля Edge Default. Для управления обычным профилем Edge должен быть запущен с удалённой отладкой. Bridge не закрывает браузер и не создаёт второй профиль.");
+    error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
+    error.details = { filePath: EDGE_DEVTOOLS_ACTIVE_PORT, cause: String(cause && cause.message || cause).slice(0, 240) };
+    throw error;
+  }
+  const port = Number(String(raw).trim().split(/\\r?\\n/)[0]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    const error = new Error("Файл DevToolsActivePort профиля Edge Default содержит некорректный порт.");
+    error.code = "EDGE_DEVTOOLS_ENDPOINT_INVALID";
+    error.details = { filePath: EDGE_DEVTOOLS_ACTIVE_PORT };
+    throw error;
+  }
+  return port;
+}
+
 async function edgeTargets() {
-  const response = await fetch("http://127.0.0.1:9222/json/list", { signal: AbortSignal.timeout(3000) });
-  if (!response.ok) throw new Error("Edge CDP недоступен. Перезапусти Edge через Cosmos Assistant.");
+  const port = await readEdgeDevToolsPort();
+  const response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(3000) });
+  if (!response.ok) {
+    const error = new Error("CDP Edge Default недоступен на порту из DevToolsActivePort.");
+    error.code = "EDGE_CDP_UNAVAILABLE";
+    error.details = { port };
+    throw error;
+  }
   const targets = await response.json();
   return targets.filter(t => t.type === "page" && t.webSocketDebuggerUrl);
 }
