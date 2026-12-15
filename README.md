@@ -27,12 +27,26 @@
 Проверить Node.js/npm/Python и цепочку поставки:
 
 ```powershell
-cd cosmos-mastra-slice
-.\scripts\check-environment.ps1
+Set-Location .\cosmos-mastra-slice
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-environment.ps1
 npm run supply-chain:preflight
 ```
 
-Не устанавливать npm-пакеты до проверки registry metadata/provenance. После одобрения выполнить установку с отключёнными lifecycle scripts и проверить подписи.
+После проверки registry metadata подготовить lock-файл, проверить закреплённые версии и установить зависимости Mastra. Все команды установки выполняются в каталоге интеграции:
+
+```powershell
+Set-Location ..\cosmos-mastra-bridge-integration
+npm install --package-lock-only --ignore-scripts
+Set-Location ..\cosmos-mastra-slice
+npm run supply-chain:verify-lock
+Set-Location ..\cosmos-mastra-bridge-integration
+npm ci --ignore-scripts
+npm audit signatures
+npm audit
+npm run check
+```
+
+Продолжать запуск стека следует только при успешной проверке подписей и отсутствии известных уязвимостей в `npm audit`. Не использовать `npm audit fix --force`: версии зависимостей меняются только согласованным обновлением manifest и lock-файла.
 
 ## Быстрый запуск Windows
 
