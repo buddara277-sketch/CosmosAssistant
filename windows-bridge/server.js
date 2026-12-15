@@ -827,9 +827,10 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2)),top=document.elementFromPoint(x,y);
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
-    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|confirm|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(label)||/^(ок|готово)$/i.test(label);
+    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(label)||/^(ок|готово)$/i.test(label);
     const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
-    const navigationLink=el.tagName==="A"&&!!el.href&&!el.closest("form")&&!riskyLabel;
+    const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(el.href||"");
+    const navigationLink=el.tagName==="A"&&!!el.href&&!el.closest("form")&&!riskyLabel&&!riskyHref;
     const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
     const submit=el.matches("button[type='submit'],input[type='submit']");
     if((submit||!safeReadOnly)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
@@ -1059,9 +1060,10 @@ async function clickBrowserElement(site,text,confirmed) {
     if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"После повторной проверки найдено несколько элементов; нажатие отменено."};
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
-    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|применить|подтверд|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|submit|confirm|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(txt)||/^(ок|готово)$/i.test(txt);
+    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|применить|подтверд|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|submit|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(txt)||/^(ок|готово)$/i.test(txt);
     const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(txt);
-    const navigationLink=el.tagName==="A"&&!!expectedHref&&!el.closest("form")&&!riskyLabel;
+    const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(expectedHref||"");
+    const navigationLink=el.tagName==="A"&&!!expectedHref&&!el.closest("form")&&!riskyLabel&&!riskyHref;
     const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
     const submit=el.matches("input[type='submit'],button[type='submit']");
     if((submit||!safeReadOnly)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
@@ -1113,9 +1115,9 @@ async function typeBrowserText(site,field,value) {
 }
 
 async function setBrowserControl(site,field,value,confirmed){
- const wanted=String(field||"").trim(),choice=String(value||"").trim();if(!wanted||!choice)throw new Error("Укажи подпись поля и значение.");const safeControl=/^(поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide)$/i.test(wanted);if(!safeControl&&confirmed!==true)throw requireConfirmationError("Изменение checkbox, radio или select может сохранить настройку на сайте и требует подтверждения.");
+ const wanted=String(field||"").trim(),choice=String(value||"").trim();if(!wanted||!choice)throw new Error("Укажи подпись поля и значение.");const safeControl=/^(поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide)$/i.test(wanted);
  const target=await activeSiteTarget(site);
- const action=function(wanted,choice){
+ const action=function(wanted,choice,approved,allowSafeFilter){
   const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase(),visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
   const labelText=el=>(el.labels?[...el.labels].map(x=>x.innerText).join(" "):"");
   const controls=[...document.querySelectorAll("select,input[type='checkbox'],input[type='radio']")].filter(visible);
@@ -1124,6 +1126,7 @@ async function setBrowserControl(site,field,value,confirmed){
   const unique=[...new Set(matches)];
   if(unique.length>1&&unique.every(x=>x.type!=="radio"))return {ok:false,error:"Найдено несколько элементов с такой подписью."};
   const el=unique[0];
+  if(!approved&&!(allowSafeFilter&&el.tagName==="SELECT"))return {ok:false,code:"CONFIRMATION_REQUIRED",error:"Изменение этого элемента управления может сохранить настройку на сайте."};
   if(el.tagName==="SELECT"){
    const opts=[...el.options].filter(o=>norm(o.textContent)===norm(choice)||norm(o.value)===norm(choice));
    if(opts.length!==1)return {ok:false,error:"Не найден однозначный вариант списка: "+choice};
@@ -1142,8 +1145,8 @@ async function setBrowserControl(site,field,value,confirmed){
   if(!radio)return {ok:false,error:"В группе radio не найден вариант: "+choice};
   radio.click();return {ok:true,message:"Выбран вариант «"+choice+"» для поля «"+wanted+"»"};
  };
- const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(wanted)+","+JSON.stringify(choice)+")");
- if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось изменить поле.");return result;
+ const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(wanted)+","+JSON.stringify(choice)+","+(confirmed===true?"true":"false")+","+(safeControl?"true":"false")+")");
+ if(!result||!result.ok){const error=new Error(result&&result.error||"Не удалось изменить поле.");if(result&&result.code)error.code=result.code;throw error;}return result;
 }
 
 async function controlBrowserMedia(site,mode) {
