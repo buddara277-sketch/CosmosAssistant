@@ -43,11 +43,24 @@ if($installedGpt2Giga -ne '0.3.3a1'){
   $installedGpt2Giga=Get-InstalledGpt2Giga $pythonOffice
   if($installedGpt2Giga -ne '0.3.3a1'){Fail "Ожидалась gpt2giga 0.3.3a1, установлена: $installedGpt2Giga"}
 }
-& $pythonOffice -c 'import docx, openpyxl' 2>$null
-if($LASTEXITCODE -ne 0){
+# Merge native stderr into the success stream. With ErrorActionPreference=Stop,
+# PowerShell 7 can otherwise terminate on a Python traceback before checking LASTEXITCODE.
+$officeProbeOutput = & $pythonOffice -c 'import docx, openpyxl' 2>&1 | Out-String
+$officeProbeExit = $LASTEXITCODE
+if($officeProbeExit -ne 0){
   Write-Host 'Устанавливаю модули DOCX/XLSX в окружение Cosmos...' -ForegroundColor Yellow
-  & $pythonOffice -m pip install --disable-pip-version-check -r $officeRequirements
-  if($LASTEXITCODE -ne 0){Fail 'Не удалось установить python-docx/openpyxl. Проверь доступ к PyPI и повтори запуск.'}
+  $officeInstallOutput = & $pythonOffice -m pip install --disable-pip-version-check -r $officeRequirements 2>&1 | Out-String
+  $officeInstallExit = $LASTEXITCODE
+  if($officeInstallExit -ne 0){
+    if($officeInstallOutput){Write-Host $officeInstallOutput}
+    Fail 'Не удалось установить python-docx/openpyxl. Проверь доступ к PyPI и повтори запуск.'
+  }
+  $officeVerifyOutput = & $pythonOffice -c 'import docx, openpyxl' 2>&1 | Out-String
+  $officeVerifyExit = $LASTEXITCODE
+  if($officeVerifyExit -ne 0){
+    if($officeVerifyOutput){Write-Host $officeVerifyOutput}
+    Fail 'python-docx/openpyxl установлены, но не проходят проверку импорта. Проверь .venv-gpt2giga.'
+  }
 }
 if(-not(Test-Path (Join-Path $MastraDir 'node_modules\@mastra\core'))){Fail 'Нет зависимостей Mastra. Сначала выполни supply-chain preflight и npm install --ignore-scripts в cosmos-mastra-bridge-integration.'}
 $ProxyEnv=Join-Path $ProxyDir '.env';$MastraEnv=Join-Path $MastraDir '.env'
