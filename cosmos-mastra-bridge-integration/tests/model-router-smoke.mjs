@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+async function listen(server) {
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  return server.address().port;
+}
+async function json(req, res, body, status = 200) {
+  const data = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(data) });
+  res.end(data);
+}
+const proxyRequests = [];
+const proxy = createServer(async (req, res) => {
+  let raw = "";
+  for await (const chunk of req) raw += chunk;
+  if (req.url === "/v1/chat/completions" && req.method === "POST") {
+    const body = JSON.parse(raw);
+    proxyRequests.push(body);
+    return json(req, res, {
+      id: "chatcmpl-cosmos-smoke",
+      object: "chat.completion",
+      created: 1,
+      model: body.model,
+      choices: [{ index: 0, message: { role: "assistant", content: "runtime-smoke-ok" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    });
+  }
+  return json(req, res, { error: "Unexpected proxy route: " + req.method + " " + req.url }, 404);
+});
+const bridge = createServer(async (req, res) => {
+  if (req.method === "GET" && req.url === "/api/agent/tools") {
+    return json(req, res, { tools: [{ name: "smoke_noop", description: "Smoke-test tool", parameters: { type: "object", properties: {}, required: [] } }] });
+  }
+  if (req.method === "GET" && req.url === "/api/status") return json(req, res, { version: "0.7.13" });
+  return json(req, res, { error: "Unexpected Bridge route: " + req.method + " " + req.url }, 404);
+});
+let child;
+let temp;
+try {
+  const proxyPort = await listen(proxy);
+  const bridgePort = await listen(bridge);
+  const apiProbe = createServer();
+  const apiPort = await listen(apiProbe);
+  await new Promise(resolve => apiProbe.close(resolve));
+  temp = await mkdtemp(path.join(os.tmpdir(), "cosmos-mastra-smoke-"));
+  child = spawn(process.execPath, [path.resolve("scripts/mastra-http.mjs")], {
+    cwd: temp,
+    env: {
+      ...process.env,
+      COSMOS_MASTRA_HOST: "127.0.0.1",
+      COSMOS_MASTRA_PORT: String(apiPort),
+      COSMOS_BRIDGE_URL: `http://127.0.0.1:${bridgePort}`,
+      COSMOS_BRIDGE_TOKEN: "smoke-bridge-token",
+      GPT2GIGA_BASE_URL: `http://127.0.0.1:${proxyPort}/v1`,
+      GPT2GIGA_API_KEY: "smoke-model-key",
+      COSMOS_AGENT_MAX_STEPS: "2",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "", stderr = "";
+  child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+  child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+  const api = `http://127.0.0.1:${apiPort}`;
+  let health;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (child.exitCode !== null) throw new Error(`Mastra process exited early (${child.exitCode}).\n${stdout}\n${stderr}`);
+    try {
+      const response = await fetch(api + "/health", { headers: { authorization: "Bearer smoke-bridge-token" } });
+      if (response.ok) { health = await response.json(); break; }
+    } catch {}
+    await delay(250);
+  }
+  assert.ok(health, `Mastra HTTP API did not become ready.\n${stdout}\n${stderr}`);
+  assert.equal(health.mastra?.version, "0.1.3");
+  const response = await fetch(api + "/api/chat", {
+    method: "POST",
+    headers: { authorization: "Bearer smoke-bridge-token", "content-type": "application/json" },
+    body: JSON.stringify({ conversationId: "smoke-test", message: "Reply with the smoke-test token." }),
+  });
+  const result = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(result));
+  assert.equal(result.status, "complete", JSON.stringify(result));
+  assert.match(result.text, /runtime-smoke-ok/);
+  assert.equal(proxyRequests.length, 1, "Expected exactly one Chat Completions request");
+  assert.equal(proxyRequests[0].model, "GigaChat-3-Ultra", "Mastra must strip the custom/ router prefix before proxying");
+  console.log("Mastra runtime smoke OK: startup, LibSQL storage, custom model resolver, Chat Completions request, and /api/chat response.");
+} finally {
+  if (child && child.exitCode === null) {
+    child.kill("SIGTERM");
+    await Promise.race([new Promise(resolve => child.once("exit", resolve)), delay(3000)]);
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }
+  await new Promise(resolve => proxy.close(resolve));
+  await new Promise(resolve => bridge.close(resolve));
+  if (temp) await rm(temp, { recursive: true, force: true });
+}
