@@ -20,7 +20,8 @@ const TIMEOUT=Number(env.COSMOS_BRIDGE_TIMEOUT_MS)||120000, MAX_BODY=1024*1024, 
 const labels={write_project_file:"изменить файл проекта",create_or_edit_document:"создать или изменить документ",create_presentation:"создать презентацию",create_spreadsheet:"создать таблицу Excel",send_telegram_message:"отправить сообщение",upload_browser_file:"загрузить файл",click_browser_ref:"нажать на элемент страницы"};
 const alwaysApprove=new Set(Object.keys(labels)), risky=/(отправ|опубликов|удал|купить|оплат|отклик|подтверд|заказать|send|publish|delete|buy|pay|apply|submit|confirm)/i;
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
-let bridgeToken="", modelId=env.GPT2GIGA_MODEL||"gpt2giga/GigaChat-3-Ultra", agent=null, mastraRuntime=null, toolsReady=false, activeTask=null;
+function normalizeModelId(value){const id=String(value||"").trim();if(!id)return "gpt2giga/GigaChat-3-Ultra";return id.includes("/")?id:"gpt2giga/"+id}
+let bridgeToken="", modelId=normalizeModelId(env.GPT2GIGA_MODEL||"gpt2giga/GigaChat-3-Ultra"), agent=null, mastraRuntime=null, toolsReady=false, activeTask=null;
 let debugEnabled=/^(1|true|on)$/i.test(env.COSMOS_DEBUG||"");
 const pending=new Map(), storage=new LibSQLStore({id:"cosmos-mastra-storage",url:"file:./mastra-runtime.db"});
 function redact(v,k=""){if(/token|secret|password|credential|authorization|api.?key|cookie/i.test(k))return "[REDACTED]";if(Array.isArray(v))return v.map(x=>redact(x));if(v&&typeof v==="object")return Object.fromEntries(Object.entries(v).map(([a,b])=>[a,redact(b,a)]));if(typeof v==="string"&&v.length>2000)return v.slice(0,2000)+"…[truncated]";return v}
@@ -59,7 +60,7 @@ async function handler(req,res){const origin=req.headers.origin||"";if(req.metho
  try{
   if(req.method==="GET"&&url.pathname==="/health"){const[b,p]=await Promise.all([checkBridge(),checkProxy()]);return send(res,200,{ok:true,mastra:{online:true},bridge:b,proxy:p,model:modelId,debug:debugEnabled},origin)}
   if(req.method==="GET"&&url.pathname==="/api/config")return send(res,200,{provider:"gigachat-proxy",model:modelId,configured:!!API_KEY},origin);
-  if(req.method==="POST"&&url.pathname==="/api/config"){const d=await readJson(req),next=String(d.model||"").trim();if(!next||next.length>160||/[\r\n]/.test(next))return send(res,400,{error:"Укажи корректный ID модели."},origin);modelId=next;await writeFile(CONFIG_FILE,JSON.stringify({model:modelId},null,2),"utf8");agent=null;toolsReady=false;await log("model_changed",{model:modelId});return send(res,200,{provider:"gigachat-proxy",model:modelId,configured:!!API_KEY},origin)}
+  if(req.method==="POST"&&url.pathname==="/api/config"){const d=await readJson(req),next=String(d.model||"").trim();if(!next||next.length>160||/[\r\n]/.test(next))return send(res,400,{error:"Укажи корректный ID модели."},origin);modelId=normalizeModelId(next);await writeFile(CONFIG_FILE,JSON.stringify({model:modelId},null,2),"utf8");agent=null;toolsReady=false;await log("model_changed",{model:modelId});return send(res,200,{provider:"gigachat-proxy",model:modelId,configured:!!API_KEY},origin)}
   if(req.method==="GET"&&url.pathname==="/api/models"){const r=await fetch(MODEL_URL+"/models",{headers:API_KEY?{Authorization:"Bearer "+API_KEY}:{},signal:AbortSignal.timeout(10000)}),d=await r.json().catch(()=>({}));if(!r.ok)return send(res,502,{error:"Не удалось получить список моделей Proxy.",upstreamStatus:r.status},origin);return send(res,200,{models:(d.data||d.models||[]).map(x=>({id:x.id||x.name})).filter(x=>x.id)},origin)}
   if(req.method==="GET"&&url.pathname==="/api/history"){const id=conversationId(url.searchParams.get("conversationId"));return send(res,200,{conversationId:id,messages:await readHistory(id)},origin)}
   if(req.method==="GET"&&url.pathname==="/api/journal"){const limit=Math.max(1,Math.min(300,Number(url.searchParams.get("limit"))||100)),raw=await readFile(JOURNAL_FILE,"utf8").catch(()=>"");const events=raw.split("\n").filter(Boolean).slice(-limit).reverse().map(x=>{try{return JSON.parse(x)}catch{return null}}).filter(Boolean);return send(res,200,{events,debug:debugEnabled},origin)}
@@ -69,6 +70,6 @@ async function handler(req,res){const origin=req.headers.origin||"";if(req.metho
   return send(res,404,{error:"Маршрут не найден."},origin)
  }catch(e){await log("api_error",{route:url.pathname,code:e.code,error:e.message});return send(res,400,{error:e.message||"Ошибка запроса."},origin)}
 }
-await mkdir(WORKSPACE,{recursive:true});try{const saved=JSON.parse(await readFile(CONFIG_FILE,"utf8"));if(typeof saved.model==="string"&&saved.model.trim())modelId=saved.model.trim()}catch{}bridgeToken=(env.COSMOS_BRIDGE_TOKEN||await readFile(TOKEN_FILE,"utf8").catch(()=>"")).trim();
+await mkdir(WORKSPACE,{recursive:true});try{const saved=JSON.parse(await readFile(CONFIG_FILE,"utf8"));if(typeof saved.model==="string"&&saved.model.trim())modelId=normalizeModelId(saved.model)}catch{}bridgeToken=(env.COSMOS_BRIDGE_TOKEN||await readFile(TOKEN_FILE,"utf8").catch(()=>"")).trim();
 const server=http.createServer((req,res)=>{handler(req,res).catch(()=>send(res,500,{error:"Внутренняя ошибка Mastra API."},req.headers.origin||""))});
 server.listen(PORT,HOST,()=>{console.log("Cosmos Mastra HTTP API listening on http://"+HOST+":"+PORT);console.log("Bridge: "+BRIDGE_URL+" | GigaChat Proxy: "+MODEL_URL)});
