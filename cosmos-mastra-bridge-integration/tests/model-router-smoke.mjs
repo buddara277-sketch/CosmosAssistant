@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
 async function listen(server) {
@@ -53,7 +54,7 @@ try {
   const apiPort = await listen(apiProbe);
   await new Promise(resolve => apiProbe.close(resolve));
   temp = await mkdtemp(path.join(os.tmpdir(), "cosmos-mastra-smoke-"));
-  child = spawn(process.execPath, [path.resolve("scripts/mastra-http.mjs")], {
+  child = spawn(process.execPath, [fileURLToPath(new URL("../scripts/mastra-http.mjs", import.meta.url))], {
     cwd: temp,
     env: {
       ...process.env,
