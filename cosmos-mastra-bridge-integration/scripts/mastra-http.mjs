@@ -72,4 +72,4 @@ async function handler(req,res){const origin=req.headers.origin||"";if(req.metho
 }
 await mkdir(WORKSPACE,{recursive:true});try{const saved=JSON.parse(await readFile(CONFIG_FILE,"utf8"));if(typeof saved.model==="string"&&saved.model.trim())modelId=normalizeModelId(saved.model)}catch{}bridgeToken=(env.COSMOS_BRIDGE_TOKEN||await readFile(TOKEN_FILE,"utf8").catch(()=>"")).trim();
 const server=http.createServer((req,res)=>{handler(req,res).catch(()=>send(res,500,{error:"Внутренняя ошибка Mastra API."},req.headers.origin||""))});
-server.listen(PORT,HOST,()=>{console.log("Cosmos Mastra HTTP API listening on http://"+HOST+":"+PORT);console.log("Bridge: "+BRIDGE_URL+" | GigaChat Proxy: "+MODEL_URL)});
+server.listen(PORT,HOST,()=>{console.log("Cosmos Mastra HTTP API listening on http://"+HOST+":"+PORT);console.log("Model: "+modelId);console.log("Bridge: "+BRIDGE_URL+" | GigaChat Proxy: "+MODEL_URL)});
