@@ -1,0 +1,12 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const bridge=readFileSync(new URL("../server.js",import.meta.url),"utf8");
+const bridgePkg=JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8"));
+const mastra=readFileSync(new URL("../../cosmos-mastra-bridge-integration/scripts/mastra-http.mjs",import.meta.url),"utf8");
+const mastraPkg=JSON.parse(readFileSync(new URL("../../cosmos-mastra-bridge-integration/package.json",import.meta.url),"utf8"));
+const launcher=readFileSync(new URL("../../scripts/start-cosmos.ps1",import.meta.url),"utf8");
+test("filesystem guard resolves symlinks and junctions",()=>{assert.match(bridge,/function canonicalPathForContainment\(target\)/);assert.match(bridge,/fs\.realpathSync\.native\(candidate\)/);assert.match(bridge,/canonicalPathForContainment\(target\)/);assert.match(bridge,/canonicalPathForContainment\(root\)/)});
+test("Edge and Chrome are in the explicit app allowlist",()=>{assert.match(bridge,/\["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"\]\.includes\(app\)/);assert.doesNotMatch(bridge,/Object\.hasOwn\(allowed, app\)/)});
+test("file creation and overwrite tools require approval",()=>{const m=mastra.match(/const approvalTools=new Set\(\[([^\]]+)\]\)/);assert.ok(m);for(const n of ["create_or_edit_document","create_spreadsheet","create_presentation"])assert.ok(m[1].includes(n),n+" must require approval")});
+test("launcher rejects stale component versions",()=>{assert.equal(bridgePkg.version,"0.7.12");assert.match(bridge,/version: "0\.7\.12"/);assert.equal(mastraPkg.version,"0.1.1");assert.match(mastra,/APP_VERSION="0\.1\.1"/);assert.match(mastra,/version:APP_VERSION/);assert.match(launcher,/health\.bridge\.version -ne '0\.7\.12'/);assert.match(launcher,/health\.mastra\.version -ne '0\.1\.1'/)});

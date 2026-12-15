@@ -1,6 +1,6 @@
 {
   "name": "cosmos-mastra-bridge-integration",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node --env-file=.env scripts/mastra-http.mjs",
     "check": "node --check scripts/mastra-http.mjs && node --check scripts/bridge-agent.mjs",
+    "test": "node --test tests/*.test.js",
     "cli": "node --env-file=.env scripts/bridge-agent.mjs"
   },
   "dependencies": {

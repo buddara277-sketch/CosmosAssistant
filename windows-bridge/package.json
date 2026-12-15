@@ -1,6 +1,6 @@
 {
   "name": "cosmos-pc-bridge",
-  "version": "0.7.11",
+  "version": "0.7.12",
   "private": true,
   "description": "Local Windows bridge for Cosmos Assistant",
   "main": "server.js",
@@ -8,6 +8,6 @@
     "start": "node --use-system-ca server.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   }
 }

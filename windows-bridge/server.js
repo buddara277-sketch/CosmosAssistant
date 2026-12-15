@@ -104,10 +104,29 @@ function searchRoots() {
   });
 }
 
+function canonicalPathForContainment(target) {
+  let candidate = path.resolve(target);
+  const suffix = [];
+  while (true) {
+    try {
+      return path.resolve(fs.realpathSync.native(candidate), ...suffix);
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") return null;
+      const parent = path.dirname(candidate);
+      if (parent === candidate) return null;
+      suffix.unshift(path.basename(candidate));
+      candidate = parent;
+    }
+  }
+}
+
 function isInsideSearchRoots(target) {
-  const resolved = path.resolve(target);
+  const resolved = canonicalPathForContainment(target);
+  if (!resolved) return false;
   return searchRoots().some(root => {
-    const relative = path.relative(path.resolve(root), resolved);
+    const canonicalRoot = canonicalPathForContainment(root);
+    if (!canonicalRoot) return false;
+    const relative = path.relative(canonicalRoot, resolved);
     return relative === "" || (!relative.startsWith(".."+path.sep) && relative !== ".." && !path.isAbsolute(relative));
   });
 }
@@ -1330,7 +1349,7 @@ async function executeLocalFunction(name, args) {
       if (!executable) throw new Error("Google Chrome не найден. Для работы с сайтами используй Edge Cosmos.");
     }
     if (!executable) throw new Error("Это приложение не входит в список разрешённых.");
-    if (!Object.hasOwn(allowed, app)) throw new Error("Это приложение не входит в список разрешённых.");
+    if (!["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"].includes(app)) throw new Error("Это приложение не входит в список разрешённых.");
     const extra = [];
     if (app === "explorer" && args.path) {
       const target = safePath(args.path);
@@ -1523,7 +1542,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { result });
     }
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.11",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.12",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
