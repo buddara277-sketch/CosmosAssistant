@@ -23,6 +23,7 @@ function Start-LocalProcess([string]$Name,[string]$File,[string[]]$Arguments,[st
   # GPT2GIGA_API_KEY would therefore override the value in the service .env.
   # Remove it only while creating each child; restore the launcher's environment immediately.
   $inheritedApiKey=[Environment]::GetEnvironmentVariable('GPT2GIGA_API_KEY','Process')
+  if($Name -in @('proxy','mastra') -and -not [string]::IsNullOrEmpty($inheritedApiKey)){Write-Host "  Изолирована унаследованная GPT2GIGA_API_KEY для $Name; используется значение из .env." -ForegroundColor Yellow}
   try {
     [Environment]::SetEnvironmentVariable('GPT2GIGA_API_KEY',$null,'Process')
     if($Arguments -and $Arguments.Count -gt 0){$p=Start-Process -FilePath $File -ArgumentList $Arguments -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru}
@@ -105,6 +106,7 @@ if($health.mastra.version -ne '0.1.3'){Fail "На порту 8091 обнаруж
 $bo=[bool]$health.bridge.online;$po=[bool]$health.proxy.online
 Write-Host '';Write-Host 'Проверка соединений:' -ForegroundColor Cyan
 Write-Host "  Bridge: $(if($bo){'ONLINE'}else{'OFFLINE'})";Write-Host "  Proxy:  $(if($po){'ONLINE'}else{'OFFLINE'})";Write-Host "  Mastra: $(if($health.mastra.online){'ONLINE'}else{'OFFLINE'})"
+if(-not $po -and $health.proxy.detail){Write-Host "  Причина Proxy: $($health.proxy.detail)" -ForegroundColor Yellow}
 if($script:Started.Count){$script:Started|ConvertTo-Json|Set-Content -LiteralPath $ProcessFile -Encoding UTF8}
 if(-not $bo -or -not $po){Write-Host "Сервисы запущены, но цепочка не готова. Журналы: $LogDir" -ForegroundColor Yellow;exit 2}
 Write-Host 'Все три компонента отвечают. UI: http://127.0.0.1:47821' -ForegroundColor Green
