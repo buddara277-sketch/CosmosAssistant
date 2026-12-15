@@ -15,12 +15,12 @@ if(-not(Get-Command node -ErrorAction SilentlyContinue)){Fail 'Node.js не на
 if(-not(Get-Command npm -ErrorAction SilentlyContinue)){Fail 'npm не найден в PATH.'}
 $nv=(& node --version).Trim().TrimStart('v');if([version]$nv -lt [version]'22.12.0'){Fail 'Требуется Node.js >= 22.12.0.'}
 $venvDir=Join-Path $Root '.venv-gpt2giga'
-$pythonExe=Join-Path $venvDir 'Scripts\\gpt2giga.exe'
-$pythonOffice=Join-Path $venvDir 'Scripts\\python.exe'
+$pythonExe=Join-Path $venvDir 'Scripts\gpt2giga.exe'
+$pythonOffice=Join-Path $venvDir 'Scripts\python.exe'
 $proxyRequirements=Join-Path $ProxyDir 'requirements.txt'
 $officeRequirements=Join-Path $BridgeDir 'requirements-office.txt'
-if(-not(Test-Path $proxyRequirements)){Fail 'Не найден gpt2giga-proxy\\requirements.txt.'}
-if(-not(Test-Path $officeRequirements)){Fail 'Не найден windows-bridge\\requirements-office.txt.'}
+if(-not(Test-Path $proxyRequirements)){Fail 'Не найден gpt2giga-proxy\requirements.txt.'}
+if(-not(Test-Path $officeRequirements)){Fail 'Не найден windows-bridge\requirements-office.txt.'}
 if(-not(Test-Path $pythonOffice)){
   $pythonCommand=Get-Command py -ErrorAction SilentlyContinue
   if($pythonCommand){$pythonArgs=@('-3','-m','venv',$venvDir);& $pythonCommand.Source @pythonArgs}
