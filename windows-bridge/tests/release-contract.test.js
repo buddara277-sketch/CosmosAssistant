@@ -76,10 +76,10 @@ test("Mastra approval is attached only to Bridge confirmation tool and shows sto
   assert.doesNotMatch(mastra,/approvalTools/);
 });
 test("GigaChat v2 and utility routes receive the upstream model ID without Mastra custom prefix",()=>{
-  assert.match(mastra,/function nativeGigaChatModelId\\(value=modelId\\)/);
-  assert.match(mastra,/model:nativeGigaChatModelId\\(\\)/);
-  assert.doesNotMatch(mastra,/JSON\\.stringify\\(\\{model:modelId,messages/);
-  assert.doesNotMatch(mastra,/model:modelId\\.replace\\("custom\\/",""\\)/);
+  assert.ok(mastra.includes("function nativeGigaChatModelId(value=modelId)"));
+  assert.ok(mastra.includes("model:nativeGigaChatModelId()"));
+  assert.ok(!mastra.includes("JSON.stringify({model:modelId,messages"));
+  assert.ok(!mastra.includes('model:modelId.replace("custom/","")'));
 });
 test("launcher safely detects an absent gpt2giga package and checks current component versions",()=>{
   assert.match(launcher,/function Get-InstalledGpt2Giga/);
