@@ -1,6 +1,8 @@
 # CosmosAssistant — архитектура полного проекта
 
-Версии компонентов: Windows Bridge 0.7.13; Mastra HTTP API 0.1.2; Node.js 22.12+.\n\n## Компоненты и границы ответственности
+Версии компонентов: Windows Bridge 0.7.13; Mastra HTTP API 0.1.2; Node.js 22.12+.
+
+## Компоненты и границы ответственности
 
 ### 1. Windows Bridge — `windows-bridge/`
 
