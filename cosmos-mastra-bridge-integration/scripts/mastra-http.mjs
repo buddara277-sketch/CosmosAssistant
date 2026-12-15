@@ -36,7 +36,7 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
   if(!activeTask)return{ok:false,code:"NO_ACTIVE_TASK",error:"Нет активной задачи."};const args=structuredClone(input||{}),sig=def.name+":"+hash(args)+":browserEpoch:"+String(activeTask.browserEpoch||0);if(def.name==="send_telegram_message")args.confirmed=true;
   if(activeTask.calls>=MAX_CALLS)return{ok:false,code:"TOOL_BUDGET_EXCEEDED",error:"Достигнут лимит вызовов инструментов."};
   if(activeTask.seen.has(sig)){activeTask.duplicateCalls=(activeTask.duplicateCalls||0)+1;activeTask.calls++;await log("duplicate_blocked",{taskId:activeTask.id,tool:def.name,args,duplicateCalls:activeTask.duplicateCalls});if(activeTask.duplicateCalls>=2)activeTask.calls=MAX_CALLS;return{ok:false,code:activeTask.duplicateCalls>=2?"REPEATED_CALL_ABORTED":"DUPLICATE_CALL_BLOCKED",error:activeTask.duplicateCalls>=2?"Повторный цикл остановлен. Не вызывай этот или эквивалентный инструмент снова; сформируй итог по уже полученным данным.":"Идентичный вызов уже выполнялся. Не повторяй его; используй результат предыдущего вызова или измени план."}}
-  activeTask.seen.add(sig);activeTask.calls++;
+  activeTask.seen.add(sig);activeTask.calls++;activeTask.duplicateCalls=0;
   const started=Date.now();await log("tool_start",{taskId:activeTask.id,tool:def.name,args,call:activeTask.calls});
   try{const out=await bridge("/api/agent/tools/execute",{method:"POST",body:JSON.stringify({name:def.name,args})}),result=out.result,failed=result&&typeof result==="object"&&(result.ok===false||result.success===false||Boolean(result.error));
    await log(failed?"tool_failure":"tool_success",{taskId:activeTask.id,tool:def.name,args,durationMs:Date.now()-started,result});
