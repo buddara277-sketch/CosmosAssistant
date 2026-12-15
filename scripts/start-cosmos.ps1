@@ -27,10 +27,14 @@ if(-not(Test-Path $pythonOffice)){
   else{$pythonCommand=Get-Command python -ErrorAction SilentlyContinue;if(-not $pythonCommand){Fail 'Python 3 не найден. Установи Python 3 и включи его в PATH.'};& $pythonCommand.Source -m venv $venvDir}
   if($LASTEXITCODE -ne 0 -or -not(Test-Path $pythonOffice)){Fail 'Не удалось создать .venv-gpt2giga. Проверь установку Python и права на папку проекта.'}
 }
-if(-not(Test-Path $pythonExe)){
-  Write-Host 'Устанавливаю gpt2giga==0.3.2 в окружение Cosmos (первый запуск)...' -ForegroundColor Yellow
-  & $pythonOffice -m pip install --disable-pip-version-check -r $proxyRequirements
-  if($LASTEXITCODE -ne 0 -or -not(Test-Path $pythonExe)){Fail 'Не удалось установить gpt2giga==0.3.2. Проверь доступ к PyPI; подробности выше.'}
+$installedGpt2Giga=''
+if(Test-Path $pythonOffice){$installedGpt2Giga=(& $pythonOffice -c "import importlib.metadata as m; print(m.version('gpt2giga'))" 2>$null | Select-Object -Last 1)}
+if($installedGpt2Giga -ne '0.3.3a1'){
+  Write-Host "Устанавливаю gpt2giga==0.3.3a1 (обновление изолированного Proxy; /v1 остаётся доступен)..." -ForegroundColor Yellow
+  & $pythonOffice -m pip install --disable-pip-version-check --upgrade -r $proxyRequirements
+  if($LASTEXITCODE -ne 0){Fail 'Не удалось установить gpt2giga==0.3.3a1. Проверь доступ к PyPI; подробности выше.'}
+  $installedGpt2Giga=(& $pythonOffice -c "import importlib.metadata as m; print(m.version('gpt2giga'))" 2>$null | Select-Object -Last 1)
+  if($installedGpt2Giga -ne '0.3.3a1'){Fail "Ожидалась gpt2giga 0.3.3a1, установлена: $installedGpt2Giga"}
 }
 & $pythonOffice -c 'import docx, openpyxl' 2>$null
 if($LASTEXITCODE -ne 0){
@@ -41,6 +45,7 @@ if($LASTEXITCODE -ne 0){
 if(-not(Test-Path (Join-Path $MastraDir 'node_modules\@mastra\core'))){Fail 'Нет зависимостей Mastra. Сначала выполни supply-chain preflight и npm install --ignore-scripts в cosmos-mastra-bridge-integration.'}
 $ProxyEnv=Join-Path $ProxyDir '.env';$MastraEnv=Join-Path $MastraDir '.env'
 foreach($pair in @(@($ProxyEnv,(Join-Path $ProxyDir '.env.example')),@($MastraEnv,(Join-Path $MastraDir '.env.example')))){if(-not(Test-Path $pair[0])){Copy-Item $pair[1] $pair[0];Write-Host "Создан шаблон $($pair[0])" -ForegroundColor Yellow}}
+if(-not (Read-EnvValue $ProxyEnv 'GIGACHAT_MODEL')){Add-Content -LiteralPath $ProxyEnv -Value "`nGIGACHAT_MODEL=GigaChat-3-Ultra" -Encoding UTF8;Write-Host 'Добавлена настройка GIGACHAT_MODEL=GigaChat-3-Ultra для native image tools.' -ForegroundColor Yellow}
 $pk=Read-EnvValue $ProxyEnv 'GPT2GIGA_API_KEY';$mk=Read-EnvValue $MastraEnv 'GPT2GIGA_API_KEY';$gc=Read-EnvValue $ProxyEnv 'GIGACHAT_CREDENTIALS'
 if(-not $pk -or $pk -match 'replace-with|your-|placeholder'){Fail "Заполни GPT2GIGA_API_KEY в $ProxyEnv."}
 if(-not $gc -or $gc -match 'replace-with|your-|placeholder'){Fail "Заполни GIGACHAT_CREDENTIALS в $ProxyEnv."}
