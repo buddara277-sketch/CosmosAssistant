@@ -7,7 +7,7 @@
 - Python >= 3.10 для gpt2giga
 - Точные кандидаты зависимостей находятся в package.json.
 - Перед установкой необходимо выполнить registry preflight и проверить provenance.
-- Lock-файл Mastra хранится в `cosmos-mastra-bridge-integration/package-lock.json`.
+- Архив намеренно не содержит `package-lock.json`: он создаётся локально только после registry preflight, затем сверяется с точными прямыми версиями и проверяется по provenance.
 
 Команды в PowerShell из корня репозитория:
 
