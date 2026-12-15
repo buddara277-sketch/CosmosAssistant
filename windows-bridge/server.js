@@ -48,7 +48,8 @@ const CONFIRMATION_LABELS = {
   click_browser_element: "нажать элемент страницы",
   press_browser_key: "отправить клавишу Enter",
   send_telegram_message: "отправить сообщение в Telegram",
-  upload_browser_file: "прикрепить файл к сайту"
+  upload_browser_file: "прикрепить файл к сайту",
+  set_browser_control: "изменить настройку на сайте"
 };
 function stableJson(value) {
   if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
@@ -826,7 +827,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2)),top=document.elementFromPoint(x,y);
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
-    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|confirm|subscribe|follow|like|save|change|update)/i.test(label);
+    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|confirm|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(label)||/^(ок|готово)$/i.test(label);
     const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
     const navigationLink=el.tagName==="A"&&!!el.href&&!el.closest("form")&&!riskyLabel;
     const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
@@ -1002,7 +1003,7 @@ async function clickBrowserElement(site,text,confirmed) {
   if(!label||label.length>200) throw new Error("Укажи подпись или часть текста элемента (до 200 символов).");
   const target=await activeSiteTarget(site);
   const inspect=function(wanted,debugEnabled) {
-    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const allElements=[...document.querySelectorAll("*")];
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
@@ -1046,7 +1047,7 @@ async function clickBrowserElement(site,text,confirmed) {
   }
   const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
   const action=function(wanted,approved,expectedHref) {
-    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
     const ranked=nodes.map(el=>{
@@ -1058,7 +1059,7 @@ async function clickBrowserElement(site,text,confirmed) {
     if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"После повторной проверки найдено несколько элементов; нажатие отменено."};
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
-    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|применить|подтверд|завершить|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|submit|confirm|subscribe|follow|like|save|change|update)/i.test(txt);
+    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|применить|подтверд|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|submit|confirm|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(txt)||/^(ок|готово)$/i.test(txt);
     const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(txt);
     const navigationLink=el.tagName==="A"&&!!expectedHref&&!el.closest("form")&&!riskyLabel;
     const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
@@ -1078,7 +1079,7 @@ async function typeBrowserText(site,field,value) {
   if(content.length>12000)throw new Error("Текст превышает 12000 символов.");
   const target=await activeSiteTarget(site);
   const action=function(wanted,text) {
-    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const fields=[...document.querySelectorAll("input:not([type='password']):not([type='hidden']):not([type='file']):not([type='checkbox']):not([type='radio']),textarea,[contenteditable='true']")].filter(visible);
     const describe=el=>{
@@ -1111,8 +1112,8 @@ async function typeBrowserText(site,field,value) {
   return result;
 }
 
-async function setBrowserControl(site,field,value){
- const wanted=String(field||"").trim(),choice=String(value||"").trim();if(!wanted||!choice)throw new Error("Укажи подпись поля и значение.");
+async function setBrowserControl(site,field,value,confirmed){
+ const wanted=String(field||"").trim(),choice=String(value||"").trim();if(!wanted||!choice)throw new Error("Укажи подпись поля и значение.");const safeControl=/^(поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide)$/i.test(wanted);if(!safeControl&&confirmed!==true)throw requireConfirmationError("Изменение checkbox, radio или select может сохранить настройку на сайте и требует подтверждения.");
  const target=await activeSiteTarget(site);
  const action=function(wanted,choice){
   const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase(),visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
@@ -1449,7 +1450,7 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
   if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, context.confirmed === true);
   if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
-  if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value);
+  if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value, context.confirmed === true);
   if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
   if (name === "open_browser_url") return await openBrowserUrl(args.url);
   if (name === "open_website") return await openBrowserSite(args.url);
