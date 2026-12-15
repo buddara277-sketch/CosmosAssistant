@@ -39,7 +39,8 @@ test("model cannot call confirmed click aliases or pass a Telegram confirmed fla
   assert.doesNotMatch(bridge,/name: "click_browser_ref_confirmed"/);
   assert.doesNotMatch(bridge,/name: "click_browser_element_confirmed"/);
   assert.doesNotMatch(bridge,/name === "click_browser_ref_confirmed"/);
-  assert.doesNotMatch(bridge,/name === "click_browser_element_confirmed"/);\n  assert.doesNotMatch(bridge,/name: "confirm_bridge_action"/);
+  assert.doesNotMatch(bridge,/name === "click_browser_element_confirmed"/);
+  assert.doesNotMatch(bridge,/name: "confirm_bridge_action"/);
   assert.match(bridge,/name: "send_telegram_message"[^\n]*properties: \{ recipient: \{ type: "string" \}, text: \{ type: "string" \} \}/);
   assert.doesNotMatch(bridge,/name: "send_telegram_message"[^\n]*confirmed/);
 });
