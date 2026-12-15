@@ -82,14 +82,14 @@ test("launcher safely detects an absent gpt2giga package and checks current comp
   assert.match(launcher,/health\.mastra\.version -ne '0\.1\.2'/);
   assert.equal(bridgePkg.version,"0.7.13");
   assert.match(bridge,/version: "0\.7\.13"/);
-  assert.equal(mastraPkg.version,"0.1.2");
-  assert.match(mastra,/APP_VERSION="0\.1\.2"/);
+  assert.equal(mastraPkg.version,"0.1.3");
+  assert.match(mastra,/APP_VERSION="0\.1\.3"/);
 });
 
 
 test("Mastra routes chat completions explicitly and separates router IDs from GigaChat v2 model IDs",()=>{
   assert.match(mastra,/model:\{id:modelId,url:MODEL_URL,apiKey:API_KEY,api:"chat"\}/);
-  assert.match(mastra,/function proxyModelId\(value\)\{return String\(value\|\|" "\)\.replace/);
+  assert.match(mastra,/function proxyModelId\(value\)\{return String\(value\|\|""\)\.replace/);
   assert.match(mastra,/JSON\.stringify\(\{model:proxyModelId\(modelId\),messages:/);
   assert.match(mastra,/model:proxyModelId\(modelId\)/);
 });
