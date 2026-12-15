@@ -75,7 +75,13 @@ test("Mastra approval is attached only to Bridge confirmation tool and shows sto
   assert.match(mastra,/\/api\/agent\/confirmations\/cancel/);
   assert.doesNotMatch(mastra,/approvalTools/);
 });
-test("GigaChat v2 and utility routes receive the upstream model ID without Mastra custom prefix",()=>{\n  assert.match(mastra,/function nativeGigaChatModelId\\(value=modelId\\)/);\n  assert.match(mastra,/model:nativeGigaChatModelId\\(\\)/);\n  assert.doesNotMatch(mastra,/JSON\\.stringify\\(\\{model:modelId,messages/);\n  assert.doesNotMatch(mastra,/model:modelId\\.replace\\("custom\\/",""\\)/);\n});\ntest("launcher safely detects an absent gpt2giga package and checks current component versions",()=>{
+test("GigaChat v2 and utility routes receive the upstream model ID without Mastra custom prefix",()=>{
+  assert.match(mastra,/function nativeGigaChatModelId\\(value=modelId\\)/);
+  assert.match(mastra,/model:nativeGigaChatModelId\\(\\)/);
+  assert.doesNotMatch(mastra,/JSON\\.stringify\\(\\{model:modelId,messages/);
+  assert.doesNotMatch(mastra,/model:modelId\\.replace\\("custom\\/",""\\)/);
+});
+test("launcher safely detects an absent gpt2giga package and checks current component versions",()=>{
   assert.match(launcher,/function Get-InstalledGpt2Giga/);
   assert.match(launcher,/m\.distributions\(\)/);
   assert.match(launcher,/health\.bridge\.version -ne '0\.7\.13'/);
