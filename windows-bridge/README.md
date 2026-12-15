@@ -36,7 +36,7 @@
 ## Требования
 
 - Windows 10/11
-- Node.js 20+
+- Node.js 22.12+
 - Python из окружения `.venv-gpt2giga` и модули `python-docx`, `openpyxl` (устанавливаются стартовым скриптом при первом запуске)
 - Microsoft PowerPoint для создания/чтения PPTX
 - Microsoft Excel не требуется для создания и чтения XLSX

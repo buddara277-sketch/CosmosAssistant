@@ -10,7 +10,6 @@
   "scripts": {
     "start": "node --env-file=.env scripts/mastra-http.mjs",
     "check": "node --check scripts/mastra-http.mjs && node --check scripts/bridge-agent.mjs",
-    "test": "node --test tests/*.test.js",
     "cli": "node --env-file=.env scripts/bridge-agent.mjs"
   },
   "dependencies": {
