@@ -501,7 +501,7 @@ function findEdgeProcessesUsingDefaultProfile(processes) {
     if (!commandLine || /(?:^|\s)--type=/i.test(commandLine)) return false;
     const normalized = commandLine.replaceAll('"', "").replaceAll("'", "").replace(/[\\/]+/g, "\\").toLowerCase();
     return normalized.includes("--user-data-dir=" + requested) ||
-      (!/--user-data-dir(?:=|\s)/i.test(commandLine) && /(?:^|\s)msedge(?:\.exe)?(?:\s|$)/i.test(commandLine));
+      (!/--user-data-dir(?:=|\s)/i.test(commandLine) && commandLine.toLowerCase().includes("msedge.exe"));
   });
 }
 
