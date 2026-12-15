@@ -19,7 +19,8 @@
 | Code interpreter | Native `code_interpreter` | Подключён как `gigachat_code_interpreter` через отдельный v2 вызов | Доступ зависит от модели/аккаунта; не является локальным shell |
 | Генерация изображений | Native `image_generate`; также отдельный маршрут `/v2/images/generations` | Подключён инструмент `gigachat_image_generate` | Один результат, `b64_json`; результат сохраняется и показывается в чате |
 | Генерация 3D | Native `model_3d_generate` | Пока не включена | Требует отдельного формата артефакта, сохранения и UI-просмотра |
-| Проверка схемы функций | Native utility route | Подключена как `gigachat_validate_function` | Возвращает замечания валидации; не исполняет функцию |\n| Загрузка/чтение файлов | SDK/API files | Локальные DOCX/XLSX и Bridge-файлы | Это не эквивалент provider-native file search |
+| Проверка схемы функций | Native utility route | Подключена как `gigachat_validate_function` | Возвращает замечания валидации; не исполняет функцию |
+| Загрузка/чтение файлов | SDK/API files | Локальные DOCX/XLSX и Bridge-файлы | Это не эквивалент provider-native file search |
 | Подсчёт токенов | Native utility route | Подключён как `gigachat_count_tokens` | Считает текстовый ввод, не полную мультимодальную стоимость |
 | Проверка AI-текста | Native utility route | Подключена как `gigachat_ai_text_check` | Только вероятностная оценка русского текста, не доказательство авторства |
 | Баланс | Native utility route | Подключён как `gigachat_get_balance` по явному запросу | У ряда типов аккаунтов endpoint недоступен |
@@ -37,7 +38,9 @@
 2. Проверить `GET http://127.0.0.1:8090/v1/models` — основной маршрут не должен быть затронут.
 3. В Cosmos попросить создать тестовую иллюстрацию. Ожидается изображение в сообщении и PNG в `workspace/gigachat-images`.
 4. Проверить ошибку при отсутствии доступа к генерации: она должна появиться в журнале, не ломая чат.
-5. Отдельно проверять native web search, URL extraction, code interpreter и 3D, прежде чем добавлять их в цикл агента.
+5. Проверить `gigachat_web_search`, `gigachat_extract_url` и `gigachat_code_interpreter` на аккаунте пользователя; при отказе провайдера журнал должен сохранить код и текст ошибки, а `/v1`-чат — остаться доступным.
+6. Проверить native utility routes: token count, function validation, AI text check и balance (последний может быть недоступен для обычного pay-as-you-go аккаунта).
+7. 3D пока не подключать к UI: сначала требуется доказать формат возвращаемого артефакта, скачать файл и добавить безопасный просмотр.
 
 ## Источники
 
