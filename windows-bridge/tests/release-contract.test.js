@@ -85,3 +85,21 @@ test("launcher safely detects an absent gpt2giga package and checks current comp
   assert.equal(mastraPkg.version,"0.1.2");
   assert.match(mastra,/APP_VERSION="0\.1\.2"/);
 });
+
+
+test("Mastra routes chat completions explicitly and separates router IDs from GigaChat v2 model IDs",()=>{
+  assert.match(mastra,/model:\{id:modelId,url:MODEL_URL,apiKey:API_KEY,api:"chat"\}/);
+  assert.match(mastra,/function proxyModelId\(value\)\{return String\(value\|\|" "\)\.replace/);
+  assert.match(mastra,/JSON\.stringify\(\{model:proxyModelId\(modelId\),messages:/);
+  assert.match(mastra,/model:proxyModelId\(modelId\)/);
+});
+test("Mastra journal serialization tolerates cyclic details and Error objects",()=>{
+  assert.match(mastra,/function safeLogValue\(value,key="",seen=new WeakSet\(\),depth=0\)/);
+  assert.match(mastra,/if\(seen\.has\(value\)\)return "\\[Circular\\]"/);
+  assert.match(mastra,/value instanceof Error/);
+  assert.match(mastra,/const safe=safeLogValue\(data\)/);
+});
+test("Mastra API version and package version stay aligned",()=>{
+  assert.equal(mastraPkg.version,"0.1.3");
+  assert.match(mastra,/APP_VERSION="0\.1\.3"/);
+});
