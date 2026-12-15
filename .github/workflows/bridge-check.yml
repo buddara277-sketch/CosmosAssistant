@@ -8,6 +8,8 @@ on:
     paths:
       - "windows-bridge/**"
       - "cosmos-mastra-bridge-integration/**"
+      - "cosmos-mastra-slice/**"
+      - "docs/**"
       - "scripts/**"
       - "START-COSMOS.cmd"
       - "STOP-COSMOS.cmd"
@@ -16,6 +18,9 @@ on:
     paths:
       - "windows-bridge/**"
       - "cosmos-mastra-bridge-integration/**"
+      - "cosmos-mastra-slice/**"
+      - "docs/**"
+      - "scripts/**"
       - ".github/workflows/bridge-check.yml"
 
 jobs:
