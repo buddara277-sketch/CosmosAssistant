@@ -65,7 +65,7 @@ test("Mastra approval is attached only to Bridge confirmation tool and shows sto
   assert.match(mastra,/tools\.confirm_bridge_action=createTool\(/);
   assert.match(mastra,/requireApproval:true/);
   assert.match(mastra,/\/api\/agent\/confirmations\/execute/);
-  assert.match(mastra,/\/api\/agent\/confirmations\/\/+encodeURIComponent\(confirmationId\)/);
+  assert.match(mastra,/\/api\/agent\/confirmations\/"\+encodeURIComponent\(confirmationId\)/);
   assert.match(mastra,/const a=await approvalInfo\(result\)/);
   assert.match(mastra,/\/api\/agent\/confirmations\/cancel/);
   assert.doesNotMatch(mastra,/approvalTools/);
