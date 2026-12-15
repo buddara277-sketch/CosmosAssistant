@@ -19,17 +19,27 @@ function Get-InstalledGpt2Giga([string]$Python){
 function Wait-Port([int]$Port,[string]$Name){for($i=0;$i -lt 25;$i++){if(Test-Port $Port){Write-Host "  $($Name): порт $Port отвечает" -ForegroundColor Green;return $true};Start-Sleep -Seconds 1};Write-Host "  $($Name): порт $Port не открылся" -ForegroundColor Red;return $false}
 function Start-LocalProcess([string]$Name,[string]$File,[string[]]$Arguments,[string]$WorkingDirectory){
   $out=Join-Path $LogDir "$Name.out.log";$err=Join-Path $LogDir "$Name.err.log"
-  # gpt2giga calls load_dotenv() without override=True. An inherited Windows
-  # GPT2GIGA_API_KEY would therefore override the value in the service .env.
-  # Remove it only while creating each child; restore the launcher's environment immediately.
-  $inheritedApiKey=[Environment]::GetEnvironmentVariable('GPT2GIGA_API_KEY','Process')
-  if($Name -in @('proxy','mastra') -and -not [string]::IsNullOrEmpty($inheritedApiKey)){Write-Host "  Изолирована унаследованная GPT2GIGA_API_KEY для $Name; используется значение из .env." -ForegroundColor Yellow}
+  # The Proxy CLI calls load_dotenv(env_path) without override=True. Every inherited
+  # GIGACHAT_* / GPT2GIGA_* variable therefore wins over the service .env file.
+  # Launch Proxy with those inherited settings removed, then restore the Launcher.
+  $isolated=@{}
+  if($Name -eq 'proxy'){
+    foreach($entry in [Environment]::GetEnvironmentVariables('Process').GetEnumerator()){
+      if($entry.Key -match '^(GIGACHAT_|GPT2GIGA_)'){
+        $isolated[$entry.Key]=[string]$entry.Value
+      }
+    }
+  } elseif($Name -eq 'mastra') {
+    $inheritedApiKey=[Environment]::GetEnvironmentVariable('GPT2GIGA_API_KEY','Process')
+    if(-not [string]::IsNullOrEmpty($inheritedApiKey)){$isolated['GPT2GIGA_API_KEY']=$inheritedApiKey}
+  }
+  if($isolated.Count -gt 0){Write-Host "  Изолированы унаследованные настройки API для $Name; используются значения из .env." -ForegroundColor Yellow}
   try {
-    [Environment]::SetEnvironmentVariable('GPT2GIGA_API_KEY',$null,'Process')
+    foreach($key in $isolated.Keys){[Environment]::SetEnvironmentVariable($key,$null,'Process')}
     if($Arguments -and $Arguments.Count -gt 0){$p=Start-Process -FilePath $File -ArgumentList $Arguments -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru}
     else{$p=Start-Process -FilePath $File -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru}
   } finally {
-    [Environment]::SetEnvironmentVariable('GPT2GIGA_API_KEY',$inheritedApiKey,'Process')
+    foreach($key in $isolated.Keys){[Environment]::SetEnvironmentVariable($key,$isolated[$key],'Process')}
   }
   $script:Started += [pscustomobject]@{name=$Name;pid=$p.Id;startedAt=(Get-Date).ToString('o')}
   $script:Started|ConvertTo-Json|Set-Content -LiteralPath $ProcessFile -Encoding UTF8
