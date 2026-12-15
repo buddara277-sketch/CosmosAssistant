@@ -14,7 +14,30 @@ Write-Host '';Write-Host 'COSMOS ASSISTANT — запуск полного ст�
 if(-not(Get-Command node -ErrorAction SilentlyContinue)){Fail 'Node.js не найден в PATH.'}
 if(-not(Get-Command npm -ErrorAction SilentlyContinue)){Fail 'npm не найден в PATH.'}
 $nv=(& node --version).Trim().TrimStart('v');if([version]$nv -lt [version]'22.12.0'){Fail 'Требуется Node.js >= 22.12.0.'}
-$pythonExe=Join-Path $Root '.venv-gpt2giga\Scripts\gpt2giga.exe';if(-not(Test-Path $pythonExe)){Fail 'Не найден .venv-gpt2giga\Scripts\gpt2giga.exe. Создай окружение и установи gpt2giga==0.3.2 по README.'}
+$venvDir=Join-Path $Root '.venv-gpt2giga'
+$pythonExe=Join-Path $venvDir 'Scripts\gpt2giga.exe'
+$pythonOffice=Join-Path $venvDir 'Scripts\python.exe'
+$proxyRequirements=Join-Path $ProxyDir 'requirements.txt'
+$officeRequirements=Join-Path $BridgeDir 'requirements-office.txt'
+if(-not(Test-Path $proxyRequirements)){Fail 'Не найден gpt2giga-proxy\requirements.txt.'}
+if(-not(Test-Path $officeRequirements)){Fail 'Не найден windows-bridge\requirements-office.txt.'}
+if(-not(Test-Path $pythonOffice)){
+  $pythonCommand=Get-Command py -ErrorAction SilentlyContinue
+  if($pythonCommand){$pythonArgs=@('-3','-m','venv',$venvDir);& $pythonCommand.Source @pythonArgs}
+  else{$pythonCommand=Get-Command python -ErrorAction SilentlyContinue;if(-not $pythonCommand){Fail 'Python 3 не найден. Установи Python 3 и включи его в PATH.'};& $pythonCommand.Source -m venv $venvDir}
+  if($LASTEXITCODE -ne 0 -or -not(Test-Path $pythonOffice)){Fail 'Не удалось создать .venv-gpt2giga. Проверь установку Python и права на папку проекта.'}
+}
+if(-not(Test-Path $pythonExe)){
+  Write-Host 'Устанавливаю gpt2giga==0.3.2 в окружение Cosmos (первый запуск)...' -ForegroundColor Yellow
+  & $pythonOffice -m pip install --disable-pip-version-check -r $proxyRequirements
+  if($LASTEXITCODE -ne 0 -or -not(Test-Path $pythonExe)){Fail 'Не удалось установить gpt2giga==0.3.2. Проверь доступ к PyPI; подробности выше.'}
+}
+& $pythonOffice -c 'import docx, openpyxl' 2>$null
+if($LASTEXITCODE -ne 0){
+  Write-Host 'Устанавливаю модули DOCX/XLSX в окружение Cosmos...' -ForegroundColor Yellow
+  & $pythonOffice -m pip install --disable-pip-version-check -r $officeRequirements
+  if($LASTEXITCODE -ne 0){Fail 'Не удалось установить python-docx/openpyxl. Проверь доступ к PyPI и повтори запуск.'}
+}
 if(-not(Test-Path (Join-Path $MastraDir 'node_modules\@mastra\core'))){Fail 'Нет зависимостей Mastra. Сначала выполни supply-chain preflight и npm install --ignore-scripts в cosmos-mastra-bridge-integration.'}
 $ProxyEnv=Join-Path $ProxyDir '.env';$MastraEnv=Join-Path $MastraDir '.env'
 foreach($pair in @(@($ProxyEnv,(Join-Path $ProxyDir '.env.example')),@($MastraEnv,(Join-Path $MastraDir '.env.example')))){if(-not(Test-Path $pair[0])){Copy-Item $pair[1] $pair[0];Write-Host "Создан шаблон $($pair[0])" -ForegroundColor Yellow}}

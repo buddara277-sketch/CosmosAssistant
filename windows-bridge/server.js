@@ -14,7 +14,9 @@ const githubMonitor = require("./github-monitor");
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
 const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
-const BROWSER_PROFILE_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "CosmosAssistant", "EdgeProfile");
+const EDGE_USER_DATA_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Microsoft", "Edge", "User Data");
+const EDGE_PROFILE_DIRECTORY = "Default";
+const EDGE_DEVTOOLS_ACTIVE_PORT = path.join(EDGE_USER_DATA_DIR, "DevToolsActivePort");
 const BROWSER_SITES = {
   hh: "https://hh.ru/",
   avito: "https://www.avito.ru/",
@@ -220,13 +222,15 @@ const LOCAL_FUNCTIONS = [
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
-  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Проверяет сигнатуру, видимость и перекрытие в точке клика; после изменения DOM нужен новый снапшот. Для рискованных действий нужно подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "snapshotId", "ref", "confirmed"] } },
+  { name: "click_browser_ref", description: "Безопасно нажать элемент по одноразовому ref из свежего снапшота. Если действие рискованное, вернёт CONFIRMATION_REQUIRED; тогда используй click_browser_ref_confirmed — он запросит подтверждение пользователя.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
+  { name: "click_browser_ref_confirmed", description: "Нажать элемент по свежему ref после подтверждения пользователем. Этот инструмент всегда показывает карточку подтверждения.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
   { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего снапшота и проверить значение чтением обратно.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
   { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" } }, required: ["site", "key"] } },
   { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на любом открытом публичном сайте.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
   { name: "scroll_browser_page", description: "Прокрутить любую открытую страницу вверх или вниз для загрузки дополнительного динамического содержимого.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
   { name: "wait_browser_page", description: "Подождать загрузку динамического содержимого страницы и затем повторно прочитать её.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
-  { name: "click_browser_element", description: "Нажать один видимый элемент по точной, нормализованной или частичной подписи, aria-label либо title на активном или выбранном сайте. Для отправки, публикации, отклика, удаления или оплаты confirmed=true только после явного подтверждения пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "text", "confirmed"] } },
+  { name: "click_browser_element", description: "Безопасно нажать один видимый элемент по точной подписи, aria-label или title. Если действие рискованное, вернёт CONFIRMATION_REQUIRED; тогда используй click_browser_element_confirmed — он запросит подтверждение пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
+  { name: "click_browser_element_confirmed", description: "Нажать найденный видимый элемент после подтверждения пользователем. Этот инструмент всегда показывает карточку подтверждения.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
   { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле с каскадным поиском по label, placeholder, aria-label, name, id и title; после ввода прочитать значение обратно и проверить совпадение. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
   { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio по подписи. Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
   { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video на любом открытом сайте: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
@@ -236,6 +240,7 @@ const LOCAL_FUNCTIONS = [
   { name: "upload_browser_file", description: "Прикрепить файл из рабочих папок Cosmos к полю загрузки на открытом сайте. Не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
   { name: "read_pc_document", description: "Прочитать текстовый документ или извлечь текст из DOCX/DOC, PDF, XLSX/XLS и PPTX/PPT на компьютере.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
+  { name: "create_spreadsheet", description: "Создать XLSX-книгу с листом, заголовками и строками данных. Проверить файл после создания. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheetName: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } }, required: ["path", "headers", "rows"] } },
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
   { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
   { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, переиспользуй активную вкладку; не создавай новые окна или вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
@@ -398,42 +403,189 @@ async function assertPublicBrowserUrl(input) {
   return parsed.href;
 }
 
-async function openBrowserSite(input) {
-  if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
-  const targetUrl = await assertPublicBrowserUrl(input);
-  await fs.promises.mkdir(BROWSER_PROFILE_DIR, { recursive: true });
+async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = null, timeoutMs = 15000) {
+  const expected = new URL(expectedUrl);
+  const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
+  const deadline = Date.now() + timeoutMs;
+  let lastUrl = null;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    let target = null;
+    try {
+      target = (await edgeTargets()).find(item => item.id === targetId) || null;
+    } catch (error) {
+      lastError = error;
+    }
+    if (target) {
+      lastUrl = target.url || null;
+      try {
+        const state = await edgeEvaluate(target, "({url:location.href,title:document.title,readyState:document.readyState})");
+        const actual = new URL(state && state.url || target.url);
+        const actualHost = actual.hostname.toLowerCase().replace(/^www\./, "");
+        const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
+        if (sameHost && ["interactive", "complete"].includes(state.readyState) && (actual.href === expected.href || actual.href !== String(previousUrl || ""))) {
+          activeBrowserTargetId = targetId;
+          return { id: targetId, url: actual.href, title: String(state.title || ""), readyState: state.readyState };
+        }
+        lastUrl = actual.href;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  const error = new Error("Edge не подтвердил переход за " + timeoutMs + " мс. Последний адрес: " + String(lastUrl || "не получен") + (lastError ? ". " + String(lastError.message || lastError).slice(0, 240) : ""));
+  error.code = "EDGE_NAVIGATION_TIMEOUT";
+  error.details = { targetId, expectedUrl, lastUrl, timeoutMs };
+  throw error;
+}
 
-  // Reuse the active page in the dedicated Cosmos CDP session; never create a new tab when one exists.
+async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 20000) {
+  const expected = new URL(expectedUrl);
+  const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
+  const deadline = Date.now() + timeoutMs;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      const tabs = await edgeTargets();
+      const target = tabs.find(item => {
+        try {
+          const host = new URL(item.url).hostname.toLowerCase().replace(/^www\./, "");
+          return host === expectedHost || host.endsWith("." + expectedHost);
+        } catch { return false; }
+      });
+      if (target) return await waitForBrowserNavigation(target.id, expectedUrl, "about:blank", Math.max(1000, deadline - Date.now()));
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  const error = new Error("Edge не предоставил вкладку для " + expectedHost + " за " + timeoutMs + " мс." + (lastError ? " " + String(lastError.message || lastError).slice(0, 240) : ""));
+  error.code = "EDGE_TARGET_UNAVAILABLE";
+  error.details = { expectedUrl, timeoutMs };
+  throw error;
+}
+
+function normalizeEdgeProfilePath(value) {
+  return path.win32.normalize(String(value || "")).replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
+}
+
+function getRunningEdgeProcesses() {
+  if (process.platform !== "win32") return [];
+  const script = "$ErrorActionPreference='Stop'; $items=Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'msedge.exe' } | Select-Object ProcessId,CommandLine; if($null -eq $items){'[]'}else{@($items) | ConvertTo-Json -Compress}";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8", timeout: 10000, windowsHide: true, maxBuffer: 1024 * 1024
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    const error = new Error(String(result.stderr || "Не удалось проверить запущенные процессы Edge.").trim().slice(0, 500));
+    error.code = "EDGE_PROCESS_CHECK_FAILED";
+    throw error;
+  }
+  const output = String(result.stdout || "").trim();
+  if (!output) return [];
+  let parsed;
+  try { parsed = JSON.parse(output); }
+  catch {
+    const error = new Error("Не удалось разобрать список процессов Edge; запуск отменён.");
+    error.code = "EDGE_PROCESS_CHECK_FAILED";
+    throw error;
+  }
+  return Array.isArray(parsed) ? parsed : [parsed];
+}
+
+function findEdgeProcessesUsingDefaultProfile(processes) {
+  const requested = normalizeEdgeProfilePath(EDGE_USER_DATA_DIR);
+  return (Array.isArray(processes) ? processes : []).filter(item => {
+    const commandLine = String(item && (item.CommandLine || item.commandLine) || "");
+    if (!commandLine || /(?:^|\s)--type=/i.test(commandLine)) return false;
+    const normalized = commandLine.replaceAll('"', "").replaceAll("'", "").replace(/[\\/]+/g, "\\").toLowerCase();
+    return normalized.includes("--user-data-dir=" + requested) ||
+      (!/--user-data-dir(?:=|\s)/i.test(commandLine) && commandLine.toLowerCase().includes("msedge.exe"));
+  });
+}
+
+async function openBrowserSite(input) {
+  if (process.platform !== "win32") throw new Error("Управление Edge Default доступно только в Windows.");
+  const targetUrl = await assertPublicBrowserUrl(input);
+
+  // The supported way to expose CDP for the real Default profile is Edge's
+  // edge://inspect > Remote debugging > Allow remote debugging for this browser instance.
   let existing = [];
-  try { existing = await edgeTargets(); } catch {}
+  let cdpError = null;
+  try { existing = await edgeTargets(); } catch (error) { cdpError = error; }
   if (existing.length) {
-    const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
+    const target = existing.find(item => item.id === activeBrowserTargetId) ||
+      existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
     activeBrowserTargetId = target.id;
-    await edgeEvaluate(target, "location.href = " + JSON.stringify(targetUrl));
+    const previousUrl = target.url || "about:blank";
+    await edgeEvaluate(target, "location.assign(" + JSON.stringify(targetUrl) + ")");
+    const loaded = await waitForBrowserNavigation(target.id, targetUrl, previousUrl, 20000);
+    browserSnapshots.clear();
     return {
-      success: true, url: targetUrl, reusedTab: true, profile: BROWSER_PROFILE_DIR,
-      message: "Переход выполнен в уже открытой вкладке Edge Cosmos. Новая вкладка не создавалась."
+      success: true, tabId: target.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
+      reusedTab: true, profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
+      message: "Переход выполнен в авторизованной вкладке обычного Edge (Default). Новое окно и новый профиль не создавались."
     };
   }
 
-  const edge = findEdgeExecutable();
-  await launchDetached(edge, [
-    "--user-data-dir=" + BROWSER_PROFILE_DIR,
-    "--remote-debugging-port=9222",
-    "--no-first-run",
-    "--no-default-browser-check",
-    targetUrl
-  ]);
-  return {
-    success: true, url: targetUrl, reusedTab: false, profile: BROWSER_PROFILE_DIR,
-    message: "Edge Cosmos запущен с одной вкладкой. Последующие переходы будут использовать её."
+  let running = [];
+  try { running = getRunningEdgeProcesses(); }
+  catch (error) {
+    error.details = { ...(error.details || {}), duplicateLaunchPrevented: true };
+    throw error;
+  }
+  const owners = findEdgeProcessesUsingDefaultProfile(running);
+  if (!owners.length) {
+    // Open the built-in setup page without command-line debugging switches.
+    // The user explicitly enables remote debugging for this Edge instance.
+    const edge = findEdgeExecutable();
+    await launchDetached(edge, ["edge://inspect"]);
+  }
+  const error = new Error(
+    "Для подключения к авторизованному профилю Edge Default включи удалённую отладку в самом браузере: открой edge://inspect, слева выбери Remote debugging и отметь Allow remote debugging for this browser instance. После появления DevToolsActivePort повтори команду. Bridge не закрывает Edge, не запускает второй профиль и не использует отдельный EdgeProfile."
+  );
+  error.code = "EDGE_REMOTE_DEBUGGING_SETUP_REQUIRED";
+  error.details = {
+    profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
+    edgeRunning: owners.length > 0,
+    cdpError: String(cdpError && cdpError.message || cdpError || "").slice(0, 300),
+    setupUrl: "edge://inspect",
+    setupSteps: ["Open edge://inspect", "Select Remote debugging", "Enable Allow remote debugging for this browser instance"],
+    duplicateLaunchPrevented: owners.length > 0
   };
+  throw error;
 }
 
 
+async function readEdgeDevToolsPort() {
+  let raw;
+  try { raw = await fs.promises.readFile(EDGE_DEVTOOLS_ACTIVE_PORT, "utf8"); }
+  catch (cause) {
+    const error = new Error("Не найден DevToolsActivePort профиля Edge Default. Для управления обычным профилем Edge должен быть запущен с удалённой отладкой. Bridge не закрывает браузер и не создаёт второй профиль.");
+    error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
+    error.details = { filePath: EDGE_DEVTOOLS_ACTIVE_PORT, cause: String(cause && cause.message || cause).slice(0, 240) };
+    throw error;
+  }
+  const port = Number(String(raw).trim().split(/\r?\n/)[0]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    const error = new Error("Файл DevToolsActivePort профиля Edge Default содержит некорректный порт.");
+    error.code = "EDGE_DEVTOOLS_ENDPOINT_INVALID";
+    error.details = { filePath: EDGE_DEVTOOLS_ACTIVE_PORT };
+    throw error;
+  }
+  return port;
+}
+
 async function edgeTargets() {
-  const response = await fetch("http://127.0.0.1:9222/json/list", { signal: AbortSignal.timeout(3000) });
-  if (!response.ok) throw new Error("Edge CDP недоступен. Перезапусти Edge через Cosmos Assistant.");
+  const port = await readEdgeDevToolsPort();
+  const response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(3000) });
+  if (!response.ok) {
+    const error = new Error("CDP Edge Default недоступен на порту из DevToolsActivePort.");
+    error.code = "EDGE_CDP_UNAVAILABLE";
+    error.details = { port };
+    throw error;
+  }
   const targets = await response.json();
   return targets.filter(t => t.type === "page" && t.webSocketDebuggerUrl);
 }
@@ -600,14 +752,14 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
-    if(risky&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
+    if(risky&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     el.click();return {ok:true,message:"Нажат элемент по свежему ref: "+label.slice(0,160)};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+(confirmed===true?"true":"false")+")");
   if(!result||!result.ok){
     const message=result&&result.error||"Не удалось выполнить клик по ref.";
     const error=new Error(message);
-    error.code=(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
+    error.code=result&&result.code||(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
     error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};
     throw error;
   }
@@ -645,6 +797,10 @@ async function pressBrowserKey(site,key){
   const target=await activeSiteTarget(site||"current"),value=String(key||"").trim();
   const keys={"Enter":{key:"Enter",code:"Enter",keyCode:13},"Tab":{key:"Tab",code:"Tab",keyCode:9},"Escape":{key:"Escape",code:"Escape",keyCode:27},"ArrowUp":{key:"ArrowUp",code:"ArrowUp",keyCode:38},"ArrowDown":{key:"ArrowDown",code:"ArrowDown",keyCode:40},"ArrowLeft":{key:"ArrowLeft",code:"ArrowLeft",keyCode:37},"ArrowRight":{key:"ArrowRight",code:"ArrowRight",keyCode:39},"Space":{key:" ",code:"Space",keyCode:32},"Ctrl+A":{key:"a",code:"KeyA",keyCode:65,modifiers:2}};
   const spec=keys[value];if(!spec)throw new Error("Клавиша не разрешена. Используй Enter, Tab, Escape, стрелки, Space или Ctrl+A.");
+  if(value==="Enter"){
+    const riskySubmit=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return false;const form=el.form||(el.closest&&el.closest('form'));const labels=nodes=>nodes.map(x=>[x.innerText,x.getAttribute('aria-label'),x.title,x.value].filter(Boolean).join(' ')).join(' ');const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|send|publish|delete|pay|checkout|apply|submit|confirm)/i;if(form&&risky.test(labels([...form.querySelectorAll('button,input[type=submit],[role=button]')])))return true;if(el.matches('textarea,[contenteditable=true]')&&risky.test(labels([...document.querySelectorAll('button,[role=button],input[type=submit]')].filter(x=>{const r=x.getBoundingClientRect(),s=getComputedStyle(x);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'})))return true;return false;})()");
+    if(riskySubmit)throw new Error("Enter заблокирован: активная форма похожа на отправку сообщения или публикацию. Используй кнопку действия после явного подтверждения.");
+  }
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyUp"},spec));
   browserSnapshots.clear();
@@ -740,11 +896,26 @@ function siteDomains(site) {
   return null;
 }
 async function activeSiteTarget(site) {
-  const domains=siteDomains(site),tabs=await edgeTargets();
-  if(site==="current"){const t=tabs.find(x=>x.id===activeBrowserTargetId)||tabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});if(!t)throw new Error("Не найдена активная вкладка Edge Cosmos.");validatePublicUrl(t.url);activeBrowserTargetId=t.id;return t;}
-  if(!domains)throw new Error("Укажи current или домен открытой вкладки.");
-  const matches=tabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
-  const t=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];if(!t)throw new Error("Не найдена активная вкладка сайта: "+site+".");activeBrowserTargetId=t.id;return t;
+  const domains=siteDomains(site);
+  if(site!=="current"&&!domains)throw new Error("Укажи current или домен открытой вкладки.");
+  const deadline=Date.now()+12000;
+  let lastTabs=[];
+  while(Date.now()<=deadline){
+    lastTabs=await edgeTargets();
+    const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
+    if(site==="current"){
+      const target=tracked||lastTabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});
+      if(target){validatePublicUrl(target.url);activeBrowserTargetId=target.id;return target;}
+    }else{
+      const matches=lastTabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
+      const target=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];
+      if(target){activeBrowserTargetId=target.id;return target;}
+    }
+    await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  if(site==="current")throw new Error("Не найдена активная вкладка Edge Cosmos. Открой сайт и повтори действие.");
+  const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
+  throw new Error("Вкладка Edge ещё не перешла на "+site+" за 12 секунд."+(tracked?" Текущий адрес: "+tracked.url:""));
 }
 
 async function clickBrowserElement(site,text,confirmed) {
@@ -810,12 +981,12 @@ async function clickBrowserElement(site,text,confirmed) {
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
     const risky=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|применить|подтверд|заказать|сохран|завершить|send|publish|delete|remove|buy|pay|checkout|apply|submit|confirm|save)/i.test(txt);
     const submit=el.matches("input[type='submit'],button[type='submit']");
-    if((risky||submit)&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
+    if((risky||submit)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&expectedHref)el.target="_self";
     el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180),href:expectedHref||null};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+")");
-  if(!result||!result.ok)throw new Error(result&&result.error?result.error:"Не удалось нажать элемент.");
+  if(!result||!result.ok){const error=new Error(result&&result.error?result.error:"Не удалось нажать элемент.");if(result&&result.code)error.code=result.code;throw error;}
   if(inspected.candidate)result.candidate=inspected.candidate;
   return result;
 }
@@ -897,7 +1068,7 @@ async function controlBrowserMedia(site,mode) {
   const target=await activeSiteTarget(site);
   const action=function(mode) {
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
-    const list=[...document.querySelectorAll("video,audio")].filter(visible).sort((a,b)=>(b.getBoundingClientRect().width*b.getBoundingClientRect().height)-(a.getBoundingClientRect().width*a.getBoundingClientRect().height));
+    const videos=[...document.querySelectorAll("video")].filter(visible),audios=[...document.querySelectorAll("audio")].filter(el=>Boolean(el.currentSrc||el.src||el.readyState>0));const list=[...audios,...videos].sort((a,b)=>{const score=el=>(el.readyState>=2?100:0)+(el.currentSrc||el.src?20:0)+(el.paused?0:10)+(el.getBoundingClientRect().width*el.getBoundingClientRect().height>0?5:0);return score(b)-score(a);});
     if(!list.length)return {ok:false,error:"На вкладке не найден видимый audio/video элемент."};
     const el=list[0],play=mode==="play"||(mode==="toggle"&&el.paused);
     if(play)return Promise.resolve(el.play()).then(()=>({ok:true,message:"Воспроизведение запущено."}),e=>({ok:false,error:"Браузер не разрешил запуск: "+(e&&e.message?e.message:"ошибка")}));
@@ -1037,13 +1208,37 @@ async function searchInternet(query) {
     message: "Поисковые источники не вернули распознаваемые результаты. Проверь статус, перенаправление и доступность сети."
   };
 }
+async function runPythonOfficeTask(action,payload){
+ const python=process.env.COSMOS_PYTHON||path.join(__dirname,"..",".venv-gpt2giga","Scripts","python.exe");
+ const script=path.join(__dirname,"office_documents.py");
+ if(!fs.existsSync(script))throw new Error("Не найден модуль создания Office-документов: "+script);
+ if(!fs.existsSync(python))throw new Error("Не найден Python из окружения Cosmos: "+python);
+ const id=crypto.randomUUID(),input=path.join(DATA_DIR,"office-"+id+".json");
+ await fs.promises.writeFile(input,JSON.stringify(payload),{encoding:"utf8",flag:"wx"});
+ try{
+  const output=await new Promise((resolve,reject)=>{
+   const child=spawn(python,[script,action,input],{windowsHide:true});
+   let stdout="",stderr="",done=false;
+   const timer=setTimeout(()=>{if(!done){done=true;child.kill();reject(new Error("Создание документа не завершилось за 90 секунд."));}},90000);
+   child.stdout.on("data",chunk=>stdout+=chunk.toString("utf8"));
+   child.stderr.on("data",chunk=>stderr+=chunk.toString("utf8"));
+   child.on("error",error=>{if(!done){done=true;clearTimeout(timer);reject(error);}});
+   child.on("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0)return reject(new Error((stderr||stdout||"Python Office завершился с ошибкой.").trim().slice(0,2500)));resolve(stdout.trim());});
+  });
+  const line=output.split(/\r?\n/).filter(Boolean).pop();
+  const result=JSON.parse(line||"{}");
+  if(!result.success)throw new Error(result.error||"Не удалось создать Office-документ.");
+  return result;
+ }finally{await fs.promises.rm(input,{force:true}).catch(()=>{});}
+}
 async function runPowerShellTask(script,payload){if(process.platform!=="win32")throw new Error("Office-действия доступны только в Windows.");const id=crypto.randomUUID(),sp=path.join(DATA_DIR,"task-"+id+".ps1"),pp=path.join(DATA_DIR,"task-"+id+".json");await fs.promises.writeFile(sp,script,{encoding:"utf8",flag:"wx"});await fs.promises.writeFile(pp,JSON.stringify(payload),{encoding:"utf8",flag:"wx"});try{const out=await new Promise((resolve,reject)=>{const c=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass","-File",sp,pp],{windowsHide:true});let stdout="",stderr="",done=false;const timer=setTimeout(()=>{if(!done){done=true;c.kill();reject(new Error("Office не завершил задачу за 120 секунд."));}},120000);c.stdout.on("data",x=>stdout+=x.toString("utf8"));c.stderr.on("data",x=>stderr+=x.toString("utf8"));c.on("error",e=>{if(!done){done=true;clearTimeout(timer);reject(e);}});c.on("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0)return reject(new Error((stderr||stdout||"Ошибка PowerShell").trim().slice(0,2000)));resolve(stdout.trim());});});const line=out.split(/\r?\n/).filter(Boolean).pop();return JSON.parse(line.replace(/^\uFEFF/,""));}finally{await fs.promises.rm(sp,{force:true}).catch(()=>{});await fs.promises.rm(pp,{force:true}).catch(()=>{});}}
 async function prepareWorkingOutput(inputPath,exts){const target=safePath(inputPath),ext=path.extname(target).toLowerCase();if(!exts.includes(ext))throw new Error("Формат должен быть: "+exts.join(", "));const parent=path.dirname(target);if(!isInsideSearchRoots(parent))throw new Error("Путь должен находиться в рабочей папке Cosmos.");await fs.promises.mkdir(parent,{recursive:true});if(!isInsideSearchRoots(await fs.promises.realpath(parent)))throw new Error("Папка назначения вне рабочих каталогов.");let backupPath=null;try{const st=await fs.promises.lstat(target);if(st.isSymbolicLink()||!st.isFile())throw new Error("Целевой путь не является обычным файлом.");const dir=path.join(DATA_DIR,"backups");await fs.promises.mkdir(dir,{recursive:true});backupPath=path.join(dir,Date.now()+"-"+crypto.randomUUID().slice(0,8)+"-"+path.basename(target)+".bak");await fs.promises.copyFile(target,backupPath);}catch(e){if(e.code!=="ENOENT")throw e;}return {target,ext,backupPath};}
 const READ_OFFICE_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop'\n$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json\n$ext=[IO.Path]::GetExtension($p.path).ToLowerInvariant();$text=''\nswitch($ext){\n {$_ -in '.docx','.doc','.rtf','.pdf'} {$app=New-Object -ComObject Word.Application;try{$app.Visible=$false;$app.DisplayAlerts=0;$doc=$app.Documents.Open($p.path,$false,$true,$false);$text=$doc.Content.Text;$doc.Close($false)}finally{$app.Quit()}}\n {$_ -in '.pptx','.ppt'} {$app=New-Object -ComObject PowerPoint.Application;try{$pres=$app.Presentations.Open($p.path,$true,$false,$false);$list=New-Object System.Collections.Generic.List[string];foreach($slide in $pres.Slides){$list.Add('СЛАЙД '+$slide.SlideNumber);foreach($shape in $slide.Shapes){try{if($shape.HasTextFrame -and $shape.TextFrame.HasText){$list.Add($shape.TextFrame.TextRange.Text)}}catch{}}};$text=$list -join [Environment]::NewLine;$pres.Close()}finally{$app.Quit()}}\n {$_ -in '.xlsx','.xls'} {$app=New-Object -ComObject Excel.Application;try{$app.Visible=$false;$app.DisplayAlerts=$false;$book=$app.Workbooks.Open($p.path,0,$true);$list=New-Object System.Collections.Generic.List[string];foreach($sheet in $book.Worksheets){$list.Add('ЛИСТ '+$sheet.Name);$used=$sheet.UsedRange;for($r=1;$r -le [Math]::Min($used.Rows.Count,200);$r++){$row=New-Object System.Collections.Generic.List[string];for($c=1;$c -le [Math]::Min($used.Columns.Count,30);$c++){$v=[string]$used.Cells.Item($r,$c).Text;if($v){$row.Add($v)}};if($row.Count){$list.Add($row -join ' | ')}}};$text=$list -join [Environment]::NewLine;$book.Close($false)}finally{$app.Quit()}}\n default{throw 'Формат не поддерживается.'}\n}\n[Console]::WriteLine((ConvertTo-Json -Compress @{path=$p.path;content=$text.Substring(0,[Math]::Min($text.Length,45000))}))";
 const CREATE_WORD_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop';$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json;$app=New-Object -ComObject Word.Application\ntry{$app.Visible=$false;$app.DisplayAlerts=0;if(Test-Path -LiteralPath $p.path){$doc=$app.Documents.Open($p.path,$false,$false,$false);$doc.Content.Delete()}else{$doc=$app.Documents.Add()};$sel=$app.Selection\nif($p.title){$sel.Style='Title';$sel.TypeText([string]$p.title);$sel.TypeParagraph()}\nforeach($line in ([string]$p.content -split '[\\r\\n]+')){if($line -match '^# (.+)$'){$sel.Style='Heading 1';$sel.TypeText($Matches[1])}elseif($line -match '^## (.+)$'){$sel.Style='Heading 2';$sel.TypeText($Matches[1])}elseif($line -match '^- (.+)$'){$sel.Style='List Bullet';$sel.TypeText($Matches[1])}else{$sel.Style='Normal';$sel.TypeText($line)};$sel.TypeParagraph()}\n$doc.SaveAs2($p.path,12);$doc.Close($true)}finally{$app.Quit()}\n[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path}))";
 const CREATE_PPT_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop';$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json;$app=New-Object -ComObject PowerPoint.Application\ntry{$app.Visible=-1;$pres=$app.Presentations.Add();$first=$pres.Slides.Add(1,1);$first.Shapes.Title.TextFrame.TextRange.Text=[string]$p.title;try{$first.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text='Подготовлено Cosmos Assistant'}catch{}\nforeach($item in $p.slides){$slide=$pres.Slides.Add($pres.Slides.Count+1,2);$slide.Shapes.Title.TextFrame.TextRange.Text=[string]$item.title;$body=$slide.Shapes.Placeholders.Item(2).TextFrame.TextRange;$body.Text=[string]$item.body;$body.Font.Size=22}\n$pres.SaveAs($p.path,24);$pres.Close()}finally{$app.Quit()}\n[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;slides=$p.slides.Count}))";
-async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
-async function createOrEditDocument(inputPath,title,content){if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");const info=await prepareWorkingOutput(inputPath,[".docx",".txt",".md"]);if(info.ext===".docx")await runPowerShellTask(CREATE_WORD_SCRIPT,{path:info.target,title:String(title||"").slice(0,300),content});else{const temp=info.target+"."+crypto.randomUUID()+".tmp";await fs.promises.writeFile(temp,(title?String(title)+"\n\n":"")+content,{encoding:"utf8",flag:"wx"});await fs.promises.rename(temp,info.target);}return {success:true,path:info.target,backupPath:info.backupPath,message:(info.backupPath?"Документ обновлён; копия: "+info.backupPath:"Документ создан: "+info.target)};}
+async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");if(ext===".docx")return await runPythonOfficeTask("read_docx",{path:target});if(ext===".xlsx")return await runPythonOfficeTask("read_xlsx",{path:target});return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
+async function createOrEditDocument(inputPath,title,content){if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");const info=await prepareWorkingOutput(inputPath,[".docx",".txt",".md"]);let verification=null;if(info.ext===".docx"){verification=await runPythonOfficeTask("docx",{path:info.target,title:String(title||"").slice(0,300),content});}else{const temp=info.target+"."+crypto.randomUUID()+".tmp";await fs.promises.writeFile(temp,(title?String(title)+"\n\n":"")+content,{encoding:"utf8",flag:"wx"});await fs.promises.rename(temp,info.target);}const stat=await fs.promises.stat(info.target);return {success:true,path:info.target,bytes:stat.size,backupPath:info.backupPath,verified:info.ext===".docx"?Boolean(verification&&verification.verified):true,verification,message:(info.backupPath?"Документ обновлён; копия: "+info.backupPath:"Документ создан: "+info.target)};}
+async function createSpreadsheet(inputPath,title,sheetName,headers,rows){if(!Array.isArray(headers)||!headers.length||headers.length>50)throw new Error("Таблица должна содержать от 1 до 50 заголовков.");if(!Array.isArray(rows)||rows.length>10000)throw new Error("Таблица должна содержать не более 10000 строк.");const normalizedHeaders=headers.map(x=>String(x||"").slice(0,250));const normalizedRows=rows.map((row,index)=>{if(!Array.isArray(row)||row.length!==normalizedHeaders.length)throw new Error("Строка "+(index+1)+" должна содержать "+normalizedHeaders.length+" ячеек.");return row.map(x=>String(x==null?"":x).slice(0,2000));});const info=await prepareWorkingOutput(inputPath,[".xlsx"]);const verification=await runPythonOfficeTask("xlsx",{path:info.target,title:String(title||"").slice(0,250),sheetName:String(sheetName||"Лист1").slice(0,31),headers:normalizedHeaders,rows:normalizedRows});const stat=await fs.promises.stat(info.target);return {success:true,path:info.target,bytes:stat.size,rows:normalizedRows.length,columns:normalizedHeaders.length,backupPath:info.backupPath,verified:Boolean(verification&&verification.verified),verification,message:"Книга Excel создана и проверена чтением после сохранения: "+info.target};}
 async function createPresentation(inputPath,title,slides){if(!Array.isArray(slides)||!slides.length||slides.length>30)throw new Error("Презентация должна содержать от 1 до 30 слайдов.");const data=slides.map((x,i)=>({title:String(x.title||("Слайд "+(i+1))).slice(0,200),body:String(x.body||"").slice(0,3500)}));if(data.reduce((n,x)=>n+x.title.length+x.body.length,0)>50000)throw new Error("Слишком большой объём презентации.");const info=await prepareWorkingOutput(inputPath,[".pptx"]);await runPowerShellTask(CREATE_PPT_SCRIPT,{path:info.target,title:String(title||"Презентация").slice(0,250),slides:data});return {success:true,path:info.target,backupPath:info.backupPath,message:"Презентация создана: "+info.target+(info.backupPath?"; копия: "+info.backupPath:"")};}
 async function uploadBrowserFile(site,inputPath,selector){const target=await activeSiteTarget(site||"current"),file=safePath(inputPath);if(!isInsideSearchRoots(file))throw new Error("Файл должен быть в рабочей папке Cosmos.");const st=await fs.promises.lstat(file);if(st.isSymbolicLink()||!st.isFile()||st.size>25*1024*1024)throw new Error("Файл недоступен или больше 25 МБ.");const css=String(selector||"input[type=file]").trim();if(!css||css.length>300)throw new Error("Некорректный селектор загрузки.");const doc=await edgeCommand(target,"DOM.getDocument",{depth:-1,pierce:true}),found=await edgeCommand(target,"DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:css});if(!found.nodeIds||found.nodeIds.length!==1)throw new Error("Нужно однозначно определить одно поле загрузки.");await edgeCommand(target,"DOM.setFileInputFiles",{nodeId:found.nodeIds[0],files:[file]});return {success:true,path:file,message:"Файл прикреплён; форма не отправлена."};}
 async function sendTelegramMessage(recipient,message,confirmed){const who=String(recipient||"").trim(),body=String(message||"");if(!who||!body.trim()||body.length>12000)throw new Error("Укажи получателя и текст сообщения.");if(confirmed!==true)throw new Error("Нуждается в отдельном подтверждении отправки.");const target=await activeSiteTarget("telegram"),fn=function(who,body){const norm=x=>String(x||"").replace(/\s+/g," ").trim().toLowerCase(),header=[...document.querySelectorAll("header,[class*='chat-info'],[class*='ChatInfo']")].map(x=>x.innerText||"").join(" ")+document.title;if(!norm(header).includes(norm(who)))return {ok:false,error:"Заголовок открытого чата не совпадает с получателем."};const vis=x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return s.display!=="none"&&s.visibility!=="hidden"&&r.width>0&&r.height>0;},fields=[...document.querySelectorAll(".input-message-input,[contenteditable='true'],textarea")].filter(vis).filter(x=>!/(search|поиск)/i.test((x.getAttribute("placeholder")||"")+" "+(x.getAttribute("aria-label")||"")+" "+x.className));if(fields.length!==1)return {ok:false,error:"Поле сообщения не найдено однозначно."};const field=fields[0];field.focus();if(field.isContentEditable){field.textContent=body;field.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:body}));}else{const proto=field.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,set=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(set)set.call(field,body);else field.value=body;field.dispatchEvent(new Event("input",{bubbles:true}));}const buttons=[...document.querySelectorAll("button,[role='button']")].filter(vis).filter(x=>/^(send|отправить)$/i.test((x.getAttribute("aria-label")||x.title||x.innerText||"").trim()));if(buttons.length!==1)return {ok:false,error:"Кнопка отправки не найдена однозначно; сообщение не отправлено."};buttons[0].click();return {ok:true,message:"Сообщение отправлено контакту "+who};};const result=await edgeEvaluate(target,"("+fn.toString()+")("+JSON.stringify(who)+","+JSON.stringify(body)+")");if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось отправить сообщение.");return result;}
@@ -1076,6 +1271,7 @@ async function executeLocalFunction(name, args) {
   if (name === "fetch_web_page") return await fetchWebPage(args.url);
   if (name === "read_pc_document") return await readPcDocument(args.path);
   if (name === "create_or_edit_document") return await createOrEditDocument(args.path, args.title, args.content);
+  if (name === "create_spreadsheet") return await createSpreadsheet(args.path,args.title,args.sheetName,args.headers,args.rows);
   if (name === "create_presentation") return await createPresentation(args.path, args.title, args.slides);
   if (name === "upload_browser_file") return await uploadBrowserFile(args.site, args.path, args.selector);
   if (name === "send_telegram_message") return await sendTelegramMessage(args.recipient, args.text, args.confirmed === true);
@@ -1146,13 +1342,15 @@ async function executeLocalFunction(name, args) {
     return { success: true, message: "Запущено приложение: " + app };
   }
   if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
-  if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,args.confirmed===true);
+  if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,false);
+  if (name === "click_browser_ref_confirmed") return await clickBrowserRef(args.site,args.snapshotId,args.ref,true);
   if (name === "type_browser_ref") return await typeBrowserRef(args.site,args.snapshotId,args.ref,args.text);
   if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key);
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
   if (name === "scroll_browser_page") return await scrollBrowserPage(args.site || "current", args.direction, args.pixels);
   if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
-  if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, args.confirmed === true);
+  if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, false);
+  if (name === "click_browser_element_confirmed") return await clickBrowserElement(args.site, args.text, true);
   if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
   if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value);
   if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
@@ -1325,7 +1523,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { result });
     }
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.9",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.11",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
@@ -1342,8 +1540,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/browser/status") {
       let profileExists = false;
-      try { profileExists = (await fs.promises.readdir(BROWSER_PROFILE_DIR)).length > 0; } catch {}
-      return send(res, 200, { profileExists, profilePath: BROWSER_PROFILE_DIR, quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https" });
+      try { profileExists = (await fs.promises.stat(path.join(EDGE_USER_DATA_DIR, EDGE_PROFILE_DIRECTORY))).isDirectory(); } catch {}
+      return send(res, 200, { profileExists, profilePath: path.join(EDGE_USER_DATA_DIR, EDGE_PROFILE_DIRECTORY), quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https", debuggingSetupUrl: "edge://inspect" });
     }
     if (req.method === "POST" && url.pathname === "/api/browser/open") {
       const body = await readJson(req, 4000);
@@ -1437,7 +1635,7 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: "Маршрут не найден." });
   } catch (error) {
-    return send(res, 400, { error: error.message || "Ошибка операции." });
+    return send(res, 400, { error: error.message || "Ошибка операции.", code: error.code || "REQUEST_ERROR" });
   }
 });
 
