@@ -134,7 +134,7 @@ def read_docx(payload):
     for table in doc.tables:
         for row in table.rows:
             parts.append(" | ".join(cell.text.strip() for cell in row.cells))
-    emit({"success": True, "path": payload["path"], "content": "\\n".join(parts)[:45000]})
+    emit({"success": True, "path": payload["path"], "content": "\n".join(parts)[:45000]})
 
 
 def read_xlsx(payload):
@@ -148,7 +148,7 @@ def read_xlsx(payload):
             if values:
                 parts.append(" | ".join(values))
     wb.close()
-    emit({"success": True, "path": payload["path"], "content": "\\n".join(parts)[:45000]})
+    emit({"success": True, "path": payload["path"], "content": "\n".join(parts)[:45000]})
 
 
 def main():
