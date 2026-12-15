@@ -14,9 +14,9 @@
 |---|---|---|---|
 | Обычный чат | Да | Да, через существующий `/v1` | Резервный основной канал |
 | Пользовательские function tools | Да | Да, локальные инструменты Mastra → Windows Bridge | Исполнение остаётся на стороне Cosmos |
-| Web search | Native `web_search` | Пока не включён в цикл агента | Следующий этап: адаптер v2 и проверка прав аккаунта |
-| Извлечение URL | Native `url_content_extraction` | Пока не включено в цикл агента | Следующий этап; не подменять обычным fetch без маркировки |
-| Code interpreter | Native `code_interpreter` | Пока не включён в цикл агента | Зависит от модели/аккаунта; не является локальным shell |
+| Web search | Native `web_search` | Подключён как `gigachat_web_search` через отдельный v2 вызов | Доступ зависит от модели/аккаунта; результаты проверять по источникам |
+| Извлечение URL | Native `url_content_extraction` | Подключено как `gigachat_extract_url` через отдельный v2 вызов | Только публичные HTTP/HTTPS URL; внутренние хосты отклоняются |
+| Code interpreter | Native `code_interpreter` | Подключён как `gigachat_code_interpreter` через отдельный v2 вызов | Доступ зависит от модели/аккаунта; не является локальным shell |
 | Генерация изображений | Native `image_generate`; также отдельный маршрут `/v2/images/generations` | Подключён инструмент `gigachat_image_generate` | Один результат, `b64_json`; результат сохраняется и показывается в чате |
 | Генерация 3D | Native `model_3d_generate` | Пока не включена | Требует отдельного формата артефакта, сохранения и UI-просмотра |
 | Загрузка/чтение файлов | SDK/API files | Локальные DOCX/XLSX и Bridge-файлы | Это не эквивалент provider-native file search |
