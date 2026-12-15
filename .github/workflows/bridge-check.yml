@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - cosmos-pc-bridge
+      - release/cosmosassistant-2026-12-15
     paths:
       - "windows-bridge/**"
       - "cosmos-mastra-bridge-integration/**"
