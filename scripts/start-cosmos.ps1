@@ -45,6 +45,7 @@ if($LASTEXITCODE -ne 0){
 if(-not(Test-Path (Join-Path $MastraDir 'node_modules\@mastra\core'))){Fail 'Нет зависимостей Mastra. Сначала выполни supply-chain preflight и npm install --ignore-scripts в cosmos-mastra-bridge-integration.'}
 $ProxyEnv=Join-Path $ProxyDir '.env';$MastraEnv=Join-Path $MastraDir '.env'
 foreach($pair in @(@($ProxyEnv,(Join-Path $ProxyDir '.env.example')),@($MastraEnv,(Join-Path $MastraDir '.env.example')))){if(-not(Test-Path $pair[0])){Copy-Item $pair[1] $pair[0];Write-Host "Создан шаблон $($pair[0])" -ForegroundColor Yellow}}
+if(-not (Read-EnvValue $ProxyEnv 'GIGACHAT_MODEL')){Add-Content -LiteralPath $ProxyEnv -Value "`nGIGACHAT_MODEL=GigaChat-3-Ultra" -Encoding UTF8;Write-Host 'Добавлена настройка GIGACHAT_MODEL=GigaChat-3-Ultra для native image tools.' -ForegroundColor Yellow}
 $pk=Read-EnvValue $ProxyEnv 'GPT2GIGA_API_KEY';$mk=Read-EnvValue $MastraEnv 'GPT2GIGA_API_KEY';$gc=Read-EnvValue $ProxyEnv 'GIGACHAT_CREDENTIALS'
 if(-not $pk -or $pk -match 'replace-with|your-|placeholder'){Fail "Заполни GPT2GIGA_API_KEY в $ProxyEnv."}
 if(-not $gc -or $gc -match 'replace-with|your-|placeholder'){Fail "Заполни GIGACHAT_CREDENTIALS в $ProxyEnv."}
