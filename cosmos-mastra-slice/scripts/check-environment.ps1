@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 function Get-Version([string]$Command, [string]$Arguments) {
   $output = & $Command $Arguments 2>&1
   if ($LASTEXITCODE -ne 0) { throw "Не удалось выполнить: $Command $Arguments`n$output" }
