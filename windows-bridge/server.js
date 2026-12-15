@@ -1312,6 +1312,18 @@ const server = http.createServer(async (req, res) => {
   if (!authorized(req)) return send(res, 401, { error: "Требуется локальный токен доступа." });
 
   try {
+    // Mastra integration: expose only the existing allow-listed local tools.
+    if (req.method === "GET" && url.pathname === "/api/agent/tools") {
+      return send(res, 200, { tools: LOCAL_FUNCTIONS });
+    }
+    if (req.method === "POST" && url.pathname === "/api/agent/tools/execute") {
+      const body = await readJson(req, MAX_WRITE_BYTES);
+      const name = String(body.name || "").trim();
+      const definition = LOCAL_FUNCTIONS.find(tool => tool.name === name);
+      if (!definition) return send(res, 400, { error: "Инструмент не разрешён." });
+      const result = await executeLocalFunction(name, body.args || {});
+      return send(res, 200, { result });
+    }
     if (req.method === "GET" && url.pathname === "/api/status") {
       return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.9",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
