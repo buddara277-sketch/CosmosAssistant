@@ -19,10 +19,10 @@
 | Code interpreter | Native `code_interpreter` | Подключён как `gigachat_code_interpreter` через отдельный v2 вызов | Доступ зависит от модели/аккаунта; не является локальным shell |
 | Генерация изображений | Native `image_generate`; также отдельный маршрут `/v2/images/generations` | Подключён инструмент `gigachat_image_generate` | Один результат, `b64_json`; результат сохраняется и показывается в чате |
 | Генерация 3D | Native `model_3d_generate` | Пока не включена | Требует отдельного формата артефакта, сохранения и UI-просмотра |
-| Загрузка/чтение файлов | SDK/API files | Локальные DOCX/XLSX и Bridge-файлы | Это не эквивалент provider-native file search |
-| Подсчёт токенов | Native utility route | Пока не выведен в UI | Требуется отдельная проверка API-прав |
-| Проверка AI-текста | Native utility route | Пока не выведена в UI | Не считать детектор доказательством авторства |
-| Баланс | Native utility route | Не гарантирован | У ряда типов аккаунтов endpoint недоступен |
+| Проверка схемы функций | Native utility route | Подключена как `gigachat_validate_function` | Возвращает замечания валидации; не исполняет функцию |\n| Загрузка/чтение файлов | SDK/API files | Локальные DOCX/XLSX и Bridge-файлы | Это не эквивалент provider-native file search |
+| Подсчёт токенов | Native utility route | Подключён как `gigachat_count_tokens` | Считает текстовый ввод, не полную мультимодальную стоимость |
+| Проверка AI-текста | Native utility route | Подключена как `gigachat_ai_text_check` | Только вероятностная оценка русского текста, не доказательство авторства |
+| Баланс | Native utility route | Подключён как `gigachat_get_balance` по явному запросу | У ряда типов аккаунтов endpoint недоступен |
 | Vision / изображения во входе | Поддержка вложений и Vision в SDK/API | Существующие локальные инструменты проверяются отдельно | Лимиты и форматы зависят от API |
 
 ## Встроенные инструменты и несовместимости
