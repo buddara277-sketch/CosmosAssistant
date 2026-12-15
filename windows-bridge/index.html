@@ -34,12 +34,12 @@ button,input,select,textarea{font:inherit}.shell{height:100dvh;max-width:1700px;
   <h2>Подключение Cosmos Assistant</h2>
   <div class="field"><label for="token">Локальный токен Bridge</label><input id="token" type="password" autocomplete="off" placeholder="Вставь токен из окна Bridge"></div>
   <button id="connect" class="secondary" type="button" style="width:100%">Подключить Bridge</button>
-  <div class="field"><label for="provider">Провайдер</label><select id="provider"><option value="gigachat">GigaChat — Сбер</option><option value="openrouter">OpenRouter</option><option value="siliconflow">SiliconFlow</option></select></div>
-  <div class="field"><label for="apiKey">Ключ авторизации</label><input id="apiKey" type="password" autocomplete="off" placeholder="Вставь ключ провайдера"></div>
+  <div class="field"><label for="provider">Провайдер</label><select id="provider" disabled><option value="gigachat">GigaChat через локальный Proxy</option></select></div>
+  <div class="field" hidden><label for="apiKey">Ключ авторизации</label><input id="apiKey" type="password" autocomplete="off" placeholder="Ключ хранится в локальном .env"></div>
   <div class="field"><label for="model">Модель</label><input id="model" value="GigaChat-3-Ultra" placeholder="ID модели"><select id="modelChoices" style="margin-top:5px"><option value="">Список моделей</option></select></div>
   <div class="actions"><button id="save">Подключить модель</button><button id="loadModels" class="secondary">Загрузить модели</button></div>
   <div id="modelStatus" class="modelstatus">Ключ хранится только в памяти Bridge.</div>
-  <div class="note">API-ключ не сохраняется на диск. После перезапуска Bridge его нужно ввести снова. Не отправляй ключ в чат и не добавляй в GitHub.</div>
+  <div class="note">Ключ GigaChat Proxy хранится в локальном .env Mastra и не передаётся браузеру. Здесь можно выбрать модель. Не добавляй секреты в GitHub.</div>
  </aside>
  <section class="workspace">
   <div id="bridgeStatus" class="status" style="display:none"><span class="dot"></span><span id="statusText">Проверка Bridge…</span></div>
@@ -162,7 +162,7 @@ async function loadRoots(){
 async function connectBridge(){
  accessToken=$("token").value.trim();if(!accessToken){setStatus("Нужен токен Bridge","bad");$("token").focus();return}
  const b=$("connect");b.disabled=true;b.textContent="Проверка…";
- try{const d=await api("/api/status");setStatus("Bridge подключён · "+d.platform+" · "+d.node,"good");setSession("Bridge активен · ожидает снапшот","wait");const health=await mastraApi("/health");const c=await mastraApi("/api/config");$("provider").value="gigachat";$("provider").disabled=true;$("apiKey").closest(".field").hidden=true;$("model").value=c.model;$("modelStatus").textContent="Mastra подключён · Proxy "+(health.proxy.online?"доступен":"недоступен");setSession("Mastra "+(health.mastra.online?"online":"offline")+" · Proxy "+(health.proxy.online?"online":"offline"),health.proxy.online?"good":"wait");await restoreHistory();await loadRoots();await refreshGitHubMonitor()}
+ try{const d=await api("/api/status");setStatus("Bridge подключён · "+d.platform+" · "+d.node,"good");setSession("Bridge активен · ожидает снапшот","wait");const health=await mastraApi("/health");const c=await mastraApi("/api/config");$("provider").value="gigachat";$("provider").disabled=true;$("apiKey").closest(".field").hidden=true;$("model").value=c.model;$("modelStatus").textContent="Mastra подключён · Proxy "+(health.proxy.online?"доступен":"недоступен");setSession("Bridge "+(health.bridge.online?"online":"offline")+" · Mastra "+(health.mastra.online?"online":"offline")+" · Proxy "+(health.proxy.online?"online":"offline"),health.bridge.online&&health.mastra.online&&health.proxy.online?"good":"wait");await restoreHistory();await loadRoots();await refreshGitHubMonitor()}
  catch(e){setStatus("Ошибка подключения: "+e.message,"bad");setSession("Ошибка DOM / Bridge","bad")}
  finally{b.disabled=false;b.textContent="Подключить Bridge"}
 }
