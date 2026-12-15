@@ -22,6 +22,7 @@ const proxyRequests = [];
 const proxy = createServer(async (req, res) => {
   let raw = "";
   for await (const chunk of req) raw += chunk;
+  if (req.url === "/v1/models" && req.method === "GET") return json(req, res, { data: [{ id: "GigaChat-3-Ultra" }] });
   if (req.url === "/v1/chat/completions" && req.method === "POST") {
     const body = JSON.parse(raw);
     proxyRequests.push(body);
