@@ -403,7 +403,7 @@ async function assertPublicBrowserUrl(input) {
 
 async function waitForBrowserNavigation(targetId, expectedUrl, timeoutMs = 15000) {
   const expected = new URL(expectedUrl);
-  const expectedHost = expected.hostname.toLowerCase().replace(/^www\\./, "");
+  const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
   const deadline = Date.now() + timeoutMs;
   let lastUrl = null;
   let lastError = null;
@@ -419,7 +419,7 @@ async function waitForBrowserNavigation(targetId, expectedUrl, timeoutMs = 15000
       try {
         const state = await edgeEvaluate(target, "({url:location.href,title:document.title,readyState:document.readyState})");
         const actual = new URL(state && state.url || target.url);
-        const actualHost = actual.hostname.toLowerCase().replace(/^www\\./, "");
+        const actualHost = actual.hostname.toLowerCase().replace(/^www\./, "");
         const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
         if (sameHost && ["interactive", "complete"].includes(state.readyState)) {
           activeBrowserTargetId = targetId;
@@ -440,7 +440,7 @@ async function waitForBrowserNavigation(targetId, expectedUrl, timeoutMs = 15000
 
 async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 20000) {
   const expected = new URL(expectedUrl);
-  const expectedHost = expected.hostname.toLowerCase().replace(/^www\\./, "");
+  const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
   const deadline = Date.now() + timeoutMs;
   let lastError = null;
   while (Date.now() < deadline) {
@@ -448,7 +448,7 @@ async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 20000) {
       const tabs = await edgeTargets();
       const target = tabs.find(item => {
         try {
-          const host = new URL(item.url).hostname.toLowerCase().replace(/^www\\./, "");
+          const host = new URL(item.url).hostname.toLowerCase().replace(/^www\./, "");
           return host === expectedHost || host.endsWith("." + expectedHost);
         } catch { return false; }
       });
