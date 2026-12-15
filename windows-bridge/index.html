@@ -72,7 +72,7 @@ button,input,select,textarea{font:inherit}.shell{height:100dvh;max-width:1700px;
 </div>
 </main>
 <script>
-let accessToken="",busy=false,voiceMode=false,recognition=null,listening=false,ttsEnabled=localStorage.getItem("cosmos-tts")!=="off";
+let accessToken="",busy=false,awaitingApproval=false,voiceMode=false,recognition=null,listening=false,ttsEnabled=localStorage.getItem("cosmos-tts")!=="off";
 const MASTRA_BASE="http://127.0.0.1:8091";
 let conversationId=localStorage.getItem("cosmos-conversation-id")||("c_"+crypto.randomUUID().replace(/-/g,""));localStorage.setItem("cosmos-conversation-id",conversationId);
 const $=id=>document.getElementById(id);
@@ -184,13 +184,14 @@ $("loadModels").onclick=async()=>{try{const d=await mastraApi("/api/models"),sel
 function resizePrompt(){const p=$("prompt");p.style.height="42px";const next=Math.min(p.scrollHeight,160);p.style.height=next+"px";p.style.overflowY=p.scrollHeight>160?"auto":"hidden";}
 $("send").onclick=()=>send();$("prompt").addEventListener("input",resizePrompt);$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}});resizePrompt();
 async function renderApproval(approval,pendingMessage){
+ awaitingApproval=true;
  const card=document.createElement("div");card.className="approval-card";
  const title=document.createElement("strong");title.textContent="Требуется подтверждение: "+approval.label;card.appendChild(title);
  const pre=document.createElement("pre");pre.textContent=JSON.stringify(approval.args||{},null,2);card.appendChild(pre);
  const actions=document.createElement("div");actions.className="approval-actions";
  const yes=document.createElement("button");yes.className="approve";yes.textContent="Подтвердить";
  const no=document.createElement("button");no.className="decline";no.textContent="Отмена";
- const decide=async approved=>{yes.disabled=true;no.disabled=true;try{const result=await mastraApi("/api/approval",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({approvalId:approval.id,approved})});if(result.status==="approval_required"){card.remove();await renderApproval(result.approval,pendingMessage);return}card.remove();pendingMessage.dataset.context=result.text||"Задача завершена.";pendingMessage.textContent=pendingMessage.dataset.context;speakText(pendingMessage.textContent);await refreshJournal()}catch(e){pendingMessage.dataset.context="Не удалось продолжить задачу: "+e.message;pendingMessage.textContent=pendingMessage.dataset.context}finally{busy=false;$("send").disabled=false;$("prompt").focus()}};
+ const decide=async approved=>{yes.disabled=true;no.disabled=true;try{const result=await mastraApi("/api/approval",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({approvalId:approval.id,approved})});if(result.status==="approval_required"){card.remove();await renderApproval(result.approval,pendingMessage);return}card.remove();awaitingApproval=false;pendingMessage.dataset.context=result.text||"Задача завершена.";pendingMessage.textContent=pendingMessage.dataset.context;speakText(pendingMessage.textContent);await refreshJournal()}catch(e){awaitingApproval=false;pendingMessage.dataset.context="Не удалось продолжить задачу: "+e.message;pendingMessage.textContent=pendingMessage.dataset.context}finally{if(!awaitingApproval){busy=false;$("send").disabled=false;$("prompt").focus()}}};
  yes.onclick=()=>decide(true);no.onclick=()=>decide(false);actions.append(yes,no);card.appendChild(actions);$("chat").appendChild(card);$("chat").scrollTop=$("chat").scrollHeight;
 }
 async function send(){
@@ -202,7 +203,7 @@ async function send(){
   const match=String(result.text||"").match(/https?:\/\/[^\s"<>]+/i);if(match){try{$("domainStatus").textContent=new URL(match[0]).hostname}catch{}}
   $("modelStatus").textContent="Mastra готов к следующей команде";speakText(pendingMessage.textContent);await refreshJournal();
  }catch(e){pendingMessage.dataset.context="Не удалось выполнить задачу: "+e.message;pendingMessage.textContent=pendingMessage.dataset.context;speakText(pendingMessage.textContent)}
- finally{busy=false;$("send").disabled=false;$("prompt").focus();if(voiceMode){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙";$("voice").title="Начать голосовой вызов"}}
+ finally{if(!awaitingApproval){busy=false;$("send").disabled=false;$("prompt").focus()}if(voiceMode){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙";$("voice").title="Начать голосовой вызов"}}
 }
 $("findFolder").onclick=async()=>{try{const d=await api("/api/search-folders?name=Ai");addResults("Папки «Ai»",d.results||[])}catch(e){addMessage("ai","Ошибка поиска папок: "+e.message)}};
 $("searchFiles").onclick=async()=>{try{const q=$("fileQuery").value.trim();if(!q)throw Error("Введи название документа.");const d=await api("/api/search-files?q="+encodeURIComponent(q));addResults("Найденные документы: "+q,d.results||[])}catch(e){addMessage("ai","Ошибка поиска документов: "+e.message)}};
