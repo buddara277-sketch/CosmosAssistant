@@ -11,8 +11,8 @@
 - [ ] Bridge отвечает на loopback :47821 и требует bearer token.
 - [ ] Mastra получает актуальный каталог Bridge tools.
 - [ ] Mastra обращается к GigaChat Proxy на loopback :8090.
-- [x] UI диалога маршрутизируется в Mastra HTTP API (код реализован; ожидает Windows runtime test).
-- [ ] UI подключается к Mastra HTTP API; прямой legacy маршрут отключён только после проверки нового маршрута.
+- [x] UI диалога маршрутизируется в Mastra HTTP API; прямой legacy маршрут чата отключён.
+- [ ] Windows runtime test: UI, Mastra, Proxy и Bridge успешно соединяются на ПК.
 - [ ] UI различает состояния Bridge offline, Proxy offline, Mastra offline и model/API error.
 
 ## Dialog and diagnostics
