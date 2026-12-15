@@ -646,6 +646,10 @@ async function pressBrowserKey(site,key){
   const target=await activeSiteTarget(site||"current"),value=String(key||"").trim();
   const keys={"Enter":{key:"Enter",code:"Enter",keyCode:13},"Tab":{key:"Tab",code:"Tab",keyCode:9},"Escape":{key:"Escape",code:"Escape",keyCode:27},"ArrowUp":{key:"ArrowUp",code:"ArrowUp",keyCode:38},"ArrowDown":{key:"ArrowDown",code:"ArrowDown",keyCode:40},"ArrowLeft":{key:"ArrowLeft",code:"ArrowLeft",keyCode:37},"ArrowRight":{key:"ArrowRight",code:"ArrowRight",keyCode:39},"Space":{key:" ",code:"Space",keyCode:32},"Ctrl+A":{key:"a",code:"KeyA",keyCode:65,modifiers:2}};
   const spec=keys[value];if(!spec)throw new Error("Клавиша не разрешена. Используй Enter, Tab, Escape, стрелки, Space или Ctrl+A.");
+  if(value==="Enter"){
+    const riskySubmit=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return false;const form=el.form||(el.closest&&el.closest('form'));const labels=nodes=>nodes.map(x=>[x.innerText,x.getAttribute('aria-label'),x.title,x.value].filter(Boolean).join(' ')).join(' ');const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|send|publish|delete|pay|checkout|apply|submit|confirm)/i;if(form&&risky.test(labels([...form.querySelectorAll('button,input[type=submit],[role=button]')])))return true;if(el.matches('textarea,[contenteditable=true]')&&risky.test(labels([...document.querySelectorAll('button,[role=button],input[type=submit]')].filter(x=>{const r=x.getBoundingClientRect(),s=getComputedStyle(x);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'})))return true;return false;})()");
+    if(riskySubmit)throw new Error("Enter заблокирован: активная форма похожа на отправку сообщения или публикацию. Используй кнопку действия после явного подтверждения.");
+  }
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyUp"},spec));
   browserSnapshots.clear();
