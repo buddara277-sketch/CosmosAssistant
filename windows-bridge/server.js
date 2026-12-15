@@ -56,7 +56,7 @@ function stableJson(value) {
   return JSON.stringify(value);
 }
 function confirmationFingerprint(name, args) {
-  return crypto.createHash("sha256").update(String(name) + "\\0" + stableJson(args)).digest("hex");
+  return crypto.createHash("sha256").update(String(name) + "\0" + stableJson(args)).digest("hex");
 }
 function prunePendingConfirmations() {
   const now = Date.now();
@@ -825,9 +825,9 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     if(s.display==="none"||s.visibility==="hidden"||r.width<=0||r.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
     const x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2)),top=document.elementFromPoint(x,y);
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
-    const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ").replace(/\\s+/g," ").trim();
+    const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
     const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|confirm|subscribe|follow|like|save|change|update)/i.test(label);
-    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\\s|$|[.:!])/i.test(label);
+    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
     const navigationLink=el.tagName==="A"&&!!el.href&&!el.closest("form")&&!riskyLabel;
     const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
     const submit=el.matches("button[type='submit'],input[type='submit']");
@@ -1059,7 +1059,7 @@ async function clickBrowserElement(site,text,confirmed) {
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
     const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|применить|подтверд|завершить|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|submit|confirm|subscribe|follow|like|save|change|update)/i.test(txt);
-    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\\s|$|[.:!])/i.test(txt);
+    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(txt);
     const navigationLink=el.tagName==="A"&&!!expectedHref&&!el.closest("form")&&!riskyLabel;
     const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
     const submit=el.matches("input[type='submit'],button[type='submit']");
