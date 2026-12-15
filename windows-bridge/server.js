@@ -467,7 +467,7 @@ async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 20000) {
 }
 
 function normalizeEdgeProfilePath(value) {
-  return path.win32.normalize(String(value || "")).replace(/[\\/]+/g, "\\\\").replace(/\\\\+$/, "").toLowerCase();
+  return path.win32.normalize(String(value || "")).replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 
 function getRunningEdgeProcesses() {
@@ -498,10 +498,10 @@ function findEdgeProcessesUsingDefaultProfile(processes) {
   const requested = normalizeEdgeProfilePath(EDGE_USER_DATA_DIR);
   return (Array.isArray(processes) ? processes : []).filter(item => {
     const commandLine = String(item && (item.CommandLine || item.commandLine) || "");
-    if (!commandLine || /(?:^|\\s)--type=/i.test(commandLine)) return false;
-    const normalized = commandLine.replaceAll('"', "").replaceAll("'", "").replace(/[\\/]+/g, "\\\\").toLowerCase();
+    if (!commandLine || /(?:^|\s)--type=/i.test(commandLine)) return false;
+    const normalized = commandLine.replaceAll('"', "").replaceAll("'", "").replace(/[\\/]+/g, "\\").toLowerCase();
     return normalized.includes("--user-data-dir=" + requested) ||
-      (!/--user-data-dir(?:=|\\s)/i.test(commandLine) && /(?:^|\\s)msedge(?:\.exe)?(?:\\s|$)/i.test(commandLine));
+      (!/--user-data-dir(?:=|\s)/i.test(commandLine) && /(?:^|\s)msedge(?:\.exe)?(?:\s|$)/i.test(commandLine));
   });
 }
 
@@ -577,7 +577,7 @@ async function readEdgeDevToolsPort() {
     error.details = { filePath: EDGE_DEVTOOLS_ACTIVE_PORT, cause: String(cause && cause.message || cause).slice(0, 240) };
     throw error;
   }
-  const port = Number(String(raw).trim().split(/\\r?\\n/)[0]);
+  const port = Number(String(raw).trim().split(/\r?\n/)[0]);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     const error = new Error("Файл DevToolsActivePort профиля Edge Default содержит некорректный порт.");
     error.code = "EDGE_DEVTOOLS_ENDPOINT_INVALID";
