@@ -19,7 +19,7 @@ const JOURNAL_FILE=path.join(WORKSPACE,"cosmos-agent-journal.jsonl"), DEBUG_FILE
 const MAX_STEPS=Number(env.COSMOS_AGENT_MAX_STEPS)||24, MAX_CALLS=Number(env.COSMOS_AGENT_MAX_TOOL_CALLS)||30;
 const TIMEOUT=Number(env.COSMOS_BRIDGE_TIMEOUT_MS)||120000, MAX_BODY=1024*1024, APPROVAL_TTL=10*60*1000;
 const labels={write_project_file:"изменить файл проекта",create_or_edit_document:"создать или изменить документ",create_presentation:"создать презентацию",create_spreadsheet:"создать таблицу Excel",send_telegram_message:"отправить сообщение",upload_browser_file:"загрузить файл",click_browser_ref_confirmed:"подтвердить рискованный клик",click_browser_element_confirmed:"подтвердить рискованный клик"};
-const approvalTools=new Set(["write_project_file","create_or_edit_document","create_spreadsheet","create_presentation","send_telegram_message","upload_browser_file","click_browser_ref_confirmed","click_browser_element_confirmed"]);
+const approvalTools=new Set(["send_telegram_message","upload_browser_file","click_browser_ref_confirmed","click_browser_element_confirmed"]);
 const browserMutationTools=new Set(["open_website","open_browser_url","click_browser_ref","click_browser_ref_confirmed","type_browser_ref","press_browser_key","click_browser_element","click_browser_element_confirmed","type_browser_text","set_browser_control","scroll_browser_page","wait_browser_page","upload_browser_file","control_browser_media"]);
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 function normalizeModelId(value){const id=String(value||"").trim();if(!id)return "custom/GigaChat-3-Ultra";if(id.startsWith("gpt2giga/"))return "custom/"+id.slice("gpt2giga/".length);if(id.startsWith("custom/"))return id;return "custom/"+id.split("/").pop()}
