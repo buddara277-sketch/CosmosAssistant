@@ -3,10 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.12.0", "npm": ">=10.0.0" },
+  "engines": {
+    "node": ">=22.12.0",
+    "npm": ">=10.0.0"
+  },
   "scripts": {
-    "start": "node --env-file=.env scripts/bridge-agent.mjs",
-    "check": "node --check scripts/bridge-agent.mjs"
+    "start": "node --env-file=.env scripts/mastra-http.mjs",
+    "check": "node --check scripts/mastra-http.mjs && node --check scripts/bridge-agent.mjs",
+    "cli": "node --env-file=.env scripts/bridge-agent.mjs"
   },
   "dependencies": {
     "@mastra/core": "1.89.0",
