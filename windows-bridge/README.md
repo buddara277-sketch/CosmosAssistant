@@ -1,4 +1,4 @@
-# Cosmos Assistant for Windows — Bridge 0.7.3
+# Cosmos Assistant for Windows — Bridge 0.7.11
 
 Локальный агент для выполнения задач в Windows, браузере Edge Cosmos, интернете и документах. Модель работает в облаке; Bridge предоставляет ей ограниченные локальные инструменты.
 
@@ -16,7 +16,9 @@
 ### Файлы и приложения Windows
 - Поиск файлов/папок и чтение рабочих каталогов: Desktop/Ai, Desktop/проекты, Documents, Downloads и D:\Ai проекты (если папки существуют).
 - Чтение TXT, MD, CSV, JSON, HTML, кода, DOCX/DOC/RTF/PDF, XLSX/XLS и PPTX/PPT.
-- Создание и редактирование TXT, MD и DOCX.
+- Создание и редактирование TXT, MD и DOCX без Microsoft Word (через Python `python-docx`).
+- Создание XLSX с форматированием заголовков, автошириной столбцов, фильтром и закреплённой строкой заголовков (через `openpyxl`).
+- Повторное чтение DOCX/XLSX для проверки содержимого после сохранения.
 - Создание презентаций PPTX по подготовленной структуре слайдов.
 - Автоматические резервные копии перед перезаписью документов.
 - Запуск Блокнота, Калькулятора, Проводника, Edge, Chrome, Word, Excel и PowerPoint.
@@ -31,12 +33,12 @@
 
 - Windows 10/11
 - Node.js 20+
-- Microsoft Word для создания/чтения DOCX и PDF через Office Automation
+- Python из окружения `.venv-gpt2giga` и модули `python-docx`, `openpyxl` (устанавливаются стартовым скриптом при первом запуске)
 - Microsoft PowerPoint для создания/чтения PPTX
-- Microsoft Excel для чтения XLSX/XLS
-- Для создания и редактирования DOCX/PPTX соответствующие приложения Office должны быть установлены локально.
+- Microsoft Excel не требуется для создания и чтения XLSX
+- Microsoft Word/Excel не требуются для создания и чтения DOCX/XLSX. Для PPTX по-прежнему требуется PowerPoint.
 
-Если Microsoft Office не установлен, операции с соответствующим форматом вернут понятную ошибку; текстовые TXT/MD доступны без Office.
+Если Python-модули не установлены, `START-COSMOS.cmd` установит их в `.venv-gpt2giga` из `requirements-office.txt`. Для установки нужен доступ к PyPI при первом запуске.
 
 ## Запуск
 
