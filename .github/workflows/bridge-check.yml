@@ -46,6 +46,8 @@ jobs:
           node -e "JSON.parse(require('fs').readFileSync('cosmos-mastra-bridge-integration/package.json','utf8')); console.log('Mastra package.json OK')"
       - name: Run static release regression contracts
         run: npm test --prefix windows-bridge
+      - name: Exercise Bridge confirmation security boundary
+        run: node windows-bridge/tests/confirmation-runtime-smoke.mjs
       - name: Check PowerShell launchers
         shell: pwsh
         run: |
