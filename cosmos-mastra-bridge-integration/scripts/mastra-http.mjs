@@ -20,7 +20,7 @@ const TIMEOUT=Number(env.COSMOS_BRIDGE_TIMEOUT_MS)||120000, MAX_BODY=1024*1024, 
 const labels={write_project_file:"изменить файл проекта",create_or_edit_document:"создать или изменить документ",create_presentation:"создать презентацию",create_spreadsheet:"создать таблицу Excel",send_telegram_message:"отправить сообщение",upload_browser_file:"загрузить файл",click_browser_ref:"нажать на элемент страницы"};
 const alwaysApprove=new Set(Object.keys(labels)), risky=/(отправ|опубликов|удал|купить|оплат|отклик|подтверд|заказать|send|publish|delete|buy|pay|apply|submit|confirm)/i;
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
-function normalizeModelId(value){const id=String(value||"").trim();if(!id)return "gpt2giga/GigaChat-3-Ultra";return id.includes("/")?id:"gpt2giga/"+id}
+function normalizeModelId(value){const id=String(value||"").trim();if(!id)return "custom/GigaChat-3-Ultra";if(id.startsWith("gpt2giga/"))return "custom/"+id.slice("gpt2giga/".length);if(id.startsWith("custom/"))return id;return "custom/"+id.split("/").pop()}
 let bridgeToken="", modelId=normalizeModelId(env.GPT2GIGA_MODEL||"gpt2giga/GigaChat-3-Ultra"), agent=null, mastraRuntime=null, toolsReady=false, activeTask=null;
 let debugEnabled=/^(1|true|on)$/i.test(env.COSMOS_DEBUG||"");
 const pending=new Map(), storage=new LibSQLStore({id:"cosmos-mastra-storage",url:"file:./mastra-runtime.db"});
