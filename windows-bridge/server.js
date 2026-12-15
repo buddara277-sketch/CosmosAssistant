@@ -740,11 +740,26 @@ function siteDomains(site) {
   return null;
 }
 async function activeSiteTarget(site) {
-  const domains=siteDomains(site),tabs=await edgeTargets();
-  if(site==="current"){const t=tabs.find(x=>x.id===activeBrowserTargetId)||tabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});if(!t)throw new Error("Не найдена активная вкладка Edge Cosmos.");validatePublicUrl(t.url);activeBrowserTargetId=t.id;return t;}
-  if(!domains)throw new Error("Укажи current или домен открытой вкладки.");
-  const matches=tabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
-  const t=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];if(!t)throw new Error("Не найдена активная вкладка сайта: "+site+".");activeBrowserTargetId=t.id;return t;
+  const domains=siteDomains(site);
+  if(site!=="current"&&!domains)throw new Error("Укажи current или домен открытой вкладки.");
+  const deadline=Date.now()+12000;
+  let lastTabs=[];
+  while(Date.now()<=deadline){
+    lastTabs=await edgeTargets();
+    const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
+    if(site==="current"){
+      const target=tracked||lastTabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});
+      if(target){validatePublicUrl(target.url);activeBrowserTargetId=target.id;return target;}
+    }else{
+      const matches=lastTabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
+      const target=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];
+      if(target){activeBrowserTargetId=target.id;return target;}
+    }
+    await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  if(site==="current")throw new Error("Не найдена активная вкладка Edge Cosmos. Открой сайт и повтори действие.");
+  const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
+  throw new Error("Вкладка Edge ещё не перешла на "+site+" за 12 секунд."+(tracked?" Текущий адрес: "+tracked.url:""));
 }
 
 async function clickBrowserElement(site,text,confirmed) {
@@ -897,7 +912,7 @@ async function controlBrowserMedia(site,mode) {
   const target=await activeSiteTarget(site);
   const action=function(mode) {
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
-    const list=[...document.querySelectorAll("video,audio")].filter(visible).sort((a,b)=>(b.getBoundingClientRect().width*b.getBoundingClientRect().height)-(a.getBoundingClientRect().width*a.getBoundingClientRect().height));
+    const videos=[...document.querySelectorAll("video")].filter(visible),audios=[...document.querySelectorAll("audio")].filter(el=>Boolean(el.currentSrc||el.src||el.readyState>0));const list=[...audios,...videos].sort((a,b)=>{const score=el=>(el.readyState>=2?100:0)+(el.currentSrc||el.src?20:0)+(el.paused?0:10)+(el.getBoundingClientRect().width*el.getBoundingClientRect().height>0?5:0);return score(b)-score(a);});
     if(!list.length)return {ok:false,error:"На вкладке не найден видимый audio/video элемент."};
     const el=list[0],play=mode==="play"||(mode==="toggle"&&el.paused);
     if(play)return Promise.resolve(el.play()).then(()=>({ok:true,message:"Воспроизведение запущено."}),e=>({ok:false,error:"Браузер не разрешил запуск: "+(e&&e.message?e.message:"ошибка")}));
