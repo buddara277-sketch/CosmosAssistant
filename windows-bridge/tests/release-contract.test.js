@@ -96,7 +96,7 @@ test("Mastra routes chat completions explicitly and separates router IDs from Gi
 test("Mastra journal serialization tolerates cyclic details and Error objects",()=>{
   assert.match(mastra,/function safeLogValue\(value,key="",seen=new WeakSet\(\),depth=0\)/);
   assert.match(mastra,/seen\.has\(value\)/);
-  assert.match(mastra,/return "\\[Circular\\]"/);
+  assert.ok(mastra.includes('return "[Circular]"'));
   assert.match(mastra,/value instanceof Error/);
   assert.match(mastra,/const safe=safeLogValue\(data\)/);
 });
