@@ -22,7 +22,7 @@ const labels={write_project_file:"изменить файл проекта",crea
 const browserMutationTools=new Set(["open_website","open_browser_url","click_browser_ref","type_browser_ref","press_browser_key","click_browser_element","type_browser_text","set_browser_control","scroll_browser_page","wait_browser_page","upload_browser_file","control_browser_media"]);
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 function normalizeModelId(value){const id=String(value||"").trim();if(!id)return "custom/GigaChat-3-Ultra";if(id.startsWith("gpt2giga/"))return "custom/"+id.slice("gpt2giga/".length);if(id.startsWith("custom/"))return id;return "custom/"+id.split("/").pop()}
-function proxyModelId(value){return String(value||"").replace(/^custom\\//,"")}
+function proxyModelId(value){return String(value||"").replace(/^custom\//,"")}
 function safeLogValue(value,key="",seen=new WeakSet(),depth=0){
  if(/token|secret|password|credential|authorization|api.?key|cookie/i.test(key))return "[REDACTED]";
  if(value===null||value===undefined||typeof value==="string"||typeof value==="boolean"||typeof value==="number")return value;
