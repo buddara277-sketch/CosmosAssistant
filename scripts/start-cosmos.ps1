@@ -27,10 +27,14 @@ if(-not(Test-Path $pythonOffice)){
   else{$pythonCommand=Get-Command python -ErrorAction SilentlyContinue;if(-not $pythonCommand){Fail 'Python 3 не найден. Установи Python 3 и включи его в PATH.'};& $pythonCommand.Source -m venv $venvDir}
   if($LASTEXITCODE -ne 0 -or -not(Test-Path $pythonOffice)){Fail 'Не удалось создать .venv-gpt2giga. Проверь установку Python и права на папку проекта.'}
 }
-if(-not(Test-Path $pythonExe)){
-  Write-Host 'Устанавливаю gpt2giga==0.3.2 в окружение Cosmos (первый запуск)...' -ForegroundColor Yellow
-  & $pythonOffice -m pip install --disable-pip-version-check -r $proxyRequirements
-  if($LASTEXITCODE -ne 0 -or -not(Test-Path $pythonExe)){Fail 'Не удалось установить gpt2giga==0.3.2. Проверь доступ к PyPI; подробности выше.'}
+$installedGpt2Giga=''
+if(Test-Path $pythonOffice){$installedGpt2Giga=(& $pythonOffice -c "import importlib.metadata as m; print(m.version('gpt2giga'))" 2>$null | Select-Object -Last 1)}
+if($installedGpt2Giga -ne '0.3.3a1'){
+  Write-Host "Устанавливаю gpt2giga==0.3.3a1 (обновление изолированного Proxy; /v1 остаётся доступен)..." -ForegroundColor Yellow
+  & $pythonOffice -m pip install --disable-pip-version-check --upgrade -r $proxyRequirements
+  if($LASTEXITCODE -ne 0){Fail 'Не удалось установить gpt2giga==0.3.3a1. Проверь доступ к PyPI; подробности выше.'}
+  $installedGpt2Giga=(& $pythonOffice -c "import importlib.metadata as m; print(m.version('gpt2giga'))" 2>$null | Select-Object -Last 1)
+  if($installedGpt2Giga -ne '0.3.3a1'){Fail "Ожидалась gpt2giga 0.3.3a1, установлена: $installedGpt2Giga"}
 }
 & $pythonOffice -c 'import docx, openpyxl' 2>$null
 if($LASTEXITCODE -ne 0){
