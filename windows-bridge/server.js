@@ -220,13 +220,15 @@ const LOCAL_FUNCTIONS = [
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
-  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Проверяет сигнатуру, видимость и перекрытие в точке клика; после изменения DOM нужен новый снапшот. Для рискованных действий нужно подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "snapshotId", "ref", "confirmed"] } },
+  { name: "click_browser_ref", description: "Безопасно нажать элемент по одноразовому ref из свежего снапшота. Если действие рискованное, вернёт CONFIRMATION_REQUIRED; тогда используй click_browser_ref_confirmed — он запросит подтверждение пользователя.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
+  { name: "click_browser_ref_confirmed", description: "Нажать элемент по свежему ref после подтверждения пользователем. Этот инструмент всегда показывает карточку подтверждения.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
   { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего снапшота и проверить значение чтением обратно.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
   { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" } }, required: ["site", "key"] } },
   { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на любом открытом публичном сайте.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
   { name: "scroll_browser_page", description: "Прокрутить любую открытую страницу вверх или вниз для загрузки дополнительного динамического содержимого.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
   { name: "wait_browser_page", description: "Подождать загрузку динамического содержимого страницы и затем повторно прочитать её.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
-  { name: "click_browser_element", description: "Нажать один видимый элемент по точной, нормализованной или частичной подписи, aria-label либо title на активном или выбранном сайте. Для отправки, публикации, отклика, удаления или оплаты confirmed=true только после явного подтверждения пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "text", "confirmed"] } },
+  { name: "click_browser_element", description: "Безопасно нажать один видимый элемент по точной подписи, aria-label или title. Если действие рискованное, вернёт CONFIRMATION_REQUIRED; тогда используй click_browser_element_confirmed — он запросит подтверждение пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
+  { name: "click_browser_element_confirmed", description: "Нажать найденный видимый элемент после подтверждения пользователем. Этот инструмент всегда показывает карточку подтверждения.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
   { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле с каскадным поиском по label, placeholder, aria-label, name, id и title; после ввода прочитать значение обратно и проверить совпадение. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
   { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio по подписи. Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
   { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video на любом открытом сайте: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
@@ -399,21 +401,87 @@ async function assertPublicBrowserUrl(input) {
   return parsed.href;
 }
 
+async function waitForBrowserNavigation(targetId, expectedUrl, timeoutMs = 15000) {
+  const expected = new URL(expectedUrl);
+  const expectedHost = expected.hostname.toLowerCase().replace(/^www\\./, "");
+  const deadline = Date.now() + timeoutMs;
+  let lastUrl = null;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    let target = null;
+    try {
+      target = (await edgeTargets()).find(item => item.id === targetId) || null;
+    } catch (error) {
+      lastError = error;
+    }
+    if (target) {
+      lastUrl = target.url || null;
+      try {
+        const state = await edgeEvaluate(target, "({url:location.href,title:document.title,readyState:document.readyState})");
+        const actual = new URL(state && state.url || target.url);
+        const actualHost = actual.hostname.toLowerCase().replace(/^www\\./, "");
+        const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
+        if (sameHost && ["interactive", "complete"].includes(state.readyState)) {
+          activeBrowserTargetId = targetId;
+          return { id: targetId, url: actual.href, title: String(state.title || ""), readyState: state.readyState };
+        }
+        lastUrl = actual.href;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  const error = new Error("Edge не подтвердил переход за " + timeoutMs + " мс. Последний адрес: " + String(lastUrl || "не получен") + (lastError ? ". " + String(lastError.message || lastError).slice(0, 240) : ""));
+  error.code = "EDGE_NAVIGATION_TIMEOUT";
+  error.details = { targetId, expectedUrl, lastUrl, timeoutMs };
+  throw error;
+}
+
+async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 20000) {
+  const expected = new URL(expectedUrl);
+  const expectedHost = expected.hostname.toLowerCase().replace(/^www\\./, "");
+  const deadline = Date.now() + timeoutMs;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      const tabs = await edgeTargets();
+      const target = tabs.find(item => {
+        try {
+          const host = new URL(item.url).hostname.toLowerCase().replace(/^www\\./, "");
+          return host === expectedHost || host.endsWith("." + expectedHost);
+        } catch { return false; }
+      });
+      if (target) return await waitForBrowserNavigation(target.id, expectedUrl, Math.max(1000, deadline - Date.now()));
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  const error = new Error("Edge не предоставил вкладку для " + expectedHost + " за " + timeoutMs + " мс." + (lastError ? " " + String(lastError.message || lastError).slice(0, 240) : ""));
+  error.code = "EDGE_TARGET_UNAVAILABLE";
+  error.details = { expectedUrl, timeoutMs };
+  throw error;
+}
+
 async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
   const targetUrl = await assertPublicBrowserUrl(input);
   await fs.promises.mkdir(BROWSER_PROFILE_DIR, { recursive: true });
 
-  // Reuse the active page in the dedicated Cosmos CDP session; never create a new tab when one exists.
+  // Reuse the tracked page and wait until CDP confirms the destination document.
   let existing = [];
   try { existing = await edgeTargets(); } catch {}
   if (existing.length) {
     const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
     activeBrowserTargetId = target.id;
-    await edgeEvaluate(target, "location.href = " + JSON.stringify(targetUrl));
+    await edgeEvaluate(target, "location.assign(" + JSON.stringify(targetUrl) + ")");
+    const loaded = await waitForBrowserNavigation(target.id, targetUrl, 20000);
+    browserSnapshots.clear();
     return {
-      success: true, url: targetUrl, reusedTab: true, profile: BROWSER_PROFILE_DIR,
-      message: "Переход выполнен в уже открытой вкладке Edge Cosmos. Новая вкладка не создавалась."
+      success: true, tabId: target.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
+      reusedTab: true, profile: BROWSER_PROFILE_DIR,
+      message: "Переход выполнен и подтверждён в существующей вкладке Edge Cosmos. Новая вкладка не создавалась."
     };
   }
 
@@ -425,9 +493,12 @@ async function openBrowserSite(input) {
     "--no-default-browser-check",
     targetUrl
   ]);
+  const loaded = await waitForNewBrowserTarget(targetUrl, 25000);
+  browserSnapshots.clear();
   return {
-    success: true, url: targetUrl, reusedTab: false, profile: BROWSER_PROFILE_DIR,
-    message: "Edge Cosmos запущен с одной вкладкой. Последующие переходы будут использовать её."
+    success: true, tabId: loaded.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
+    reusedTab: false, profile: BROWSER_PROFILE_DIR,
+    message: "Edge Cosmos запущен; целевая вкладка и готовность документа подтверждены."
   };
 }
 
@@ -601,14 +672,14 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
-    if(risky&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
+    if(risky&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     el.click();return {ok:true,message:"Нажат элемент по свежему ref: "+label.slice(0,160)};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+(confirmed===true?"true":"false")+")");
   if(!result||!result.ok){
     const message=result&&result.error||"Не удалось выполнить клик по ref.";
     const error=new Error(message);
-    error.code=(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
+    error.code=result&&result.code||(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
     error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};
     throw error;
   }
@@ -830,12 +901,12 @@ async function clickBrowserElement(site,text,confirmed) {
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
     const risky=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|применить|подтверд|заказать|сохран|завершить|send|publish|delete|remove|buy|pay|checkout|apply|submit|confirm|save)/i.test(txt);
     const submit=el.matches("input[type='submit'],button[type='submit']");
-    if((risky||submit)&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
+    if((risky||submit)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&expectedHref)el.target="_self";
     el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180),href:expectedHref||null};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+")");
-  if(!result||!result.ok)throw new Error(result&&result.error?result.error:"Не удалось нажать элемент.");
+  if(!result||!result.ok){const error=new Error(result&&result.error?result.error:"Не удалось нажать элемент.");if(result&&result.code)error.code=result.code;throw error;}
   if(inspected.candidate)result.candidate=inspected.candidate;
   return result;
 }
@@ -1191,13 +1262,15 @@ async function executeLocalFunction(name, args) {
     return { success: true, message: "Запущено приложение: " + app };
   }
   if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
-  if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,args.confirmed===true);
+  if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,false);
+  if (name === "click_browser_ref_confirmed") return await clickBrowserRef(args.site,args.snapshotId,args.ref,true);
   if (name === "type_browser_ref") return await typeBrowserRef(args.site,args.snapshotId,args.ref,args.text);
   if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key);
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
   if (name === "scroll_browser_page") return await scrollBrowserPage(args.site || "current", args.direction, args.pixels);
   if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
-  if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, args.confirmed === true);
+  if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, false);
+  if (name === "click_browser_element_confirmed") return await clickBrowserElement(args.site, args.text, true);
   if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
   if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value);
   if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
