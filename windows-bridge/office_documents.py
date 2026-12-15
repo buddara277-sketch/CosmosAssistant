@@ -126,6 +126,31 @@ def create_xlsx(payload):
     emit(result)
 
 
+
+def read_docx(payload):
+    from docx import Document
+    doc = Document(payload["path"])
+    parts = [p.text for p in doc.paragraphs if p.text.strip()]
+    for table in doc.tables:
+        for row in table.rows:
+            parts.append(" | ".join(cell.text.strip() for cell in row.cells))
+    emit({"success": True, "path": payload["path"], "content": "\\n".join(parts)[:45000]})
+
+
+def read_xlsx(payload):
+    from openpyxl import load_workbook
+    wb = load_workbook(payload["path"], read_only=True, data_only=True)
+    parts = []
+    for ws in wb.worksheets:
+        parts.append("ЛИСТ " + ws.title)
+        for row in ws.iter_rows(max_row=200, max_col=30, values_only=True):
+            values = [str(value) for value in row if value is not None and str(value).strip()]
+            if values:
+                parts.append(" | ".join(values))
+    wb.close()
+    emit({"success": True, "path": payload["path"], "content": "\\n".join(parts)[:45000]})
+
+
 def main():
     if len(sys.argv) != 3:
         raise ValueError("Usage: office_documents.py <docx|xlsx> <payload.json>")
@@ -135,6 +160,10 @@ def main():
         create_docx(payload)
     elif action == "xlsx":
         create_xlsx(payload)
+    elif action == "read_docx":
+        read_docx(payload)
+    elif action == "read_xlsx":
+        read_xlsx(payload)
     else:
         raise ValueError("Unsupported action: " + action)
 
