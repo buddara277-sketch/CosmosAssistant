@@ -63,7 +63,7 @@ test("browser clicks fail closed except explicit read-only allowlist",()=>{
 });
 test("site controls require confirmation unless their label is explicitly read-only",()=>{
   assert.match(bridge,/async function setBrowserControl\(site,field,value,confirmed\)/);
-  assert.match(bridge,/if\(!safeControl&&confirmed!==true\)throw requireConfirmationError/);
+  assert.match(bridge,/if\(!approved&&!\(allowSafeFilter&&el\.tagName==="SELECT"\)\)return \{ok:false,code:"CONFIRMATION_REQUIRED"/);
   assert.match(bridge,/setBrowserControl\(args\.site, args\.field, args\.value, context\.confirmed === true\)/);
 });
 test("Mastra approval is attached only to Bridge confirmation tool and shows stored operation details",()=>{
