@@ -509,7 +509,8 @@ async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Управление Edge Default доступно только в Windows.");
   const targetUrl = await assertPublicBrowserUrl(input);
 
-  // Reuse the authenticated Default profile whenever its CDP endpoint is available.
+  // The supported way to expose CDP for the real Default profile is Edge's
+  // edge://inspect > Remote debugging > Allow remote debugging for this browser instance.
   let existing = [];
   let cdpError = null;
   try { existing = await edgeTargets(); } catch (error) { cdpError = error; }
@@ -528,43 +529,32 @@ async function openBrowserSite(input) {
     };
   }
 
-  // Never start a second Edge process against a profile that is already in use.
-  let running;
+  let running = [];
   try { running = getRunningEdgeProcesses(); }
   catch (error) {
     error.details = { ...(error.details || {}), duplicateLaunchPrevented: true };
     throw error;
   }
   const owners = findEdgeProcessesUsingDefaultProfile(running);
-  if (owners.length) {
-    const error = new Error("Обычный Edge с профилем Default уже запущен, но CDP недоступен. Bridge не будет закрывать окна, перезапускать браузер или открывать отдельный профиль. Чтобы сохранить авторизацию, один раз перезапусти Edge с удалённой отладкой (remote debugging); после этого Cosmos подключится к тем же вкладкам.");
-    error.code = "EDGE_DEFAULT_PROFILE_IN_USE_WITHOUT_CDP";
-    error.details = {
-      processIds: owners.map(item => Number(item.ProcessId || item.processId)).filter(Number.isFinite),
-      profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
-      cdpError: String(cdpError && cdpError.message || cdpError || "").slice(0, 300),
-      duplicateLaunchPrevented: true
-    };
-    throw error;
+  if (!owners.length) {
+    // Open the built-in setup page without command-line debugging switches.
+    // The user explicitly enables remote debugging for this Edge instance.
+    const edge = findEdgeExecutable();
+    await launchDetached(edge, ["edge://inspect"]);
   }
-
-  const edge = findEdgeExecutable();
-  await launchDetached(edge, [
-    "--user-data-dir=" + EDGE_USER_DATA_DIR,
-    "--profile-directory=" + EDGE_PROFILE_DIRECTORY,
-    "--remote-debugging-port=0",
-    "--no-first-run",
-    "--no-default-browser-check",
-    targetUrl
-  ]);
-  const loaded = await waitForNewBrowserTarget(targetUrl, 30000);
-  browserSnapshots.clear();
-  const port = await readEdgeDevToolsPort();
-  return {
-    success: true, tabId: loaded.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
-    reusedTab: false, profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY, cdpPort: port,
-    message: "Обычный Microsoft Edge запущен с профилем Default; CDP и загрузка страницы подтверждены."
+  const error = new Error(
+    "Для подключения к авторизованному профилю Edge Default включи удалённую отладку в самом браузере: открой edge://inspect, слева выбери Remote debugging и отметь Allow remote debugging for this browser instance. После появления DevToolsActivePort повтори команду. Bridge не закрывает Edge, не запускает второй профиль и не использует отдельный EdgeProfile."
+  );
+  error.code = "EDGE_REMOTE_DEBUGGING_SETUP_REQUIRED";
+  error.details = {
+    profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
+    edgeRunning: owners.length > 0,
+    cdpError: String(cdpError && cdpError.message || cdpError || "").slice(0, 300),
+    setupUrl: "edge://inspect",
+    setupSteps: ["Open edge://inspect", "Select Remote debugging", "Enable Allow remote debugging for this browser instance"],
+    duplicateLaunchPrevented: owners.length > 0
   };
+  throw error;
 }
 
 
