@@ -401,7 +401,7 @@ async function assertPublicBrowserUrl(input) {
   return parsed.href;
 }
 
-async function waitForBrowserNavigation(targetId, expectedUrl, timeoutMs = 15000) {
+async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = null, timeoutMs = 15000) {
   const expected = new URL(expectedUrl);
   const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
   const deadline = Date.now() + timeoutMs;
@@ -421,7 +421,7 @@ async function waitForBrowserNavigation(targetId, expectedUrl, timeoutMs = 15000
         const actual = new URL(state && state.url || target.url);
         const actualHost = actual.hostname.toLowerCase().replace(/^www\./, "");
         const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
-        if (sameHost && ["interactive", "complete"].includes(state.readyState)) {
+        if (sameHost && ["interactive", "complete"].includes(state.readyState) && (actual.href === expected.href || actual.href !== String(previousUrl || ""))) {
           activeBrowserTargetId = targetId;
           return { id: targetId, url: actual.href, title: String(state.title || ""), readyState: state.readyState };
         }
@@ -452,7 +452,7 @@ async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 20000) {
           return host === expectedHost || host.endsWith("." + expectedHost);
         } catch { return false; }
       });
-      if (target) return await waitForBrowserNavigation(target.id, expectedUrl, Math.max(1000, deadline - Date.now()));
+      if (target) return await waitForBrowserNavigation(target.id, expectedUrl, "about:blank", Math.max(1000, deadline - Date.now()));
     } catch (error) {
       lastError = error;
     }
@@ -476,7 +476,7 @@ async function openBrowserSite(input) {
     const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
     activeBrowserTargetId = target.id;
     await edgeEvaluate(target, "location.assign(" + JSON.stringify(targetUrl) + ")");
-    const loaded = await waitForBrowserNavigation(target.id, targetUrl, 20000);
+    const loaded = await waitForBrowserNavigation(target.id, targetUrl, target.url || null, 20000);
     browserSnapshots.clear();
     return {
       success: true, tabId: target.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
