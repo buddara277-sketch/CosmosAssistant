@@ -146,6 +146,7 @@ test("VK playback controls in Russian are classified as safe media actions",()=>
 test("image HTTP errors preserve string error messages and extract unsupported parameter names",()=>{
   assert.match(mastra,/typeof payload\.error==="string"\?payload\.error:null/);
   assert.match(mastra,/unsupportedMatch=String\(upstreamMessage\|\|""\)\.match\(\/Unsupported image parameter:\?\\s\*\(\[A-Za-z0-9_\]\+\)\/i\)/);
+  assert.match(mastra,/const parameter=upstream\.param\|\|payload\.param\|\|\(unsupportedMatch&&unsupportedMatch\[1\]\)\|\|null/);
   assert.match(mastra,/requestBodyKeys:\["model","prompt","n","response_format"\]/);
   assert.match(mastra,/старый экземпляр прокси/);
 });
