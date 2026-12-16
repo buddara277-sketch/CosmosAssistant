@@ -70,22 +70,33 @@ if($installedGpt2Giga -ne '0.3.3a1'){
   $installedGpt2Giga=Get-InstalledGpt2Giga $pythonOffice
   if($installedGpt2Giga -ne '0.3.3a1'){Fail "Ожидалась gpt2giga 0.3.3a1, установлена: $installedGpt2Giga"}
 }
-# Merge native stderr into the success stream. With ErrorActionPreference=Stop,
-# PowerShell 7 can otherwise terminate on a Python traceback before checking LASTEXITCODE.
-$officeProbeOutput = & $pythonOffice -c 'import docx, openpyxl' 2>&1 | Out-String
-$officeProbeExit = $LASTEXITCODE
-if($officeProbeExit -ne 0){
+# Run native Python commands without allowing stderr to become a terminating
+# PowerShell error. Preserve the real exit code and stderr text for diagnostics.
+function Invoke-PythonCapture([string[]]$Arguments){
+  $savedErrorActionPreference=$ErrorActionPreference
+  $hasNativePreference=Test-Path variable:PSNativeCommandUseErrorActionPreference
+  if($hasNativePreference){$savedNativePreference=$PSNativeCommandUseErrorActionPreference;$PSNativeCommandUseErrorActionPreference=$false}
+  try{
+    $ErrorActionPreference='Continue'
+    $output=& $pythonOffice @Arguments 2>&1 | Out-String
+    $exitCode=$LASTEXITCODE
+    return [pscustomobject]@{Output=$output;ExitCode=$exitCode}
+  }finally{
+    $ErrorActionPreference=$savedErrorActionPreference
+    if($hasNativePreference){$PSNativeCommandUseErrorActionPreference=$savedNativePreference}
+  }
+}
+$officeProbe=Invoke-PythonCapture -Arguments @('-c','import docx, openpyxl')
+if($officeProbe.ExitCode -ne 0){
   Write-Host 'Устанавливаю модули DOCX/XLSX в окружение Cosmos...' -ForegroundColor Yellow
-  $officeInstallOutput = & $pythonOffice -m pip install --disable-pip-version-check -r $officeRequirements 2>&1 | Out-String
-  $officeInstallExit = $LASTEXITCODE
-  if($officeInstallExit -ne 0){
-    if($officeInstallOutput){Write-Host $officeInstallOutput}
+  $officeInstall=Invoke-PythonCapture -Arguments @('-m','pip','install','--disable-pip-version-check','-r',$officeRequirements)
+  if($officeInstall.ExitCode -ne 0){
+    if($officeInstall.Output){Write-Host $officeInstall.Output}
     Fail 'Не удалось установить python-docx/openpyxl. Проверь доступ к PyPI и повтори запуск.'
   }
-  $officeVerifyOutput = & $pythonOffice -c 'import docx, openpyxl' 2>&1 | Out-String
-  $officeVerifyExit = $LASTEXITCODE
-  if($officeVerifyExit -ne 0){
-    if($officeVerifyOutput){Write-Host $officeVerifyOutput}
+  $officeVerify=Invoke-PythonCapture -Arguments @('-c','import docx, openpyxl')
+  if($officeVerify.ExitCode -ne 0){
+    if($officeVerify.Output){Write-Host $officeVerify.Output}
     Fail 'python-docx/openpyxl установлены, но не проходят проверку импорта. Проверь .venv-gpt2giga.'
   }
 }
