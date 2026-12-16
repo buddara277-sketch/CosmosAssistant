@@ -120,7 +120,7 @@ test("Edge target discovery retries transient CDP fetch failures within a bounde
 
 test("image generation records proxy parameter diagnostics without retrying uncertain generation",()=>{
   assert.match(mastra,/expectedProxyVersion:"0\.3\.3a1"/);
-  assert.match(mastra,/const endpoint=V2_URL\+"\/images\/generations"/);
+  assert.match(mastra,/endpoint=V2_URL\+"\/images\/generations"/);
   assert.match(mastra,/response_format:"b64_json"/);
   assert.match(mastra,/const parameter=upstream\.param\|\|payload\.param\|\|null/);
   assert.match(mastra,/details:\{httpStatus:response\.status,endpoint,requestModel,expectedProxyVersion:"0\.3\.3a1",parameter/);
