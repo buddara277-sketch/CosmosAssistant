@@ -156,7 +156,7 @@ function windowsDesktopPath() {
       "/v",
       "Desktop"
     ], { encoding: "utf8", windowsHide: true, timeout: 3000 });
-    const match = String(registry.stdout || "").match(/^\\s*Desktop\\s+REG_(?:EXPAND_)?SZ\\s+(.+)$/im);
+    const match = String(registry.stdout || "").match(/^\s*Desktop\s+REG_(?:EXPAND_)?SZ\s+(.+)$/im);
     if (match) {
       const configured = match[1].trim().replace(/%([^%]+)%/g, (_all, name) =>
         process.env[name] || ("%" + name + "%"));
