@@ -126,7 +126,9 @@ test("Mastra generated images default to Downloads and allow explicit destinatio
   assert.match(mastra,/savePath:z\.string\(\)\.min\(1\)\.max\(1000\)\.optional\(\)/);
   assert.match(mastra,/process\.env\.USERPROFILE\|\|os\.homedir\(\),"Downloads"/);
   assert.match(mastra,/path\.isAbsolute\(savePath\)/);
-  assert.match(mastra,/output_format:requestedFormat==="png"\?"png":"jpeg"/);
+  assert.match(mastra,/response_format:"b64_json"/);
+  assert.doesNotMatch(mastra,/output_format:/);
+  assert.match(mastra,/convertImageFormat\(bytes,extension,requestedFormat\)/);
   assert.match(mastra,/await readFile\(filePath\)/);
   assert.match(mastra,/IMAGE_SAVE_VERIFY_FAILED/);
   assert.match(mastra,/format:extension,bytes:bytes\.length/);
@@ -144,4 +146,29 @@ test("agent budget and web research rules address the observed failures",()=>{
 test("VK navigation accepts the official vk.com to vk.ru redirect",()=>{
   assert.match(bridge,/expectedHost === "vk\.com" \|\| expectedHost === "vk\.ru"/);
   assert.match(bridge,/actualHost === "vk\.com" \|\| actualHost === "vk\.ru"/);
+});
+
+
+test("image generation uses only the supported gpt2giga v2 image parameters and converts to the requested format",()=>{
+  assert.match(mastra,/fetch\(V2_URL\+"\/images\/generations"/);
+  assert.match(mastra,/model:"gpt-image-1",prompt,n:1,response_format:"b64_json"/);
+  assert.doesNotMatch(mastra,/output_format:/);
+  assert.match(mastra,/async function convertImageFormat\(bytes,sourceExtension,targetFormat\)/);
+  assert.match(mastra,/powershell\.exe/);
+  assert.match(mastra,/IMAGE_CONVERSION_VERIFY_FAILED/);
+  assert.match(mastra,/requestedFormat==="jpg"\?"image\/jpeg":"image\/png"/);
+});
+
+test("Bridge and Mastra preserve structured stale-snapshot diagnostics",()=>{
+  assert.match(bridge,/details: error\.details \? \{ details: error\.details \} : \{\}/);
+  assert.match(mastra,/e\.details=d\.details\|\|null/);
+  assert.match(mastra,/details:e\.details\|\|null/);
+  assert.match(mastra,/\.\.\.\(e\.details\?\{details:e\.details\}:\{\}\)/);
+  assert.match(mastra,/activeTask\.browserEpoch=\(activeTask\.browserEpoch\|\|0\)\+1/);
+});
+
+test("browser element click can target visible text inside non-semantic result cards",()=>{
+  assert.match(bridge,/const matches=allElements\.filter\(visible\)/);
+  assert.match(bridge,/const matches=all\.filter\(visible\)/);
+  assert.match(bridge,/item\.text===needle\?100:60/);
 });
