@@ -212,6 +212,8 @@ function canonicalPathForContainment(target) {
   }
 }
 
+const CRITICAL_ACTION_PATTERN = /(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|send|publish|post|delete|remove|buy|purchase|pay|checkout|order)/i;
+
 const IGNORED_WORKSPACE_DIRECTORIES = new Set([
   "$recycle.bin", "system volume information", "windows", "program files",
   "program files (x86)", "programdata", "appdata", "windowsapps",
@@ -866,13 +868,8 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2)),top=document.elementFromPoint(x,y);
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
-    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(label)||/^(ок|готово)$/i.test(label);
-    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
-    const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(el.href||"");
-    const navigationLink=el.tagName==="A"&&!!el.href&&!el.closest("form")&&!riskyLabel&&!riskyHref;
-    const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
-    const submit=el.matches("button[type='submit'],input[type='submit']");
-    if((submit||!safeReadOnly)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
+    const criticalAction=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|send|publish|post|delete|remove|buy|purchase|pay|checkout|order)/i.test(label)||/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|send|publish|post|delete|remove|buy|purchase|pay|checkout|order)/i.test(el.href||"");
+    if(criticalAction&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     el.click();return {ok:true,message:"Нажат элемент по свежему ref: "+label.slice(0,160)};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+(confirmed===true?"true":"false")+")");
@@ -918,10 +915,9 @@ async function pressBrowserKey(site,key,confirmed){
   const keys={"Enter":{key:"Enter",code:"Enter",keyCode:13},"Tab":{key:"Tab",code:"Tab",keyCode:9},"Escape":{key:"Escape",code:"Escape",keyCode:27},"ArrowUp":{key:"ArrowUp",code:"ArrowUp",keyCode:38},"ArrowDown":{key:"ArrowDown",code:"ArrowDown",keyCode:40},"ArrowLeft":{key:"ArrowLeft",code:"ArrowLeft",keyCode:37},"ArrowRight":{key:"ArrowRight",code:"ArrowRight",keyCode:39},"Space":{key:" ",code:"Space",keyCode:32},"Ctrl+A":{key:"a",code:"KeyA",keyCode:65,modifiers:2}};
   const spec=keys[value];if(!spec)throw new Error("Клавиша не разрешена. Используй Enter, Tab, Escape, стрелки, Space или Ctrl+A.");
   if(value==="Enter"&&confirmed!==true){
-    const mutatingForm=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return false;const visible=x=>{const r=x.getBoundingClientRect(),s=getComputedStyle(x);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'};const form=el.form||(el.closest&&el.closest('form'));if(form&&[...form.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].some(visible))return true;if(el.matches('textarea,[contenteditable=true]')){const root=el.closest('form,[role=group],[class*=composer],[class*=message],[class*=editor]')||el.parentElement?.parentElement;if(root&&[...root.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].some(visible))return true;return [...document.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].filter(visible).length>0;}return false;})()");
-    if(mutatingForm)throw requireConfirmationError("Enter заблокирован: активное поле связано с кнопками действия. Требуется отдельное подтверждение.");
-  }
-  await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
+    const criticalSubmit=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return false;const re=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|send|publish|post|delete|remove|buy|purchase|pay|checkout|order)/i;const visible=x=>{const r=x.getBoundingClientRect(),s=getComputedStyle(x);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'};const form=el.form||(el.closest&&el.closest('form'));const scope=form||el.closest('[role=group],[class*=composer],[class*=message],[class*=editor]')||el.parentElement?.parentElement;const buttons=scope?[...scope.querySelectorAll('button,input[type=submit],[role=button]')].filter(visible):[];const labels=buttons.map(x=>[x.innerText,x.getAttribute('aria-label'),x.title,x.value].filter(Boolean).join(' ')).join(' ');const field=[el.getAttribute('aria-label'),el.getAttribute('placeholder'),el.getAttribute('name'),el.className].filter(Boolean).join(' ');return re.test(labels)||re.test(field);})()");
+    if(criticalSubmit)throw requireConfirmationError("Enter выполнит отправку, публикацию или другое критичное действие. Требуется отдельное подтверждение.");
+  }  await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyUp"},spec));
   browserSnapshots.clear();
   return {success:true,key:value,message:"Клавиша "+value+" отправлена активному элементу страницы через DevTools."};
@@ -1101,13 +1097,8 @@ async function clickBrowserElement(site,text,confirmed) {
     if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"После повторной проверки найдено несколько элементов; нажатие отменено."};
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
-    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|применить|подтверд|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|submit|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(txt)||/^(ок|готово)$/i.test(txt);
-    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(txt);
-    const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(expectedHref||"");
-    const navigationLink=el.tagName==="A"&&!!expectedHref&&!el.closest("form")&&!riskyLabel&&!riskyHref;
-    const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
-    const submit=el.matches("input[type='submit'],button[type='submit']");
-    if((submit||!safeReadOnly)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
+    const criticalAction=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|send|publish|post|delete|remove|buy|purchase|pay|checkout|order)/i.test(txt)||/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|send|publish|post|delete|remove|buy|purchase|pay|checkout|order)/i.test(expectedHref||"");
+    if(criticalAction&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&expectedHref)el.target="_self";
     el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180),href:expectedHref||null};
   };
@@ -1156,9 +1147,9 @@ async function typeBrowserText(site,field,value) {
 }
 
 async function setBrowserControl(site,field,value,confirmed){
- const wanted=String(field||"").trim(),choice=String(value||"").trim();if(!wanted||!choice)throw new Error("Укажи подпись поля и значение.");const safeControl=/^(поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide)$/i.test(wanted);
+ const wanted=String(field||"").trim(),choice=String(value||"").trim();if(!wanted||!choice)throw new Error("Укажи подпись поля и значение.");const criticalControl=CRITICAL_ACTION_PATTERN.test(wanted+" "+choice);
  const target=await activeSiteTarget(site);
- const action=function(wanted,choice,approved,allowSafeFilter){
+ const action=function(wanted,choice,approved,requiresApproval){
   const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase(),visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
   const labelText=el=>(el.labels?[...el.labels].map(x=>x.innerText).join(" "):"");
   const controls=[...document.querySelectorAll("select,input[type='checkbox'],input[type='radio']")].filter(visible);
@@ -1167,7 +1158,7 @@ async function setBrowserControl(site,field,value,confirmed){
   const unique=[...new Set(matches)];
   if(unique.length>1&&unique.every(x=>x.type!=="radio"))return {ok:false,error:"Найдено несколько элементов с такой подписью."};
   const el=unique[0];
-  if(!approved&&!(allowSafeFilter&&el.tagName==="SELECT"))return {ok:false,code:"CONFIRMATION_REQUIRED",error:"Изменение этого элемента управления может сохранить настройку на сайте."};
+  if(!approved&&requiresApproval)return {ok:false,code:"CONFIRMATION_REQUIRED",error:"Это действие требует отдельного подтверждения пользователя."};
   if(el.tagName==="SELECT"){
    const opts=[...el.options].filter(o=>norm(o.textContent)===norm(choice)||norm(o.value)===norm(choice));
    if(opts.length!==1)return {ok:false,error:"Не найден однозначный вариант списка: "+choice};
@@ -1186,7 +1177,7 @@ async function setBrowserControl(site,field,value,confirmed){
   if(!radio)return {ok:false,error:"В группе radio не найден вариант: "+choice};
   radio.click();return {ok:true,message:"Выбран вариант «"+choice+"» для поля «"+wanted+"»"};
  };
- const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(wanted)+","+JSON.stringify(choice)+","+(confirmed===true?"true":"false")+","+(safeControl?"true":"false")+")");
+ const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(wanted)+","+JSON.stringify(choice)+","+(confirmed===true?"true":"false")+","+(criticalControl?"true":"false")+")");
  if(!result||!result.ok){const error=new Error(result&&result.error||"Не удалось изменить поле.");if(result&&result.code)error.code=result.code;throw error;}return result;
 }
 
