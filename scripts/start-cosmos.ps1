@@ -118,8 +118,8 @@ if(-not $mk -or $mk -match 'replace-with|your-|placeholder'){Fail "Заполн�
 if($pk -cne $mk){Fail 'GPT2GIGA_API_KEY в двух .env-файлах не совпадают. Значения не выводятся.'}
 $script:Started=@()
 # Stop a listener only when its Node command line contains the exact absolute path of this Cosmos service.
-Stop-ManagedNodeOnPort 47821 'bridge' (Join-Path $BridgeDir 'server.js')
-Stop-ManagedNodeOnPort 8091 'mastra' (Join-Path $MastraDir 'scripts/mastra-http.mjs')
+Stop-ManagedNodeOnPort 47821 'bridge' '--use-system-ca server.js'
+Stop-ManagedNodeOnPort 8091 'mastra' '--env-file=.env scripts/mastra-http.mjs'
 if(-not(Test-Port 47821)){Start-LocalProcess 'bridge' (Get-Command node).Source @('--use-system-ca','server.js') $BridgeDir}
 if(-not(Wait-Port 47821 'Windows Bridge')){Fail 'Bridge не запустился. См. launcher-logs\bridge.err.log.'}
 if(-not(Test-Port 8090)){Start-LocalProcess 'proxy' $pythonExe @() $ProxyDir}
