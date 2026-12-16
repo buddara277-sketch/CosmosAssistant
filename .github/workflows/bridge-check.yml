@@ -4,9 +4,12 @@ on:
   push:
     branches:
       - cosmos-pc-bridge
+      - release/cosmosassistant-2026-12-15
     paths:
       - "windows-bridge/**"
       - "cosmos-mastra-bridge-integration/**"
+      - "cosmos-mastra-slice/**"
+      - "docs/**"
       - "scripts/**"
       - "START-COSMOS.cmd"
       - "STOP-COSMOS.cmd"
@@ -15,6 +18,9 @@ on:
     paths:
       - "windows-bridge/**"
       - "cosmos-mastra-bridge-integration/**"
+      - "cosmos-mastra-slice/**"
+      - "docs/**"
+      - "scripts/**"
       - ".github/workflows/bridge-check.yml"
 
 jobs:
@@ -38,6 +44,10 @@ jobs:
           node --check cosmos-mastra-bridge-integration/scripts/mastra-http.mjs
           node --check cosmos-mastra-bridge-integration/scripts/bridge-agent.mjs
           node -e "JSON.parse(require('fs').readFileSync('cosmos-mastra-bridge-integration/package.json','utf8')); console.log('Mastra package.json OK')"
+      - name: Run static release regression contracts
+        run: npm test --prefix windows-bridge
+      - name: Exercise Bridge confirmation security boundary
+        run: node windows-bridge/tests/confirmation-runtime-smoke.mjs
       - name: Check PowerShell launchers
         shell: pwsh
         run: |
@@ -66,3 +76,19 @@ jobs:
           }
           console.log('Inline panel scripts OK');
           NODE
+
+  mastra-runtime-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install pinned Mastra dependencies
+        working-directory: cosmos-mastra-bridge-integration
+        run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+      - name: Exercise Mastra runtime against local OpenAI-compatible test doubles
+        run: node cosmos-mastra-bridge-integration/tests/model-router-smoke.mjs

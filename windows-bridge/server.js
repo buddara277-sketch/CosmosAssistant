@@ -41,6 +41,65 @@ let gigaAccessToken = "";
 let gigaAccessTokenExpiresAt = 0;
 let activeBrowserTargetId = null;
 const browserSnapshots = new Map();
+const pendingConfirmations = new Map();
+const CONFIRMATION_TTL_MS = 3 * 60 * 1000;
+const CONFIRMATION_LABELS = {
+  click_browser_ref: "нажать элемент страницы",
+  click_browser_element: "нажать элемент страницы",
+  press_browser_key: "отправить клавишу Enter",
+  send_telegram_message: "отправить сообщение в Telegram",
+  upload_browser_file: "прикрепить файл к сайту",
+  set_browser_control: "изменить настройку на сайте"
+};
+function stableJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
+  if (value && typeof value === "object") return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + stableJson(value[key])).join(",") + "}";
+  return JSON.stringify(value);
+}
+function confirmationFingerprint(name, args) {
+  return crypto.createHash("sha256").update(String(name) + "\0" + stableJson(args)).digest("hex");
+}
+function prunePendingConfirmations() {
+  const now = Date.now();
+  for (const [id, item] of pendingConfirmations) if (item.expiresAt <= now) pendingConfirmations.delete(id);
+}
+function registerPendingConfirmation(name, args, reason) {
+  prunePendingConfirmations();
+  if (pendingConfirmations.size >= 100) throw new Error("Слишком много ожидающих подтверждений. Повтори действие позже.");
+  const storedArgs = JSON.parse(JSON.stringify(args || {}));
+  const id = crypto.randomBytes(32).toString("hex");
+  const fingerprint = confirmationFingerprint(name, storedArgs);
+  const expiresAt = Date.now() + CONFIRMATION_TTL_MS;
+  pendingConfirmations.set(id, { name, args: storedArgs, fingerprint, expiresAt });
+  return {
+    ok: true, confirmationRequired: true, status: "confirmation_required",
+    confirmationId: id, toolName: name,
+    label: CONFIRMATION_LABELS[name] || "выполнить действие",
+    args: storedArgs, reason: reason || "Требуется явное подтверждение пользователя.",
+    expiresAt: new Date(expiresAt).toISOString()
+  };
+}
+function getPendingConfirmation(id) {
+  prunePendingConfirmations();
+  const key = String(id || ""), item = pendingConfirmations.get(key);
+  if (!item) return null;
+  if (item.fingerprint !== confirmationFingerprint(item.name, item.args)) {
+    pendingConfirmations.delete(key);
+    throw new Error("Отпечаток ожидающей операции не совпадает. Действие заблокировано.");
+  }
+  return item;
+}
+function takePendingConfirmation(id) {
+  const key = String(id || ""), item = getPendingConfirmation(key);
+  if (!item) return null;
+  pendingConfirmations.delete(key);
+  return item;
+}
+function requireConfirmationError(message) {
+  const error = new Error(message || "Требуется подтверждение пользователя.");
+  error.code = "CONFIRMATION_REQUIRED";
+  return error;
+}
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 let token;
@@ -104,10 +163,29 @@ function searchRoots() {
   });
 }
 
+function canonicalPathForContainment(target) {
+  let candidate = path.resolve(target);
+  const suffix = [];
+  while (true) {
+    try {
+      return path.resolve(fs.realpathSync.native(candidate), ...suffix);
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") return null;
+      const parent = path.dirname(candidate);
+      if (parent === candidate) return null;
+      suffix.unshift(path.basename(candidate));
+      candidate = parent;
+    }
+  }
+}
+
 function isInsideSearchRoots(target) {
-  const resolved = path.resolve(target);
+  const resolved = canonicalPathForContainment(target);
+  if (!resolved) return false;
   return searchRoots().some(root => {
-    const relative = path.relative(path.resolve(root), resolved);
+    const canonicalRoot = canonicalPathForContainment(root);
+    if (!canonicalRoot) return false;
+    const relative = path.relative(canonicalRoot, resolved);
     return relative === "" || (!relative.startsWith(".."+path.sep) && relative !== ".." && !path.isAbsolute(relative));
   });
 }
@@ -222,22 +300,20 @@ const LOCAL_FUNCTIONS = [
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
-  { name: "click_browser_ref", description: "Безопасно нажать элемент по одноразовому ref из свежего снапшота. Если действие рискованное, вернёт CONFIRMATION_REQUIRED; тогда используй click_browser_ref_confirmed — он запросит подтверждение пользователя.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
-  { name: "click_browser_ref_confirmed", description: "Нажать элемент по свежему ref после подтверждения пользователем. Этот инструмент всегда показывает карточку подтверждения.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
+  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Изменяющие состояние действия возвращают confirmationId; затем вызови confirm_bridge_action. Bridge выполнит сохранённую операцию только после одобрения пользователя.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
   { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего снапшота и проверить значение чтением обратно.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
-  { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" } }, required: ["site", "key"] } },
+  { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Enter в форме или редакторе может потребовать confirmationId; разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" } }, required: ["site", "key"] } },
   { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на любом открытом публичном сайте.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
   { name: "scroll_browser_page", description: "Прокрутить любую открытую страницу вверх или вниз для загрузки дополнительного динамического содержимого.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
   { name: "wait_browser_page", description: "Подождать загрузку динамического содержимого страницы и затем повторно прочитать её.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
-  { name: "click_browser_element", description: "Безопасно нажать один видимый элемент по точной подписи, aria-label или title. Если действие рискованное, вернёт CONFIRMATION_REQUIRED; тогда используй click_browser_element_confirmed — он запросит подтверждение пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
-  { name: "click_browser_element_confirmed", description: "Нажать найденный видимый элемент после подтверждения пользователем. Этот инструмент всегда показывает карточку подтверждения.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
+  { name: "click_browser_element", description: "Нажать один видимый элемент по точной подписи, aria-label или title. Неизвестные/изменяющие состояние действия требуют confirmationId и отдельного одобрения через confirm_bridge_action.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
   { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле с каскадным поиском по label, placeholder, aria-label, name, id и title; после ввода прочитать значение обратно и проверить совпадение. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
   { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio по подписи. Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
   { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video на любом открытом сайте: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
   { name: "search_internet", description: "Искать информацию в интернете. Возвращать заголовок, прямую ссылку и доступный текстовый сниппет. Сначала анализируй сниппеты; открывай страницу в Edge только если данных недостаточно, нужно проверить первоисточник или выполнить действие на сайте.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "fetch_web_page", description: "Получить и извлечь основной текст публичной веб-страницы по HTTP/HTTPS. Используй после поиска, если сниппета недостаточно для проверки фактов. Не выполняет JavaScript и не заменяет Edge для интерактивных действий. Запрещены локальные/частные IP и небезопасные перенаправления.", parameters: { type: "object", properties: { url: { type: "string", description: "Публичный HTTP/HTTPS URL из результатов поиска или предоставленный пользователем" } }, required: ["url"] } },
-  { name: "send_telegram_message", description: "Отправить сообщение в открытый чат Telegram только после отдельного явного подтверждения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["recipient", "text", "confirmed"] } },
-  { name: "upload_browser_file", description: "Прикрепить файл из рабочих папок Cosmos к полю загрузки на открытом сайте. Не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
+  { name: "send_telegram_message", description: "Создать запрос на отправку сообщения в открытый чат Telegram. Bridge сохранит операцию и вернёт confirmationId; фактическая отправка возможна только через confirm_bridge_action после одобрения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" } }, required: ["recipient", "text"] } },
+  { name: "upload_browser_file", description: "Запросить прикрепление файла из рабочих папок Cosmos к полю загрузки на открытом сайте. Требует отдельного подтверждения пользователя; форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
   { name: "read_pc_document", description: "Прочитать текстовый документ или извлечь текст из DOCX/DOC, PDF, XLSX/XLS и PPTX/PPT на компьютере.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "create_spreadsheet", description: "Создать XLSX-книгу с листом, заголовками и строками данных. Проверить файл после создания. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheetName: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } }, required: ["path", "headers", "rows"] } },
@@ -750,9 +826,14 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     if(s.display==="none"||s.visibility==="hidden"||r.width<=0||r.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
     const x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2)),top=document.elementFromPoint(x,y);
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
-    const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
-    const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
-    if(risky&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
+    const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
+    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(label)||/^(ок|готово)$/i.test(label);
+    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
+    const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(el.href||"");
+    const navigationLink=el.tagName==="A"&&!!el.href&&!el.closest("form")&&!riskyLabel&&!riskyHref;
+    const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
+    const submit=el.matches("button[type='submit'],input[type='submit']");
+    if((submit||!safeReadOnly)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     el.click();return {ok:true,message:"Нажат элемент по свежему ref: "+label.slice(0,160)};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+(confirmed===true?"true":"false")+")");
@@ -793,13 +874,13 @@ async function typeBrowserRef(site,snapshotId,ref,value){
   browserSnapshots.delete(snapshotId);
   return result;
 }
-async function pressBrowserKey(site,key){
+async function pressBrowserKey(site,key,confirmed){
   const target=await activeSiteTarget(site||"current"),value=String(key||"").trim();
   const keys={"Enter":{key:"Enter",code:"Enter",keyCode:13},"Tab":{key:"Tab",code:"Tab",keyCode:9},"Escape":{key:"Escape",code:"Escape",keyCode:27},"ArrowUp":{key:"ArrowUp",code:"ArrowUp",keyCode:38},"ArrowDown":{key:"ArrowDown",code:"ArrowDown",keyCode:40},"ArrowLeft":{key:"ArrowLeft",code:"ArrowLeft",keyCode:37},"ArrowRight":{key:"ArrowRight",code:"ArrowRight",keyCode:39},"Space":{key:" ",code:"Space",keyCode:32},"Ctrl+A":{key:"a",code:"KeyA",keyCode:65,modifiers:2}};
   const spec=keys[value];if(!spec)throw new Error("Клавиша не разрешена. Используй Enter, Tab, Escape, стрелки, Space или Ctrl+A.");
-  if(value==="Enter"){
-    const riskySubmit=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return false;const form=el.form||(el.closest&&el.closest('form'));const labels=nodes=>nodes.map(x=>[x.innerText,x.getAttribute('aria-label'),x.title,x.value].filter(Boolean).join(' ')).join(' ');const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|send|publish|delete|pay|checkout|apply|submit|confirm)/i;if(form&&risky.test(labels([...form.querySelectorAll('button,input[type=submit],[role=button]')])))return true;if(el.matches('textarea,[contenteditable=true]')&&risky.test(labels([...document.querySelectorAll('button,[role=button],input[type=submit]')].filter(x=>{const r=x.getBoundingClientRect(),s=getComputedStyle(x);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'})))return true;return false;})()");
-    if(riskySubmit)throw new Error("Enter заблокирован: активная форма похожа на отправку сообщения или публикацию. Используй кнопку действия после явного подтверждения.");
+  if(value==="Enter"&&confirmed!==true){
+    const mutatingForm=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return false;const visible=x=>{const r=x.getBoundingClientRect(),s=getComputedStyle(x);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'};const form=el.form||(el.closest&&el.closest('form'));if(form&&[...form.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].some(visible))return true;if(el.matches('textarea,[contenteditable=true]')){const root=el.closest('form,[role=group],[class*=composer],[class*=message],[class*=editor]')||el.parentElement?.parentElement;if(root&&[...root.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].some(visible))return true;return [...document.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].filter(visible).length>0;}return false;})()");
+    if(mutatingForm)throw requireConfirmationError("Enter заблокирован: активное поле связано с кнопками действия. Требуется отдельное подтверждение.");
   }
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyUp"},spec));
@@ -923,7 +1004,7 @@ async function clickBrowserElement(site,text,confirmed) {
   if(!label||label.length>200) throw new Error("Укажи подпись или часть текста элемента (до 200 символов).");
   const target=await activeSiteTarget(site);
   const inspect=function(wanted,debugEnabled) {
-    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const allElements=[...document.querySelectorAll("*")];
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
@@ -967,7 +1048,7 @@ async function clickBrowserElement(site,text,confirmed) {
   }
   const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
   const action=function(wanted,approved,expectedHref) {
-    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
     const ranked=nodes.map(el=>{
@@ -979,9 +1060,13 @@ async function clickBrowserElement(site,text,confirmed) {
     if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"После повторной проверки найдено несколько элементов; нажатие отменено."};
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
-    const risky=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|применить|подтверд|заказать|сохран|завершить|send|publish|delete|remove|buy|pay|checkout|apply|submit|confirm|save)/i.test(txt);
+    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|применить|подтверд|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|submit|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(txt)||/^(ок|готово)$/i.test(txt);
+    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(txt);
+    const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(expectedHref||"");
+    const navigationLink=el.tagName==="A"&&!!expectedHref&&!el.closest("form")&&!riskyLabel&&!riskyHref;
+    const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
     const submit=el.matches("input[type='submit'],button[type='submit']");
-    if((risky||submit)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
+    if((submit||!safeReadOnly)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&expectedHref)el.target="_self";
     el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180),href:expectedHref||null};
   };
@@ -996,7 +1081,7 @@ async function typeBrowserText(site,field,value) {
   if(content.length>12000)throw new Error("Текст превышает 12000 символов.");
   const target=await activeSiteTarget(site);
   const action=function(wanted,text) {
-    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const fields=[...document.querySelectorAll("input:not([type='password']):not([type='hidden']):not([type='file']):not([type='checkbox']):not([type='radio']),textarea,[contenteditable='true']")].filter(visible);
     const describe=el=>{
@@ -1029,10 +1114,10 @@ async function typeBrowserText(site,field,value) {
   return result;
 }
 
-async function setBrowserControl(site,field,value){
- const wanted=String(field||"").trim(),choice=String(value||"").trim();if(!wanted||!choice)throw new Error("Укажи подпись поля и значение.");
+async function setBrowserControl(site,field,value,confirmed){
+ const wanted=String(field||"").trim(),choice=String(value||"").trim();if(!wanted||!choice)throw new Error("Укажи подпись поля и значение.");const safeControl=/^(поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide)$/i.test(wanted);
  const target=await activeSiteTarget(site);
- const action=function(wanted,choice){
+ const action=function(wanted,choice,approved,allowSafeFilter){
   const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase(),visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
   const labelText=el=>(el.labels?[...el.labels].map(x=>x.innerText).join(" "):"");
   const controls=[...document.querySelectorAll("select,input[type='checkbox'],input[type='radio']")].filter(visible);
@@ -1041,6 +1126,7 @@ async function setBrowserControl(site,field,value){
   const unique=[...new Set(matches)];
   if(unique.length>1&&unique.every(x=>x.type!=="radio"))return {ok:false,error:"Найдено несколько элементов с такой подписью."};
   const el=unique[0];
+  if(!approved&&!(allowSafeFilter&&el.tagName==="SELECT"))return {ok:false,code:"CONFIRMATION_REQUIRED",error:"Изменение этого элемента управления может сохранить настройку на сайте."};
   if(el.tagName==="SELECT"){
    const opts=[...el.options].filter(o=>norm(o.textContent)===norm(choice)||norm(o.value)===norm(choice));
    if(opts.length!==1)return {ok:false,error:"Не найден однозначный вариант списка: "+choice};
@@ -1059,8 +1145,8 @@ async function setBrowserControl(site,field,value){
   if(!radio)return {ok:false,error:"В группе radio не найден вариант: "+choice};
   radio.click();return {ok:true,message:"Выбран вариант «"+choice+"» для поля «"+wanted+"»"};
  };
- const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(wanted)+","+JSON.stringify(choice)+")");
- if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось изменить поле.");return result;
+ const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(wanted)+","+JSON.stringify(choice)+","+(confirmed===true?"true":"false")+","+(safeControl?"true":"false")+")");
+ if(!result||!result.ok){const error=new Error(result&&result.error||"Не удалось изменить поле.");if(result&&result.code)error.code=result.code;throw error;}return result;
 }
 
 async function controlBrowserMedia(site,mode) {
@@ -1241,9 +1327,26 @@ async function createOrEditDocument(inputPath,title,content){if(typeof content!=
 async function createSpreadsheet(inputPath,title,sheetName,headers,rows){if(!Array.isArray(headers)||!headers.length||headers.length>50)throw new Error("Таблица должна содержать от 1 до 50 заголовков.");if(!Array.isArray(rows)||rows.length>10000)throw new Error("Таблица должна содержать не более 10000 строк.");const normalizedHeaders=headers.map(x=>String(x||"").slice(0,250));const normalizedRows=rows.map((row,index)=>{if(!Array.isArray(row)||row.length!==normalizedHeaders.length)throw new Error("Строка "+(index+1)+" должна содержать "+normalizedHeaders.length+" ячеек.");return row.map(x=>String(x==null?"":x).slice(0,2000));});const info=await prepareWorkingOutput(inputPath,[".xlsx"]);const verification=await runPythonOfficeTask("xlsx",{path:info.target,title:String(title||"").slice(0,250),sheetName:String(sheetName||"Лист1").slice(0,31),headers:normalizedHeaders,rows:normalizedRows});const stat=await fs.promises.stat(info.target);return {success:true,path:info.target,bytes:stat.size,rows:normalizedRows.length,columns:normalizedHeaders.length,backupPath:info.backupPath,verified:Boolean(verification&&verification.verified),verification,message:"Книга Excel создана и проверена чтением после сохранения: "+info.target};}
 async function createPresentation(inputPath,title,slides){if(!Array.isArray(slides)||!slides.length||slides.length>30)throw new Error("Презентация должна содержать от 1 до 30 слайдов.");const data=slides.map((x,i)=>({title:String(x.title||("Слайд "+(i+1))).slice(0,200),body:String(x.body||"").slice(0,3500)}));if(data.reduce((n,x)=>n+x.title.length+x.body.length,0)>50000)throw new Error("Слишком большой объём презентации.");const info=await prepareWorkingOutput(inputPath,[".pptx"]);await runPowerShellTask(CREATE_PPT_SCRIPT,{path:info.target,title:String(title||"Презентация").slice(0,250),slides:data});return {success:true,path:info.target,backupPath:info.backupPath,message:"Презентация создана: "+info.target+(info.backupPath?"; копия: "+info.backupPath:"")};}
 async function uploadBrowserFile(site,inputPath,selector){const target=await activeSiteTarget(site||"current"),file=safePath(inputPath);if(!isInsideSearchRoots(file))throw new Error("Файл должен быть в рабочей папке Cosmos.");const st=await fs.promises.lstat(file);if(st.isSymbolicLink()||!st.isFile()||st.size>25*1024*1024)throw new Error("Файл недоступен или больше 25 МБ.");const css=String(selector||"input[type=file]").trim();if(!css||css.length>300)throw new Error("Некорректный селектор загрузки.");const doc=await edgeCommand(target,"DOM.getDocument",{depth:-1,pierce:true}),found=await edgeCommand(target,"DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:css});if(!found.nodeIds||found.nodeIds.length!==1)throw new Error("Нужно однозначно определить одно поле загрузки.");await edgeCommand(target,"DOM.setFileInputFiles",{nodeId:found.nodeIds[0],files:[file]});return {success:true,path:file,message:"Файл прикреплён; форма не отправлена."};}
-async function sendTelegramMessage(recipient,message,confirmed){const who=String(recipient||"").trim(),body=String(message||"");if(!who||!body.trim()||body.length>12000)throw new Error("Укажи получателя и текст сообщения.");if(confirmed!==true)throw new Error("Нуждается в отдельном подтверждении отправки.");const target=await activeSiteTarget("telegram"),fn=function(who,body){const norm=x=>String(x||"").replace(/\s+/g," ").trim().toLowerCase(),header=[...document.querySelectorAll("header,[class*='chat-info'],[class*='ChatInfo']")].map(x=>x.innerText||"").join(" ")+document.title;if(!norm(header).includes(norm(who)))return {ok:false,error:"Заголовок открытого чата не совпадает с получателем."};const vis=x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return s.display!=="none"&&s.visibility!=="hidden"&&r.width>0&&r.height>0;},fields=[...document.querySelectorAll(".input-message-input,[contenteditable='true'],textarea")].filter(vis).filter(x=>!/(search|поиск)/i.test((x.getAttribute("placeholder")||"")+" "+(x.getAttribute("aria-label")||"")+" "+x.className));if(fields.length!==1)return {ok:false,error:"Поле сообщения не найдено однозначно."};const field=fields[0];field.focus();if(field.isContentEditable){field.textContent=body;field.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:body}));}else{const proto=field.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,set=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(set)set.call(field,body);else field.value=body;field.dispatchEvent(new Event("input",{bubbles:true}));}const buttons=[...document.querySelectorAll("button,[role='button']")].filter(vis).filter(x=>/^(send|отправить)$/i.test((x.getAttribute("aria-label")||x.title||x.innerText||"").trim()));if(buttons.length!==1)return {ok:false,error:"Кнопка отправки не найдена однозначно; сообщение не отправлено."};buttons[0].click();return {ok:true,message:"Сообщение отправлено контакту "+who};};const result=await edgeEvaluate(target,"("+fn.toString()+")("+JSON.stringify(who)+","+JSON.stringify(body)+")");if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось отправить сообщение.");return result;}
+async function sendTelegramMessage(recipient,message,confirmed){const who=String(recipient||"").trim(),body=String(message||"");if(!who||!body.trim()||body.length>12000)throw new Error("Укажи получателя и текст сообщения.");if(confirmed!==true)throw requireConfirmationError("Отправка Telegram требует отдельного подтверждения пользователя.");const target=await activeSiteTarget("telegram"),fn=function(who,body){const norm=x=>String(x||"").replace(/\s+/g," ").trim().toLowerCase(),header=[...document.querySelectorAll("header,[class*='chat-info'],[class*='ChatInfo']")].map(x=>x.innerText||"").join(" ")+document.title;if(!norm(header).includes(norm(who)))return {ok:false,error:"Заголовок открытого чата не совпадает с получателем."};const vis=x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return s.display!=="none"&&s.visibility!=="hidden"&&r.width>0&&r.height>0;},fields=[...document.querySelectorAll(".input-message-input,[contenteditable='true'],textarea")].filter(vis).filter(x=>!/(search|поиск)/i.test((x.getAttribute("placeholder")||"")+" "+(x.getAttribute("aria-label")||"")+" "+x.className));if(fields.length!==1)return {ok:false,error:"Поле сообщения не найдено однозначно."};const field=fields[0];field.focus();if(field.isContentEditable){field.textContent=body;field.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:body}));}else{const proto=field.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,set=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(set)set.call(field,body);else field.value=body;field.dispatchEvent(new Event("input",{bubbles:true}));}const buttons=[...document.querySelectorAll("button,[role='button']")].filter(vis).filter(x=>/^(send|отправить)$/i.test((x.getAttribute("aria-label")||x.title||x.innerText||"").trim()));if(buttons.length!==1)return {ok:false,error:"Кнопка отправки не найдена однозначно; сообщение не отправлено."};buttons[0].click();return {ok:true,message:"Сообщение отправлено контакту "+who};};const result=await edgeEvaluate(target,"("+fn.toString()+")("+JSON.stringify(who)+","+JSON.stringify(body)+")");if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось отправить сообщение.");return result;}
 
-async function executeLocalFunction(name, args) {
+async function executeAgentTool(name, args) {
+  if (name === "send_telegram_message" || name === "upload_browser_file") {
+    return registerPendingConfirmation(name, args, "Внешняя отправка или передача файла требует одобрения пользователя.");
+  }
+  try {
+    return await executeLocalFunction(name, args, { confirmed: false });
+  } catch (error) {
+    if (error && error.code === "CONFIRMATION_REQUIRED") {
+      return registerPendingConfirmation(name, args, error.message);
+    }
+    throw error;
+  }
+}
+async function executeConfirmedAgentTool(name, args) {
+  return await executeLocalFunction(name, args, { confirmed: true });
+}
+
+async function executeLocalFunction(name, args, context = {}) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Некорректные аргументы инструмента.");
   if (name === "search_pc_files") {
     const query = String(args.query || "").trim();
@@ -1273,8 +1376,8 @@ async function executeLocalFunction(name, args) {
   if (name === "create_or_edit_document") return await createOrEditDocument(args.path, args.title, args.content);
   if (name === "create_spreadsheet") return await createSpreadsheet(args.path,args.title,args.sheetName,args.headers,args.rows);
   if (name === "create_presentation") return await createPresentation(args.path, args.title, args.slides);
-  if (name === "upload_browser_file") return await uploadBrowserFile(args.site, args.path, args.selector);
-  if (name === "send_telegram_message") return await sendTelegramMessage(args.recipient, args.text, args.confirmed === true);
+  if (name === "upload_browser_file") { if (context.confirmed !== true) throw requireConfirmationError("Прикрепление файла требует подтверждения пользователя."); return await uploadBrowserFile(args.site, args.path, args.selector); }
+  if (name === "send_telegram_message") return await sendTelegramMessage(args.recipient, args.text, context.confirmed === true);
   if (name === "read_text_file") {
     const target = safePath(args.path);
     if (!isInsideSearchRoots(target)) throw new Error("Доступ разрешён только к рабочим папкам Cosmos.");
@@ -1330,7 +1433,7 @@ async function executeLocalFunction(name, args) {
       if (!executable) throw new Error("Google Chrome не найден. Для работы с сайтами используй Edge Cosmos.");
     }
     if (!executable) throw new Error("Это приложение не входит в список разрешённых.");
-    if (!Object.hasOwn(allowed, app)) throw new Error("Это приложение не входит в список разрешённых.");
+    if (!["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"].includes(app)) throw new Error("Это приложение не входит в список разрешённых.");
     const extra = [];
     if (app === "explorer" && args.path) {
       const target = safePath(args.path);
@@ -1342,17 +1445,15 @@ async function executeLocalFunction(name, args) {
     return { success: true, message: "Запущено приложение: " + app };
   }
   if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
-  if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,false);
-  if (name === "click_browser_ref_confirmed") return await clickBrowserRef(args.site,args.snapshotId,args.ref,true);
+  if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,context.confirmed === true);
   if (name === "type_browser_ref") return await typeBrowserRef(args.site,args.snapshotId,args.ref,args.text);
-  if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key);
+  if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key,context.confirmed === true);
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
   if (name === "scroll_browser_page") return await scrollBrowserPage(args.site || "current", args.direction, args.pixels);
   if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
-  if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, false);
-  if (name === "click_browser_element_confirmed") return await clickBrowserElement(args.site, args.text, true);
+  if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, context.confirmed === true);
   if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
-  if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value);
+  if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value, context.confirmed === true);
   if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
   if (name === "open_browser_url") return await openBrowserUrl(args.url);
   if (name === "open_website") return await openBrowserSite(args.url);
@@ -1510,20 +1611,41 @@ const server = http.createServer(async (req, res) => {
   if (!authorized(req)) return send(res, 401, { error: "Требуется локальный токен доступа." });
 
   try {
+    if (req.method === "GET" && /^\/api\/agent\/confirmations\/[a-f0-9]{64}$/.test(url.pathname)) {
+      const id = url.pathname.split("/").pop();
+      const item = getPendingConfirmation(id);
+      if (!item) return send(res, 404, { error: "Подтверждение не найдено или срок его действия истёк.", code: "CONFIRMATION_NOT_FOUND" });
+      return send(res, 200, { confirmationId: id, toolName: item.name, label: CONFIRMATION_LABELS[item.name] || "выполнить действие", args: item.args, expiresAt: new Date(item.expiresAt).toISOString() });
+    }
+    if (req.method === "POST" && url.pathname === "/api/agent/confirmations/execute") {
+      const body = await readJson(req, 8000);
+      const id = String(body.confirmationId || "");
+      if (!/^[a-f0-9]{64}$/.test(id)) return send(res, 400, { error: "Некорректный confirmationId.", code: "INVALID_CONFIRMATION_ID" });
+      const item = takePendingConfirmation(id);
+      if (!item) return send(res, 410, { error: "Подтверждение отсутствует, уже использовано или истекло. Действие не выполнено.", code: "CONFIRMATION_EXPIRED_OR_USED" });
+      const result = await executeConfirmedAgentTool(item.name, item.args);
+      return send(res, 200, { result, toolName: item.name });
+    }
+    if (req.method === "POST" && url.pathname === "/api/agent/confirmations/cancel") {
+      const body = await readJson(req, 8000);
+      const id = String(body.confirmationId || "");
+      if (!/^[a-f0-9]{64}$/.test(id)) return send(res, 400, { error: "Некорректный confirmationId.", code: "INVALID_CONFIRMATION_ID" });
+      return send(res, 200, { cancelled: pendingConfirmations.delete(id) });
+    }
     // Mastra integration: expose only the existing allow-listed local tools.
     if (req.method === "GET" && url.pathname === "/api/agent/tools") {
-      return send(res, 200, { tools: LOCAL_FUNCTIONS });
+      return send(res, 200, { tools: LOCAL_FUNCTIONS.filter(tool => !tool.name.endsWith('_confirmed')) });
     }
     if (req.method === "POST" && url.pathname === "/api/agent/tools/execute") {
       const body = await readJson(req, MAX_WRITE_BYTES);
       const name = String(body.name || "").trim();
       const definition = LOCAL_FUNCTIONS.find(tool => tool.name === name);
       if (!definition) return send(res, 400, { error: "Инструмент не разрешён." });
-      const result = await executeLocalFunction(name, body.args || {});
+      const result = await executeAgentTool(name, body.args || {});
       return send(res, 200, { result });
     }
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.11",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.13",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
