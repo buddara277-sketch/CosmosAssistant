@@ -51,11 +51,19 @@ def create_xlsx(payload):
         cell.fill = PatternFill("solid", fgColor="244062")
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
+    def cell_value(value):
+        if value is None:
+            return ""
+        if isinstance(value, (int, float, bool)):
+            return value
+        return str(value)
+
     for values in rows:
-        ws.append([("" if value is None else str(value)) for value in values])
+        ws.append([cell_value(value) for value in values])
         # Treat user-provided strings as text, never as executable Excel formulas.
         for cell in ws[ws.max_row]:
-            cell.data_type = "s"
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
 
     ws.freeze_panes = f"A{header_row + 1}"
     ws.auto_filter.ref = f"A{header_row}:{get_column_letter(len(headers))}{header_row + len(rows)}"
@@ -75,7 +83,7 @@ def create_xlsx(payload):
         if values_match:
             for row_index, expected in enumerate(rows, header_row + 1):
                 actual = [checked.cell(row_index, col).value for col in range(1, len(headers) + 1)]
-                wanted = ["" if value is None else str(value) for value in expected]
+                wanted = [cell_value(value) for value in expected]
                 if actual != wanted:
                     values_match = False
                     break
@@ -91,9 +99,9 @@ def create_xlsx(payload):
         }
     finally:
         check.close()
-    emit(result)
     if not result["verified"]:
         raise RuntimeError("Проверка XLSX после сохранения не пройдена.")
+    emit(result)
 
 
 def read_xlsx(payload):
