@@ -19,20 +19,20 @@ $pythonOffice=Join-Path $Root '.venv-gpt2giga\Scripts\python.exe'
 $officeRequirements=Join-Path $BridgeDir 'requirements-office.txt'
 if(-not(Test-Path $pythonOffice)){Fail 'Не найден Python в .venv-gpt2giga.'}
 if(-not(Test-Path $officeRequirements)){Fail 'Не найден windows-bridge\requirements-office.txt.'}
-# Check/install openpyxl in the existing Cosmos Python environment.
+# Check/install all dependencies used by DOCX, XLSX, PPTX, ODT, ODS, ODP and PDF tools.
 $savedErrorActionPreference=$ErrorActionPreference
 $hasNativePreference=Test-Path variable:PSNativeCommandUseErrorActionPreference
 if($hasNativePreference){$savedNativePreference=$PSNativeCommandUseErrorActionPreference;$PSNativeCommandUseErrorActionPreference=$false}
 try{
   $ErrorActionPreference='Continue'
-  & $pythonOffice -c 'import openpyxl' 2>&1 | Out-Null
+  & $pythonOffice -c 'import openpyxl, docx, pptx, odf, reportlab, pypdf' 2>&1 | Out-Null
   $officeProbeCode=$LASTEXITCODE
   if($officeProbeCode -ne 0){
-    Write-Host 'Устанавливаю поддержку Excel (openpyxl) в окружение Cosmos...' -ForegroundColor Yellow
+    Write-Host 'Устанавливаю библиотеки офисных форматов (DOCX/XLSX/PPTX/ODT/ODS/ODP/PDF)...' -ForegroundColor Yellow
     & $pythonOffice -m pip install --disable-pip-version-check -r $officeRequirements
-    if($LASTEXITCODE -ne 0){Fail 'Не удалось установить openpyxl. Проверь доступ к PyPI и повтори запуск.'}
-    & $pythonOffice -c 'import openpyxl' 2>&1 | Out-Null
-    if($LASTEXITCODE -ne 0){Fail 'openpyxl не прошёл проверку импорта после установки.'}
+    if($LASTEXITCODE -ne 0){Fail 'Не удалось установить библиотеки офисных форматов. Проверь доступ к PyPI и повтори запуск.'}
+    & $pythonOffice -c 'import openpyxl, docx, pptx, odf, reportlab, pypdf' 2>&1 | Out-Null
+    if($LASTEXITCODE -ne 0){Fail 'Библиотеки офисных форматов не прошли проверку импорта после установки.'}
   }
 }finally{
   $ErrorActionPreference=$savedErrorActionPreference
