@@ -980,9 +980,21 @@ async function activeSiteTarget(site) {
   const domains=siteDomains(site);
   if(site!=="current"&&!domains)throw new Error("Укажи current или домен открытой вкладки.");
   const deadline=Date.now()+12000;
-  let lastTabs=[];
+  let lastTabs=[],lastError=null,attempt=0;
   while(Date.now()<=deadline){
-    lastTabs=await edgeTargets();
+    try{
+      lastTabs=await edgeTargets();
+      lastError=null;
+    }catch(error){
+      const retryable=error instanceof TypeError||error.name==="AbortError"||error.name==="TimeoutError"||error.code==="EDGE_CDP_UNAVAILABLE"||error.code==="ECONNREFUSED"||error.code==="ECONNRESET";
+      if(!retryable)throw error;
+      lastError=error;
+      attempt++;
+      const remaining=deadline-Date.now();
+      if(remaining<=0)break;
+      await new Promise(resolve=>setTimeout(resolve,Math.min(1000,250*Math.min(attempt,4),remaining)));
+      continue;
+    }
     const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
     if(site==="current"){
       const target=tracked||lastTabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});
@@ -993,6 +1005,13 @@ async function activeSiteTarget(site) {
       if(target){activeBrowserTargetId=target.id;return target;}
     }
     await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  if(lastError){
+    const error=new Error("Не удалось получить список вкладок Edge через CDP за 12 секунд: "+(lastError.message||String(lastError)));
+    error.code="EDGE_CDP_DISCOVERY_FAILED";
+    error.retryable=true;
+    error.details={causeCode:lastError.code||null,causeName:lastError.name||"Error",attempts:attempt};
+    throw error;
   }
   if(site==="current")throw new Error("Не найдена активная вкладка Edge Cosmos. Открой сайт и повтори действие.");
   const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
