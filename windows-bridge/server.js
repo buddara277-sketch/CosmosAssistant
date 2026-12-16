@@ -147,20 +147,53 @@ function localRoots() {
   return roots;
 }
 
+function windowsDesktopPath() {
+  const candidates = [];
+  try {
+    const registry = spawnSync("reg.exe", [
+      "query",
+      "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+      "/v",
+      "Desktop"
+    ], { encoding: "utf8", windowsHide: true, timeout: 3000 });
+    const match = String(registry.stdout || "").match(/^\\s*Desktop\\s+REG_(?:EXPAND_)?SZ\\s+(.+)$/im);
+    if (match) {
+      const configured = match[1].trim().replace(/%([^%]+)%/g, (_all, name) =>
+        process.env[name] || ("%" + name + "%"));
+      candidates.push(configured);
+    }
+  } catch {}
+  for (const key of ["OneDriveCommercial", "OneDriveConsumer", "OneDrive"]) {
+    if (process.env[key]) candidates.push(path.join(process.env[key], "Desktop"));
+  }
+  candidates.push(path.join(os.homedir(), "Desktop"));
+  for (const candidate of [...new Set(candidates.filter(Boolean))]) {
+    try {
+      if (fs.statSync(candidate).isDirectory()) return fs.realpathSync.native(candidate);
+    } catch {}
+  }
+  return null;
+}
+
 function searchRoots() {
   if (process.platform !== "win32") return [os.homedir()];
-  const desktop = path.join(os.homedir(), "Desktop");
+  const desktop = windowsDesktopPath();
   const candidates = [
-    path.join(desktop, "Ai"),
-    path.join(desktop, "проекты"),
-    path.join(desktop, "ЛИЗА"),
+    desktop,
     path.join(os.homedir(), "Documents"),
     path.join(os.homedir(), "Downloads"),
     "D:\\Ai проекты"
-  ];
-  return candidates.filter(root => {
-    try { return fs.statSync(root).isDirectory(); } catch { return false; }
-  });
+  ].filter(Boolean);
+  const roots = [];
+  for (const root of candidates) {
+    try {
+      if (fs.statSync(root).isDirectory()) {
+        const canonical = fs.realpathSync.native(root);
+        if (!roots.some(existing => path.relative(existing, canonical) === "")) roots.push(canonical);
+      }
+    } catch {}
+  }
+  return roots;
 }
 
 function canonicalPathForContainment(target) {
@@ -179,6 +212,12 @@ function canonicalPathForContainment(target) {
   }
 }
 
+const IGNORED_WORKSPACE_DIRECTORIES = new Set([
+  "$recycle.bin", "system volume information", "windows", "program files",
+  "program files (x86)", "programdata", "appdata", "windowsapps",
+  "node_modules", ".git"
+]);
+
 function isInsideSearchRoots(target) {
   const resolved = canonicalPathForContainment(target);
   if (!resolved) return false;
@@ -186,7 +225,9 @@ function isInsideSearchRoots(target) {
     const canonicalRoot = canonicalPathForContainment(root);
     if (!canonicalRoot) return false;
     const relative = path.relative(canonicalRoot, resolved);
-    return relative === "" || (!relative.startsWith(".."+path.sep) && relative !== ".." && !path.isAbsolute(relative));
+    if (!(relative === "" || (!relative.startsWith(".."+path.sep) && relative !== ".." && !path.isAbsolute(relative)))) return false;
+    const segments = relative.split(path.sep).filter(Boolean);
+    return !segments.some(segment => IGNORED_WORKSPACE_DIRECTORIES.has(segment.toLowerCase()));
   });
 }
 
@@ -196,9 +237,7 @@ function safePath(input) {
 }
 
 function ignoredDirectory(fullPath) {
-  const name = path.basename(fullPath).toLowerCase();
-  return new Set(["$recycle.bin", "system volume information", "windows", "program files",
-    "program files (x86)", "programdata", "node_modules", ".git"]).has(name);
+  return IGNORED_WORKSPACE_DIRECTORIES.has(path.basename(fullPath).toLowerCase());
 }
 
 async function searchFolders(query, folderNameOnly) {
@@ -291,13 +330,13 @@ async function fetchModelList(provider) {
 
 
 const LOCAL_FUNCTIONS = [
-  { name: "search_pc_files", description: "Найти файлы на локальных дисках Windows по части имени. Только поиск, без изменения файлов.", parameters: { type: "object", properties: { query: { type: "string", description: "Часть имени файла, например резюме или договор" } }, required: ["query"] } },
-  { name: "search_pc_folders", description: "Найти папки на локальных дисках Windows по точному имени.", parameters: { type: "object", properties: { name: { type: "string", description: "Имя папки, например 1" } }, required: ["name"] } },
-  { name: "list_directory", description: "Показать содержимое указанной папки. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
-  { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ из рабочих папок Cosmos. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
-  { name: "write_project_file", description: "Создать или изменить текстовый файл внутри существующего Git-проекта в рабочих папках Cosmos. Перед перезаписью создаёт резервную копию. Разрешены только JS/JSON/HTML/CSS/Markdown/TXT/BAT/PS1/YAML.", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
-  { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
-  { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
+  { name: "search_pc_files", description: "Найти файлы по части имени на всём рабочем столе Windows, включая все вложенные папки, а также в Documents, Downloads и D:\\Ai проекты. Только поиск.", parameters: { type: "object", properties: { query: { type: "string", description: "Часть имени файла, например резюме или договор" } }, required: ["query"] } },
+  { name: "search_pc_folders", description: "Найти папки по точному имени на всём рабочем столе Windows и в других разрешённых рабочих каталогах.", parameters: { type: "object", properties: { name: { type: "string", description: "Имя папки, например 1" } }, required: ["name"] } },
+  { name: "list_directory", description: "Показать содержимое любой папки рабочего стола Windows и других разрешённых рабочих каталогов. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
+  { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ с рабочего стола Windows или из других разрешённых рабочих каталогов.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
+  { name: "write_project_file", description: "Создать или изменить текстовый файл в любой папке рабочего стола Windows и других разрешённых рабочих каталогах. Перед перезаписью создаёт резервную копию. Разрешены только JS/JSON/HTML/CSS/Markdown/TXT/BAT/PS1/YAML.", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
+  { name: "open_file", description: "Открыть файл с рабочего стола Windows или из других разрешённых рабочих каталогов в приложении Windows по умолчанию.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
+  { name: "open_folder", description: "Открыть любую папку рабочего стола Windows или другого разрешённого рабочего каталога в Проводнике.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
   { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Изменяющие состояние действия возвращают confirmationId; затем вызови confirm_bridge_action. Bridge выполнит сохранённую операцию только после одобрения пользователя.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
@@ -313,7 +352,7 @@ const LOCAL_FUNCTIONS = [
   { name: "search_internet", description: "Искать информацию в интернете. Возвращать заголовок, прямую ссылку и доступный текстовый сниппет. Сначала анализируй сниппеты; открывай страницу в Edge только если данных недостаточно, нужно проверить первоисточник или выполнить действие на сайте.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "fetch_web_page", description: "Получить и извлечь основной текст публичной веб-страницы по HTTP/HTTPS. Используй после поиска, если сниппета недостаточно для проверки фактов. Не выполняет JavaScript и не заменяет Edge для интерактивных действий. Запрещены локальные/частные IP и небезопасные перенаправления.", parameters: { type: "object", properties: { url: { type: "string", description: "Публичный HTTP/HTTPS URL из результатов поиска или предоставленный пользователем" } }, required: ["url"] } },
   { name: "send_telegram_message", description: "Создать запрос на отправку сообщения в открытый чат Telegram. Bridge сохранит операцию и вернёт confirmationId; фактическая отправка возможна только через confirm_bridge_action после одобрения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" } }, required: ["recipient", "text"] } },
-  { name: "upload_browser_file", description: "Запросить прикрепление файла из рабочих папок Cosmos к полю загрузки на открытом сайте. Требует отдельного подтверждения пользователя; форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
+  { name: "upload_browser_file", description: "Запросить прикрепление файла с рабочего стола Windows или из другого разрешённого рабочего каталога к полю загрузки на сайте. Требует отдельного подтверждения пользователя; форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
   { name: "read_pc_document", description: "Прочитать текстовый документ или извлечь текст из DOCX/DOC, PDF, XLSX/XLS и PPTX/PPT на компьютере.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "create_spreadsheet", description: "Создать XLSX-книгу с листом, заголовками и строками данных. Проверить файл после создания. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheetName: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } }, required: ["path", "headers", "rows"] } },
@@ -935,9 +974,11 @@ async function writeProjectFile(inputPath, inputContent) {
   if (Buffer.byteLength(inputContent, "utf8") > MAX_WRITE_BYTES) throw new Error("Размер нового файла превышает 256 КБ.");
   const target = safePath(inputPath), ext = path.extname(target).toLowerCase();
   if (!EDITABLE_EXTENSIONS.has(ext)) throw new Error("Этот тип файла нельзя редактировать через Cosmos Assistant.");
-  const root = findGitProjectRoot(target), rootReal = await fs.promises.realpath(root), parentReal = await fs.promises.realpath(path.dirname(target));
-  const rel = path.relative(rootReal, parentReal);
-  if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) throw new Error("Папка файла выходит за пределы Git-проекта.");
+  if (!isInsideSearchRoots(target)) throw new Error("Файл находится вне разрешённой рабочей области.");
+  let parentReal;
+  try { parentReal = await fs.promises.realpath(path.dirname(target)); }
+  catch { throw new Error("Папка назначения должна существовать."); }
+  if (!isInsideSearchRoots(parentReal)) throw new Error("Папка файла находится вне разрешённой рабочей области.");
   let old = null;
   try {
     const st = await fs.promises.lstat(target);
@@ -966,7 +1007,7 @@ async function writeProjectFile(inputPath, inputContent) {
   const temp = path.join(path.dirname(target),"."+path.basename(target)+"."+crypto.randomUUID()+".tmp");
   try { await fs.promises.writeFile(temp,inputContent,{encoding:"utf8",flag:"wx"}); await fs.promises.rename(temp,target); }
   catch(e) { await fs.promises.rm(temp,{force:true}).catch(()=>{}); throw e; }
-  return {success:true,path:target,projectRoot:root,backupPath,bytes:Buffer.byteLength(inputContent,"utf8"),message:backupPath ? "Файл обновлён. Резервная копия: "+backupPath : "Новый файл создан внутри Git-проекта."};
+  return {success:true,path:target,workspaceRoot:parentReal,backupPath,bytes:Buffer.byteLength(inputContent,"utf8"),message:backupPath ? "Файл обновлён. Резервная копия: "+backupPath : "Новый файл создан в рабочей области."};
 }
 function siteDomains(site) {
   const map={hh:["hh.ru"],avito:["avito.ru"],telegram:["telegram.org","t.me","web.telegram.org"],vk:["vk.com","vk.ru"],github:["github.com"]};
@@ -1646,7 +1687,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/status") {
       return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.13",
-        platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
+        platform: process.platform, node: process.version, access: "desktop-workspace", roots: localRoots(), workspaceRoots: searchRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
     if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots(), searchRoots: searchRoots() });
@@ -1673,15 +1714,17 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/list") {
       const target = safePath(url.searchParams.get("path") || "");
+      if (!isInsideSearchRoots(target)) return send(res, 403, { error: "Путь находится вне рабочей области Cosmos." });
       const stat = await fs.promises.stat(target);
       if (!stat.isDirectory()) return send(res, 400, { error: "Путь не является папкой." });
       const entries = await fs.promises.readdir(target, { withFileTypes: true });
-      const items = entries.slice(0, MAX_RESULTS).map(entry => {
+      const visible = entries.filter(entry => !entry.isDirectory() || !ignoredDirectory(path.join(target, entry.name)));
+      const items = visible.slice(0, MAX_RESULTS).map(entry => {
         const full = path.join(target, entry.name);
         return { name: entry.name, path: full, type: entry.isDirectory() ? "directory" : "file",
           bytes: entry.isFile() ? safeSize(full) : null };
       });
-      return send(res, 200, { path: target, items, truncated: entries.length > MAX_RESULTS });
+      return send(res, 200, { path: target, items, truncated: visible.length > MAX_RESULTS });
     }
     if (req.method === "POST" && url.pathname === "/api/open-folder") {
       const body = await readJson(req, 4000);
