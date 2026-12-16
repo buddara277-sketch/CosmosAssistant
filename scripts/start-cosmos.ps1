@@ -57,8 +57,11 @@ function Stop-ManagedNodeOnPort([int]$Port,[string]$Name,[string]$ExpectedMarker
     } catch {}
   }
   $process=Get-CimInstance Win32_Process -Filter "ProcessId = $owner" -ErrorAction SilentlyContinue
-  if(-not $managed -or -not $process -or $process.Name -ne 'node.exe' -or $process.CommandLine -notlike "*$ExpectedMarker*"){
-    Fail "Порт $Port занят неизвестным процессом PID $owner. Его не останавливаю. Закрой только старый Cosmos $Name и запусти лаунчер снова."
+  $commandLine=[string]$process.CommandLine
+  $marker=[string]$ExpectedMarker
+  $isThisCosmos=$process -and $process.Name -eq 'node.exe' -and $marker -and $commandLine.IndexOf($marker,[StringComparison]::OrdinalIgnoreCase) -ge 0
+  if(-not $isThisCosmos){
+    Fail "Порт $Port занят посторонним процессом PID $owner. Его не останавливаю. Командная строка не совпадает с точным путём Cosmos $Name."
   }
   Stop-Process -Id $owner -Force
   for($i=0;$i -lt 15 -and (Test-Port $Port);$i++){Start-Sleep -Milliseconds 500}
@@ -122,8 +125,8 @@ if(-not $mk -or $mk -match 'replace-with|your-|placeholder'){Fail "Заполн�
 if($pk -cne $mk){Fail 'GPT2GIGA_API_KEY в двух .env-файлах не совпадают. Значения не выводятся.'}
 $script:Started=@()
 # Replace only Bridge/Mastra processes recorded by this launcher; never kill an unknown process.
-Stop-ManagedNodeOnPort 47821 'bridge' 'server.js'
-Stop-ManagedNodeOnPort 8091 'mastra' 'scripts/mastra-http.mjs'
+Stop-ManagedNodeOnPort 47821 'bridge' (Join-Path $BridgeDir 'server.js')
+Stop-ManagedNodeOnPort 8091 'mastra' (Join-Path $MastraDir 'scripts/mastra-http.mjs')
 if(-not(Test-Port 47821)){Start-LocalProcess 'bridge' (Get-Command node).Source @('--use-system-ca','server.js') $BridgeDir}
 if(-not(Wait-Port 47821 'Windows Bridge')){Fail 'Bridge не запустился. См. launcher-logs\bridge.err.log.'}
 if(-not(Test-Port 8090)){Start-LocalProcess 'proxy' $pythonExe @() $ProxyDir}
