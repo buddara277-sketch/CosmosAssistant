@@ -133,3 +133,19 @@ test("VK music instructions require exact-track matching and verified player sta
   assert.match(mastra,/сопоставь результат одновременно по названию и исполнителю/i);
   assert.match(mastra,/Не используй общий control_browser_media\(play\)/);
 });
+
+test("VK playback controls in Russian are classified as safe media actions",()=>{
+  const safeLabels=[...bridge.matchAll(/const safeLabel=\/\^\(([^\n]+)\)\/i.test/g)].map(x=>x[1]);
+  assert.equal(safeLabels.length,2,"both ref-click and text-click paths must use the same safe media labels");
+  for(const labels of safeLabels) {
+    assert.match(labels,/воспроизвести/);
+    assert.match(labels,/проиграть/);
+    assert.match(labels,/пауза/);
+  }
+});
+test("image HTTP errors preserve string error messages and extract unsupported parameter names",()=>{
+  assert.match(mastra,/typeof payload\.error==="string"\?payload\.error/);
+  assert.match(mastra,/Unsupported image parameter\\s\*:\\s\*\(\[A-Za-z0-9_\]\+\)/);
+  assert.match(mastra,/requestBodyKeys:\["model","prompt","n","response_format"\]/);
+  assert.match(mastra,/старый экземпляр прокси/);
+});
