@@ -72,6 +72,8 @@ def create_document(p):
         styles = getSampleStyleSheet()
         normal = ParagraphStyle("Cosmos", parent=styles["BodyText"], fontName=face, fontSize=10, leading=14)
         heading = ParagraphStyle("CosmosTitle", parent=styles["Title"], fontName=face)
+        styles["Heading1"].fontName = face
+        styles["Heading2"].fontName = face
         story=[]
         if title: story.extend([Paragraph(title.replace("&","&amp;").replace("<","&lt;"), heading), Spacer(1, 12)])
         for line in text_lines(content):
