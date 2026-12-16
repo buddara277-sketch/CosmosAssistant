@@ -15,6 +15,29 @@ if(-not(Get-Command node -ErrorAction SilentlyContinue)){Fail 'Node.js не на
 if(-not(Get-Command npm -ErrorAction SilentlyContinue)){Fail 'npm не найден в PATH.'}
 $nv=(& node --version).Trim().TrimStart('v');if([version]$nv -lt [version]'22.12.0'){Fail 'Требуется Node.js >= 22.12.0.'}
 $pythonExe=Join-Path $Root '.venv-gpt2giga\Scripts\gpt2giga.exe';if(-not(Test-Path $pythonExe)){Fail 'Не найден .venv-gpt2giga\Scripts\gpt2giga.exe. Создай окружение и установи gpt2giga==0.3.2 по README.'}
+$pythonOffice=Join-Path $Root '.venv-gpt2giga\Scripts\python.exe'
+$officeRequirements=Join-Path $BridgeDir 'requirements-office.txt'
+if(-not(Test-Path $pythonOffice)){Fail 'Не найден Python в .venv-gpt2giga.'}
+if(-not(Test-Path $officeRequirements)){Fail 'Не найден windows-bridge\requirements-office.txt.'}
+# Check/install openpyxl in the existing Cosmos Python environment.
+$savedErrorActionPreference=$ErrorActionPreference
+$hasNativePreference=Test-Path variable:PSNativeCommandUseErrorActionPreference
+if($hasNativePreference){$savedNativePreference=$PSNativeCommandUseErrorActionPreference;$PSNativeCommandUseErrorActionPreference=$false}
+try{
+  $ErrorActionPreference='Continue'
+  & $pythonOffice -c 'import openpyxl' 2>&1 | Out-Null
+  $officeProbeCode=$LASTEXITCODE
+  if($officeProbeCode -ne 0){
+    Write-Host 'Устанавливаю поддержку Excel (openpyxl) в окружение Cosmos...' -ForegroundColor Yellow
+    & $pythonOffice -m pip install --disable-pip-version-check -r $officeRequirements
+    if($LASTEXITCODE -ne 0){Fail 'Не удалось установить openpyxl. Проверь доступ к PyPI и повтори запуск.'}
+    & $pythonOffice -c 'import openpyxl' 2>&1 | Out-Null
+    if($LASTEXITCODE -ne 0){Fail 'openpyxl не прошёл проверку импорта после установки.'}
+  }
+}finally{
+  $ErrorActionPreference=$savedErrorActionPreference
+  if($hasNativePreference){$PSNativeCommandUseErrorActionPreference=$savedNativePreference}
+}
 if(-not(Test-Path (Join-Path $MastraDir 'node_modules\@mastra\core'))){Fail 'Нет зависимостей Mastra. Сначала выполни supply-chain preflight и npm install --ignore-scripts в cosmos-mastra-bridge-integration.'}
 $ProxyEnv=Join-Path $ProxyDir '.env';$MastraEnv=Join-Path $MastraDir '.env'
 foreach($pair in @(@($ProxyEnv,(Join-Path $ProxyDir '.env.example')),@($MastraEnv,(Join-Path $MastraDir '.env.example')))){if(-not(Test-Path $pair[0])){Copy-Item $pair[1] $pair[0];Write-Host "Создан шаблон $($pair[0])" -ForegroundColor Yellow}}
