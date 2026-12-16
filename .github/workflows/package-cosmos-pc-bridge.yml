@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/full-desktop-workspace-access-0.7.13
+      - feat/attachments-and-image-workflow-0.7.14
 
 permissions:
   contents: read
