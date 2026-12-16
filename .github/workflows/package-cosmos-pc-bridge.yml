@@ -15,6 +15,11 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+      - name: Verify JavaScript syntax
+        run: |
+          node --check windows-bridge/server.js
+          node --check cosmos-mastra-bridge-integration/scripts/mastra-http.mjs
+          node --input-type=commonjs -e 'const fs=require("node:fs");const h=fs.readFileSync("windows-bridge/index.html","utf8");const blocks=[...h.matchAll(/<script[^>]*>([\\s\\S]*?)<\\/script>/gi)];if(!blocks.length)throw Error("No inline scripts found");for(const [i,b] of blocks.entries())new Function(b[1]);console.log("Inline scripts syntax OK:",blocks.length);'
       - name: Build flat installation archive
         run: git archive --format=zip --output=cosmos-pc-bridge.zip HEAD
       - name: Upload archive
