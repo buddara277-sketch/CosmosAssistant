@@ -49,17 +49,10 @@ function Stop-ManagedNodeOnPort([int]$Port,[string]$Name,[string]$ExpectedMarker
   if(-not(Test-Port $Port)){return}
   $owner=Get-PortOwnerPid $Port
   if(-not $owner){Fail "Порт $Port занят, но PID процесса определить не удалось. Не останавливаю неизвестный процесс."}
-  $managed=$false
-  if(Test-Path -LiteralPath $ProcessFile){
-    try {
-      $records=@(Get-Content -Raw -LiteralPath $ProcessFile | ConvertFrom-Json)
-      $managed=@($records | Where-Object { $_.name -eq $Name -and [int]$_.pid -eq $owner }).Count -gt 0
-    } catch {}
-  }
   $process=Get-CimInstance Win32_Process -Filter "ProcessId = $owner" -ErrorAction SilentlyContinue
   $commandLine=[string]$process.CommandLine
   $marker=[string]$ExpectedMarker
-  $isThisCosmos=$process -and $process.Name -eq 'node.exe' -and $marker -and $commandLine.IndexOf($marker,[StringComparison]::OrdinalIgnoreCase) -ge 0
+  $isThisCosmos=$process -and $process.Name -eq 'node.exe' -and $marker -and $commandLine.IndexOf($marker,[System.StringComparison]::OrdinalIgnoreCase) -ge 0
   if(-not $isThisCosmos){
     Fail "Порт $Port занят посторонним процессом PID $owner. Его не останавливаю. Командная строка не совпадает с точным путём Cosmos $Name."
   }
@@ -124,7 +117,7 @@ if(-not $gc -or $gc -match 'replace-with|your-|placeholder'){Fail "Заполн�
 if(-not $mk -or $mk -match 'replace-with|your-|placeholder'){Fail "Заполни GPT2GIGA_API_KEY в $MastraEnv."}
 if($pk -cne $mk){Fail 'GPT2GIGA_API_KEY в двух .env-файлах не совпадают. Значения не выводятся.'}
 $script:Started=@()
-# Replace only Bridge/Mastra processes recorded by this launcher; never kill an unknown process.
+# Stop a listener only when its Node command line contains the exact absolute path of this Cosmos service.
 Stop-ManagedNodeOnPort 47821 'bridge' (Join-Path $BridgeDir 'server.js')
 Stop-ManagedNodeOnPort 8091 'mastra' (Join-Path $MastraDir 'scripts/mastra-http.mjs')
 if(-not(Test-Port 47821)){Start-LocalProcess 'bridge' (Get-Command node).Source @('--use-system-ca','server.js') $BridgeDir}
