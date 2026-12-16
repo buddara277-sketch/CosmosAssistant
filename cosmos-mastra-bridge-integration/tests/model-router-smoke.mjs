@@ -24,6 +24,8 @@ const proxy = createServer(async (req, res) => {
   let raw = "";
   for await (const chunk of req) raw += chunk;
   if (req.url === "/v1/models" && req.method === "GET") return json(req, res, { data: [{ id: "GigaChat-3-Ultra" }] });
+  if (req.url === "/v1/files" && req.method === "POST") return json(req, res, { id: "smoke-resume-file" });
+  if (req.url === "/v1/files/smoke-resume-file/delete" && req.method === "POST") return json(req, res, { deleted: true });
   if (req.url === "/v1/chat/completions" && req.method === "POST") {
     const body = JSON.parse(raw);
     proxyRequests.push(body);
@@ -32,7 +34,7 @@ const proxy = createServer(async (req, res) => {
       object: "chat.completion",
       created: 1,
       model: body.model,
-      choices: [{ index: 0, message: { role: "assistant", content: "runtime-smoke-ok" }, finish_reason: "stop" }],
+      choices: [{ index: 0, message: { role: "assistant", content: body.messages.some(message => Array.isArray(message.attachments)) ? "resume-extracted-context" : body.messages.some(message => typeof message.content === "string" && message.content.includes("resume-extracted-context")) ? "attachment-agent-smoke-ok" : "runtime-smoke-ok" }, finish_reason: "stop" }],
       usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
     });
   }
@@ -94,7 +96,24 @@ try {
   assert.match(result.text, /runtime-smoke-ok/);
   assert.equal(proxyRequests.length, 1, "Expected exactly one Chat Completions request");
   assert.equal(proxyRequests[0].model, "GigaChat-3-Ultra", "Mastra must strip the custom/ router prefix before proxying");
-  console.log("Mastra runtime smoke OK: startup, LibSQL storage, custom model resolver, Chat Completions request, and /api/chat response.");
+  const pdfData = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF").toString("base64");
+  const attachmentResponse = await fetch(api + "/api/chat", {
+    method: "POST",
+    headers: { authorization: "Bearer smoke-bridge-token", "content-type": "application/json" },
+    body: JSON.stringify({
+      conversationId: "attachment-smoke-test",
+      message: "Используй приложенное резюме и найди подходящие вакансии.",
+      attachments: [{ kind: "document", name: "resume.pdf", dataUrl: "data:application/pdf;base64," + pdfData }],
+    }),
+  });
+  const attachmentResult = await attachmentResponse.json();
+  assert.equal(attachmentResponse.status, 200, JSON.stringify(attachmentResult));
+  assert.equal(attachmentResult.status, "complete", JSON.stringify(attachmentResult));
+  assert.match(attachmentResult.text, /attachment-agent-smoke-ok/);
+  assert.equal(proxyRequests.length, 3, "PDF processing must call GigaChat once for extraction and Mastra once for the actual task");
+  assert.ok(proxyRequests[1].messages.some(message => Array.isArray(message.attachments) && message.attachments.includes("smoke-resume-file")), "PDF must be attached to the extraction request");
+  assert.ok(proxyRequests[2].messages.some(message => typeof message.content === "string" && message.content.includes("resume-extracted-context")), "Extracted PDF context must be forwarded into the Mastra agent request");
+  console.log("Mastra runtime + PDF attachment smoke OK: startup, LibSQL storage, custom model resolver, Chat Completions request, and /api/chat response.");
 } finally {
   if (child && child.exitCode === null) {
     child.kill("SIGTERM");
