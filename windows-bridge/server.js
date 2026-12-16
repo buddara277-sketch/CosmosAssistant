@@ -212,7 +212,7 @@ function canonicalPathForContainment(target) {
   }
 }
 
-const CRITICAL_ACTION_PATTERN = /(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\\b)/i;
+const CRITICAL_ACTION_PATTERN = /(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\b)/i;
 
 const IGNORED_WORKSPACE_DIRECTORIES = new Set([
   "$recycle.bin", "system volume information", "windows", "program files",
@@ -868,7 +868,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2)),top=document.elementFromPoint(x,y);
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
-    const criticalAction=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\\b)/i.test(label)||/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\\b)/i.test(el.href||"");
+    const criticalAction=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\b)/i.test(label)||/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\b)/i.test(el.href||"");
     if(criticalAction&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     el.click();return {ok:true,message:"Нажат элемент по свежему ref: "+label.slice(0,160)};
   };
@@ -915,7 +915,7 @@ async function pressBrowserKey(site,key,confirmed){
   const keys={"Enter":{key:"Enter",code:"Enter",keyCode:13},"Tab":{key:"Tab",code:"Tab",keyCode:9},"Escape":{key:"Escape",code:"Escape",keyCode:27},"ArrowUp":{key:"ArrowUp",code:"ArrowUp",keyCode:38},"ArrowDown":{key:"ArrowDown",code:"ArrowDown",keyCode:40},"ArrowLeft":{key:"ArrowLeft",code:"ArrowLeft",keyCode:37},"ArrowRight":{key:"ArrowRight",code:"ArrowRight",keyCode:39},"Space":{key:" ",code:"Space",keyCode:32},"Ctrl+A":{key:"a",code:"KeyA",keyCode:65,modifiers:2}};
   const spec=keys[value];if(!spec)throw new Error("Клавиша не разрешена. Используй Enter, Tab, Escape, стрелки, Space или Ctrl+A.");
   if(value==="Enter"&&confirmed!==true){
-    const criticalSubmit=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return false;const re=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\\b)/i;const visible=x=>{const r=x.getBoundingClientRect(),s=getComputedStyle(x);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'};const form=el.form||(el.closest&&el.closest('form'));const scope=form||el.closest('[role=group],[class*=composer],[class*=message],[class*=editor]')||el.parentElement?.parentElement;const buttons=scope?[...scope.querySelectorAll('button,input[type=submit],[role=button]')].filter(visible):[];const labels=buttons.map(x=>[x.innerText,x.getAttribute('aria-label'),x.title,x.value].filter(Boolean).join(' ')).join(' ');const field=[el.getAttribute('aria-label'),el.getAttribute('placeholder'),el.getAttribute('name'),el.className].filter(Boolean).join(' ');return re.test(labels)||re.test(field);})()");
+    const criticalSubmit=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return false;const re=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\b)/i;const visible=x=>{const r=x.getBoundingClientRect(),s=getComputedStyle(x);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'};const form=el.form||(el.closest&&el.closest('form'));const scope=form||el.closest('[role=group],[class*=composer],[class*=message],[class*=editor]')||el.parentElement?.parentElement;const buttons=scope?[...scope.querySelectorAll('button,input[type=submit],[role=button]')].filter(visible):[];const labels=buttons.map(x=>[x.innerText,x.getAttribute('aria-label'),x.title,x.value].filter(Boolean).join(' ')).join(' ');const field=[el.getAttribute('aria-label'),el.getAttribute('placeholder'),el.getAttribute('name'),el.className].filter(Boolean).join(' ');return re.test(labels)||re.test(field);})()");
     if(criticalSubmit)throw requireConfirmationError("Enter выполнит отправку, публикацию или другое критичное действие. Требуется отдельное подтверждение.");
   }  await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyUp"},spec));
@@ -1097,7 +1097,7 @@ async function clickBrowserElement(site,text,confirmed) {
     if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"После повторной проверки найдено несколько элементов; нажатие отменено."};
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
-    const criticalAction=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\\b)/i.test(txt)||/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\\b)/i.test(expectedHref||"");
+    const criticalAction=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\b)/i.test(txt)||/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|\b(?:send|publish|post|delete|remove|buy|purchase|pay|checkout|order)\b)/i.test(expectedHref||"");
     if(criticalAction&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&expectedHref)el.target="_self";
     el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180),href:expectedHref||null};
