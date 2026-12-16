@@ -11,34 +11,41 @@ $items = @(Get-Content -Raw -LiteralPath $File | ConvertFrom-Json)
 
 foreach ($serviceName in @('mastra', 'proxy', 'bridge')) {
     foreach ($item in @($items | Where-Object { $_.name -eq $serviceName })) {
-        $proc = Get-Process -Id ([int]$item.pid) -ErrorAction SilentlyContinue
+        $pidValue = [int]$item.pid
+        $proc = Get-Process -Id $pidValue -ErrorAction SilentlyContinue
         if (-not $proc) {
             Write-Host "$($item.name): already stopped"
             continue
         }
 
         try {
-            $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId = $($item.pid)" -ErrorAction Stop).CommandLine
+            $wmi = Get-CimInstance Win32_Process -Filter "ProcessId = $pidValue" -ErrorAction Stop
+            $cmd = [string]$wmi.CommandLine
             $expected = switch ($item.name) {
-                'bridge' { 'server.js' }
-                'proxy'  { 'gpt2giga.exe' }
-                'mastra' { 'mastra-http.mjs' }
-                default  { '' }
+                'bridge' { 'server\.js' }
+                'proxy'  { 'gpt2giga' }
+                'mastra' { 'mastra-http\.mjs' }
+                default  { '(?!)' }
             }
 
-            if ($expected -and $cmd -like "*$expected*") {
-                Stop-Process -Id ([int]$item.pid) -Force
-                Write-Host "$($item.name): stopped"
+            # Require both the service-specific command and this exact installation
+            # path. This avoids killing an unrelated process after PID reuse.
+            $sameInstallation = $cmd.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            $sameService = $cmd -match $expected
+
+            if ($sameInstallation -and $sameService) {
+                Stop-Process -Id $pidValue -Force
+                Write-Host "$($item.name): stopped (PID $pidValue)"
             }
             else {
-                Write-Host "$($item.name): PID belongs to another process; skipped"
+                Write-Host "$($item.name): identity did not match this installation; skipped" -ForegroundColor Yellow
             }
         }
         catch {
-            Write-Host "$($item.name): could not verify or stop process: $($_.Exception.Message)"
+            Write-Host "$($item.name): could not verify or stop process: $($_.Exception.Message)" -ForegroundColor Yellow
         }
     }
 }
 
 Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue
-Write-Host 'Done. Unrelated processes were not touched.'
+Write-Host 'Done. Only verified Cosmos processes were stopped.'
