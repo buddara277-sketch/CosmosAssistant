@@ -120,9 +120,9 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
     else throw Object.assign(Error("Формат изображения GigaChat не распознан."),{code:"GIGACHAT_IMAGE_FORMAT"});
     if(requestedFormat==="png"&&extension!=="png")throw Object.assign(Error("Провайдер вернул "+extension+", хотя был запрошен PNG."),{code:"GIGACHAT_IMAGE_FORMAT_MISMATCH"});
     if(requestedFormat==="jpg"&&extension!=="jpg")throw Object.assign(Error("Провайдер не вернул JPG по умолчанию (получен "+extension+"). Файл не будет ошибочно переименован."),{code:"GIGACHAT_IMAGE_FORMAT_MISMATCH"});
+    if(savePath&&!path.isAbsolute(savePath))throw Object.assign(Error("Папка назначения должна быть абсолютным путём Windows."),{code:"IMAGE_SAVE_PATH_INVALID"});
     const defaultDownloads=path.join(process.env.USERPROFILE||os.homedir(),"Downloads");
     const dir=savePath?path.resolve(savePath):defaultDownloads;
-    if(savePath&&!path.isAbsolute(savePath))throw Object.assign(Error("Папка назначения должна быть абсолютным путём Windows."),{code:"IMAGE_SAVE_PATH_INVALID"});
     await mkdir(dir,{recursive:true});
     const fileName="gigachat-"+randomUUID()+"."+extension,filePath=path.join(dir,fileName);
     await writeFile(filePath,bytes,{flag:"wx"});
