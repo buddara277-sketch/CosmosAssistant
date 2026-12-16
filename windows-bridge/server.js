@@ -29,7 +29,7 @@ const MAX_READ_BYTES = 1024 * 1024;
 const MAX_WRITE_BYTES = 256 * 1024;
 const EDITABLE_EXTENSIONS = new Set([".js", ".cjs", ".mjs", ".json", ".html", ".htm", ".css", ".md", ".txt", ".bat", ".ps1", ".yml", ".yaml"]);
 const MAX_RESULTS = 200;
-const MAX_TOOL_ROUNDS = 20;
+const MAX_TOOL_ROUNDS = 60;
 const MAX_TOOL_TEXT = 12000;
 const MODEL_PROVIDERS = {
   openrouter: { baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter" },
@@ -529,7 +529,7 @@ async function assertPublicBrowserUrl(input) {
   return parsed.href;
 }
 
-async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = null, timeoutMs = 15000) {
+async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = null, timeoutMs = 45000) {
   const expected = new URL(expectedUrl);
   const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
   const deadline = Date.now() + timeoutMs;
@@ -548,7 +548,7 @@ async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = nul
         const state = await edgeEvaluate(target, "({url:location.href,title:document.title,readyState:document.readyState})");
         const actual = new URL(state && state.url || target.url);
         const actualHost = actual.hostname.toLowerCase().replace(/^www\./, "");
-        const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
+        const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost) || ((expectedHost === "vk.com" || expectedHost === "vk.ru") && (actualHost === "vk.com" || actualHost === "vk.ru"));
         if (sameHost && ["interactive", "complete"].includes(state.readyState) && (actual.href === expected.href || actual.href !== String(previousUrl || ""))) {
           activeBrowserTargetId = targetId;
           return { id: targetId, url: actual.href, title: String(state.title || ""), readyState: state.readyState };
@@ -566,7 +566,7 @@ async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = nul
   throw error;
 }
 
-async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 20000) {
+async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 45000) {
   const expected = new URL(expectedUrl);
   const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
   const deadline = Date.now() + timeoutMs;
@@ -845,6 +845,15 @@ async function getBrowserSnapshot(site) {
     message:"Создан свежий каталог интерактивных элементов. Ref действуют только для этого снапшота."
   };
 }
+async function attachFreshSnapshot(site,error){
+  if(!["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED"].includes(error.code))return error;
+  try{
+    const fresh=await getBrowserSnapshot(site||"current");
+    error.details={...(error.details||{}),refreshedSnapshot:{snapshotId:fresh.snapshotId,url:fresh.url,elements:fresh.elements.slice(0,60),totalElements:fresh.elements.length,truncated:fresh.elements.length>60}};
+    error.message=String(error.message||error.code)+" Создан свежий снапшот; используй новый snapshotId и актуальные ref.";
+  }catch(refreshError){error.details={...(error.details||{}),snapshotRefreshError:String(refreshError.message||refreshError)};}
+  return error;
+}
 function getSnapshotEntry(snapshotId,ref,target){
   const requestedId=String(snapshotId||""),requestedRef=String(ref||""),snap=browserSnapshots.get(requestedId);
   const base={snapshotId:requestedId||null,ref:requestedRef||null,targetId:target&&target.id||null,targetUrl:target&&target.url||null,storedSnapshotCount:browserSnapshots.size};
@@ -864,7 +873,10 @@ function getSnapshotEntry(snapshotId,ref,target){
   return item;
 }
 async function clickBrowserRef(site,snapshotId,ref,confirmed){
-  const target=await activeSiteTarget(site||"current"),entry=getSnapshotEntry(snapshotId,ref,target);
+  const target=await activeSiteTarget(site||"current");
+  let entry;
+  try{entry=getSnapshotEntry(snapshotId,ref,target);}
+  catch(error){await attachFreshSnapshot(site,error);throw error;}
   const action=function(selector,signature,approved){
     const el=document.querySelector(selector);
     if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
@@ -887,13 +899,18 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     const error=new Error(message);
     error.code=result&&result.code||(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
     error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};
+    await attachFreshSnapshot(site,error);
     throw error;
   }
   browserSnapshots.delete(snapshotId);
   return result;
 }
 async function typeBrowserRef(site,snapshotId,ref,value){
-  const target=await activeSiteTarget(site||"current"),entry=getSnapshotEntry(snapshotId,ref,target),content=String(value==null?"":value);
+  const target=await activeSiteTarget(site||"current");
+  let entry;
+  try{entry=getSnapshotEntry(snapshotId,ref,target);}
+  catch(error){await attachFreshSnapshot(site,error);throw error;}
+  const content=String(value==null?"":value);
   if(content.length>12000)throw new Error("Текст превышает 12000 символов.");
   const action=function(selector,signature,text){
     const el=document.querySelector(selector);if(!el)return {ok:false,error:"STALE_REF: поле исчезло."};
@@ -914,6 +931,7 @@ async function typeBrowserRef(site,snapshotId,ref,value){
     const error=new Error(message);
     error.code=(/STALE_REF/.exec(message)||[])[0]||"REF_ACTION_ERROR";
     error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};
+    await attachFreshSnapshot(site,error);
     throw error;
   }
   browserSnapshots.delete(snapshotId);
@@ -1054,11 +1072,16 @@ async function clickBrowserElement(site,text,confirmed) {
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const allElements=[...document.querySelectorAll("*")];
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
-    const ranked=nodes.map(el=>{
+    let ranked=nodes.map(el=>{
       const names=[el.innerText,el.textContent,el.getAttribute("aria-label"),el.getAttribute("title"),el.getAttribute("alt"),el.value].filter(Boolean).map(norm);
       const exact=names.some(v=>v===norm(wanted)),partial=names.some(v=>v.includes(norm(wanted)));
       return {el,score:exact?100:partial?60:0,names};
     }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
+    if(!ranked.length){
+      const needle=norm(wanted);
+      const matches=allElements.filter(visible).map(el=>({el,text:norm(el.innerText||el.textContent||"")})).filter(item=>item.text&&(item.text===needle||item.text.includes(needle))&&!Array.from(item.el.children).some(child=>norm(child.innerText||child.textContent||"")===item.text));
+      ranked=matches.map(item=>({el:item.el,score:item.text===needle?100:60,names:[item.text],textFallback:true})).sort((a,b)=>b.score-a.score);
+    }
     const describe=(item,index,full)=>{
       const el=item.el,r=el.getBoundingClientRect(),s=getComputedStyle(el),parent=el.parentElement;
       let checkVisibility=null;
@@ -1097,11 +1120,16 @@ async function clickBrowserElement(site,text,confirmed) {
     const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
-    const ranked=nodes.map(el=>{
+    let ranked=nodes.map(el=>{
       const names=[el.innerText,el.textContent,el.getAttribute("aria-label"),el.getAttribute("title"),el.getAttribute("alt"),el.value].filter(Boolean).map(norm);
       const exact=names.some(v=>v===norm(wanted)),partial=names.some(v=>v.includes(norm(wanted)));
       return {el,score:exact?100:partial?60:0};
     }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
+    if(!ranked.length){
+      const needle=norm(wanted),all=[...document.querySelectorAll("*")];
+      const matches=all.filter(visible).map(el=>({el,text:norm(el.innerText||el.textContent||"")})).filter(item=>item.text&&(item.text===needle||item.text.includes(needle))&&!Array.from(item.el.children).some(child=>norm(child.innerText||child.textContent||"")===item.text));
+      ranked=matches.map(item=>({el:item.el,score:item.text===needle?100:60})).sort((a,b)=>b.score-a.score);
+    }
     if(!ranked.length)return {ok:false,error:"Элемент исчез до нажатия; обнови страницу и повтори."};
     if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"После повторной проверки найдено несколько элементов; нажатие отменено."};
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
@@ -1193,19 +1221,40 @@ async function setBrowserControl(site,field,value,confirmed){
 async function controlBrowserMedia(site,mode) {
   if(!["play","pause","toggle"].includes(mode))throw new Error("Разрешены только play, pause и toggle.");
   const target=await activeSiteTarget(site);
-  const action=function(mode) {
+  const action=async function(mode) {
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
-    const videos=[...document.querySelectorAll("video")].filter(visible),audios=[...document.querySelectorAll("audio")].filter(el=>Boolean(el.currentSrc||el.src||el.readyState>0));const list=[...audios,...videos].sort((a,b)=>{const score=el=>(el.readyState>=2?100:0)+(el.currentSrc||el.src?20:0)+(el.paused?0:10)+(el.getBoundingClientRect().width*el.getBoundingClientRect().height>0?5:0);return score(b)-score(a);});
-    if(!list.length)return {ok:false,error:"На вкладке не найден видимый audio/video элемент."};
-    const el=list[0],play=mode==="play"||(mode==="toggle"&&el.paused);
-    if(play)return Promise.resolve(el.play()).then(()=>({ok:true,message:"Воспроизведение запущено."}),e=>({ok:false,error:"Браузер не разрешил запуск: "+(e&&e.message?e.message:"ошибка")}));
-    el.pause();return {ok:true,message:"Воспроизведение остановлено."};
+    const media=[...document.querySelectorAll("audio,video")].filter(el=>!el.ended);
+    const active=media.find(el=>!el.paused);
+    if(mode==="pause"||(mode==="toggle"&&active)){
+      if(!media.length)return {ok:false,error:"На вкладке не найден media-элемент для паузы."};
+      media.forEach(el=>{try{el.pause()}catch{}});
+      await new Promise(resolve=>setTimeout(resolve,250));
+      const stillPlaying=media.some(el=>!el.paused);
+      return stillPlaying?{ok:false,error:"Команда паузы отправлена, но воспроизведение продолжается."}:{ok:true,verified:true,paused:true,message:"Воспроизведение остановлено и состояние проверено."};
+    }
+    const playable=media.filter(el=>el.readyState>=1||el.currentSrc||el.src);
+    if(playable.length){
+      const targetMedia=playable.sort((a,b)=>Number(b.readyState>=2)-Number(a.readyState>=2))[0];
+      try{await targetMedia.play()}catch(error){return {ok:false,error:"Браузер не разрешил запуск media-элемента: "+(error&&error.message||"ошибка")};}
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      if(!targetMedia.paused&&!targetMedia.ended)return {ok:true,verified:true,paused:false,currentTime:Number(targetMedia.currentTime||0),duration:Number(targetMedia.duration||0),sourceHost:(()=>{try{return new URL(targetMedia.currentSrc||targetMedia.src).hostname}catch{return ""}})(),message:"Воспроизведение запущено и подтверждено состоянием media-элемента."};
+    }
+    const labels=el=>[el.innerText,el.textContent,el.getAttribute("aria-label"),el.getAttribute("title"),el.getAttribute("data-testid"),el.className].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
+    const buttons=[...document.querySelectorAll("button,[role='button'],a,[data-testid]")].filter(visible).filter(el=>/(play|воспроизвести|слушать|запустить|pause|пауза)/i.test(labels(el)));
+    if(buttons.length===1){
+      buttons[0].click();
+      await new Promise(resolve=>setTimeout(resolve,1500));
+      const now=[...document.querySelectorAll("audio,video")].filter(el=>!el.paused&&!el.ended);
+      if(now.length)return {ok:true,verified:true,paused:false,currentTime:Number(now[0].currentTime||0),message:"Кнопка плеера нажата; воспроизведение подтверждено."};
+      return {ok:false,error:"Кнопка плеера нажата, но фактическое воспроизведение не подтверждено."};
+    }
+    if(buttons.length>1)return {ok:false,error:"Найдено несколько возможных кнопок плеера.",candidates:buttons.slice(0,8).map(el=>({text:labels(el).slice(0,140),tag:el.tagName.toLowerCase(),className:String(el.className||"").slice(0,120)}))};
+    return {ok:false,error:"На вкладке не найден audio/video элемент или однозначная кнопка воспроизведения."};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(mode)+")");
-  if(!result||!result.ok)throw new Error(result&&result.error?result.error:"Не удалось управлять воспроизведением.");
+  if(!result||!result.ok){const error=new Error(result&&result.error?result.error:"Не удалось управлять воспроизведением.");if(result?.candidates)error.details={targetId:target.id,targetUrl:target.url,candidates:result.candidates};throw error;}
   return result;
 }
-
 
 
 function decodeHtml(value) {
@@ -1801,7 +1850,7 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: "Маршрут не найден." });
   } catch (error) {
-    return send(res, 400, { error: error.message || "Ошибка операции.", code: error.code || "REQUEST_ERROR" });
+    return send(res, 400, { error: error.message || "Ошибка операции.", code: error.code || "REQUEST_ERROR", ...(error.details ? { details: error.details } : {}) });
   }
 });
 

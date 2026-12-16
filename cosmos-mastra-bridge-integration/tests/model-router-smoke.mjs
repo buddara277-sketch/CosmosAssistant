@@ -82,7 +82,7 @@ try {
     await delay(250);
   }
   assert.ok(health, `Mastra HTTP API did not become ready.\n${stdout}\n${stderr}`);
-  assert.equal(health.mastra?.version, "0.1.3");
+  assert.equal(health.mastra?.version, "0.1.5");
   const response = await fetch(api + "/api/chat", {
     method: "POST",
     headers: { authorization: "Bearer smoke-bridge-token", "content-type": "application/json" },

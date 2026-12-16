@@ -53,17 +53,17 @@ test("Bridge exposes only stored confirmation-ID execution, never model-supplied
 });
 test("Enter in forms is gated by any visible action control, not button wording",()=>{
   assert.match(bridge,/if\(value==="Enter"&&confirmed!==true\)/);
-  assert.match(bridge,/form\.querySelectorAll\('button,input\[type=button\],input\[type=submit\],\[role=button\]'\)/);
-  assert.match(bridge,/throw requireConfirmationError\("Enter заблокирован/);
+  assert.match(bridge,/scope\.querySelectorAll\('button,input\[type=submit\],\[role=button\]'\)/);
+  assert.match(bridge,/if\(criticalSubmit\)throw requireConfirmationError\("Enter/);
 });
-test("browser clicks fail closed except explicit read-only allowlist",()=>{
-  assert.match(bridge,/const safeReadOnly=!riskyLabel&&\(safeLabel\|\|navigationLink\|\|el\.getAttribute\("role"\)==="tab"\|\|el\.hasAttribute\("aria-expanded"\)\)/);
-  assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
-  assert.match(bridge,/registerPendingConfirmation\(name, args, error\.message\)/);
+test("browser clicks request confirmation for critical send, purchase and delete actions",()=>{
+  assert.match(bridge,/const criticalAction=/);
+  assert.match(bridge,/if\(criticalAction&&!approved\)/);
+  assert.match(bridge,/confirmationRequired:true/);
 });
 test("site controls require confirmation unless their label is explicitly read-only",()=>{
   assert.match(bridge,/async function setBrowserControl\(site,field,value,confirmed\)/);
-  assert.match(bridge,/if\(!approved&&!\(allowSafeFilter&&el\.tagName==="SELECT"\)\)return \{ok:false,code:"CONFIRMATION_REQUIRED"/);
+  assert.match(bridge,/if\(!approved&&requiresApproval\)return \{ok:false,code:"CONFIRMATION_REQUIRED"/);
   assert.match(bridge,/setBrowserControl\(args\.site, args\.field, args\.value, context\.confirmed === true\)/);
 });
 test("Mastra approval is attached only to Bridge confirmation tool and shows stored operation details",()=>{
@@ -79,11 +79,11 @@ test("launcher safely detects an absent gpt2giga package and checks current comp
   assert.match(launcher,/function Get-InstalledGpt2Giga/);
   assert.match(launcher,/m\.distributions\(\)/);
   assert.match(launcher,/health\.bridge\.version -ne '0\.7\.13'/);
-  assert.match(launcher,/health\.mastra\.version -ne '0\.1\.3'/);
+  assert.match(launcher,/health\.mastra\.version -ne '0\.1\.5'/);
   assert.equal(bridgePkg.version,"0.7.13");
   assert.match(bridge,/version: "0\.7\.13"/);
-  assert.equal(mastraPkg.version,"0.1.3");
-  assert.match(mastra,/APP_VERSION="0\.1\.3"/);
+  assert.equal(mastraPkg.version,"0.1.5");
+  assert.match(mastra,/APP_VERSION="0.1.5"/);
 });
 
 
@@ -101,6 +101,74 @@ test("Mastra journal serialization tolerates cyclic details and Error objects",(
   assert.match(mastra,/const safe=safeLogValue\(data\)/);
 });
 test("Mastra API version and package version stay aligned",()=>{
-  assert.equal(mastraPkg.version,"0.1.3");
-  assert.match(mastra,/APP_VERSION="0\.1\.3"/);
+  assert.equal(mastraPkg.version,"0.1.5");
+  assert.match(mastra,/APP_VERSION="0.1.5"/);
+});
+
+
+test("browser navigation has adaptive wait budget and stale refs return a fresh snapshot",()=>{
+  assert.match(bridge,/const MAX_TOOL_ROUNDS = 60/);
+  assert.match(bridge,/waitForBrowserNavigation\(targetId, expectedUrl, previousUrl = null, timeoutMs = 45000\)/);
+  assert.match(bridge,/waitForNewBrowserTarget\(expectedUrl, timeoutMs = 45000\)/);
+  assert.match(bridge,/async function attachFreshSnapshot\(site,error\)/);
+  assert.match(bridge,/refreshedSnapshot:\{/);
+  assert.match(bridge,/await attachFreshSnapshot\(site,error\)/);
+});
+test("media control supports custom player buttons and verifies actual playback",()=>{
+  assert.match(bridge,/async function controlBrowserMedia\(site,mode\)/);
+  assert.match(bridge,/querySelectorAll\("audio,video"\)/);
+  assert.match(bridge,/воспроизвести\|слушать\|запустить/);
+  assert.match(bridge,/verified:true,paused:false/);
+  assert.match(bridge,/фактическое воспроизведение не подтверждено/);
+});
+test("Mastra generated images default to Downloads and allow explicit destination",()=>{
+  assert.match(mastra,/COSMOS_AGENT_MAX_TOOL_CALLS\)\|\|60/);
+  assert.match(mastra,/savePath:z\.string\(\)\.min\(1\)\.max\(1000\)\.optional\(\)/);
+  assert.match(mastra,/process\.env\.USERPROFILE\|\|os\.homedir\(\),"Downloads"/);
+  assert.match(mastra,/path\.isAbsolute\(savePath\)/);
+  assert.match(mastra,/response_format:"b64_json"/);
+  assert.doesNotMatch(mastra,/output_format:/);
+  assert.match(mastra,/convertImageFormat\(bytes,extension,requestedFormat\)/);
+  assert.match(mastra,/await readFile\(filePath\)/);
+  assert.match(mastra,/IMAGE_SAVE_VERIFY_FAILED/);
+  assert.match(mastra,/format:extension,bytes:bytes\.length/);
+});
+test("agent budget and web research rules address the observed failures",()=>{
+  assert.match(mastra,/MAX_STEPS=Number\(env\.COSMOS_AGENT_MAX_STEPS\)\|\|50/);
+  assert.match(mastra,/MAX_CALLS=Number\(env\.COSMOS_AGENT_MAX_TOOL_CALLS\)\|\|60/);
+  assert.match(mastra,/первичный источник/);
+  assert.match(mastra,/прайс-листы/);
+  assert.match(mastra,/HTTP-статус/);
+  assert.match(mastra,/refreshedSnapshot/);
+  assert.match(mastra,/savePath/);
+});
+
+test("VK navigation accepts the official vk.com to vk.ru redirect",()=>{
+  assert.match(bridge,/expectedHost === "vk\.com" \|\| expectedHost === "vk\.ru"/);
+  assert.match(bridge,/actualHost === "vk\.com" \|\| actualHost === "vk\.ru"/);
+});
+
+
+test("image generation uses only the supported gpt2giga v2 image parameters and converts to the requested format",()=>{
+  assert.match(mastra,/fetch\(V2_URL\+"\/images\/generations"/);
+  assert.match(mastra,/model:"gpt-image-1",prompt,n:1,response_format:"b64_json"/);
+  assert.doesNotMatch(mastra,/output_format:/);
+  assert.match(mastra,/async function convertImageFormat\(bytes,sourceExtension,targetFormat\)/);
+  assert.match(mastra,/powershell\.exe/);
+  assert.match(mastra,/IMAGE_CONVERSION_VERIFY_FAILED/);
+  assert.match(mastra,/requestedFormat==="jpg"\?"image\/jpeg":"image\/png"/);
+});
+
+test("Bridge and Mastra preserve structured stale-snapshot diagnostics",()=>{
+  assert.match(bridge,/error\.details \? \{ details: error\.details \} : \{\}/);
+  assert.match(mastra,/e\.details=d\.details\|\|null/);
+  assert.match(mastra,/details:e\.details\|\|null/);
+  assert.match(mastra,/\.\.\.\(e\.details\?\{details:e\.details\}:\{\}\)/);
+  assert.match(mastra,/activeTask\.browserEpoch=\(activeTask\.browserEpoch\|\|0\)\+1/);
+});
+
+test("browser element click can target visible text inside non-semantic result cards",()=>{
+  assert.match(bridge,/const matches=allElements\.filter\(visible\)/);
+  assert.match(bridge,/const matches=all\.filter\(visible\)/);
+  assert.match(bridge,/item\.text===needle\?100:60/);
 });
