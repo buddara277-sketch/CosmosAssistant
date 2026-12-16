@@ -8,6 +8,25 @@ New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 function Fail([string]$Message){Write-Host '';Write-Host ('ОШИБКА: '+$Message) -ForegroundColor Red;exit 1}
 function Test-Port([int]$Port){$c=[System.Net.Sockets.TcpClient]::new();try{$t=$c.ConnectAsync('127.0.0.1',$Port);return $t.Wait(700) -and $c.Connected}catch{return $false}finally{$c.Dispose()}}
 function Read-EnvValue([string]$File,[string]$Name){if(-not(Test-Path $File)){return $null};$line=Get-Content -LiteralPath $File|Where-Object{$_ -match "^\s*$([regex]::Escape($Name))\s*="}|Select-Object -Last 1;if(-not $line){return $null};return (($line -replace "^\s*$([regex]::Escape($Name))\s*=",'').Trim().Trim('"').Trim("'"))}
+function Stop-LocalGpt2Giga([string]$Executable){
+  $expected=[IO.Path]::GetFullPath($Executable)
+  $processes=@(Get-CimInstance Win32_Process -Filter "Name = 'gpt2giga.exe'" -ErrorAction SilentlyContinue)
+  foreach($process in $processes){
+    if(-not $process.ExecutablePath){continue}
+    try{$actual=[IO.Path]::GetFullPath([string]$process.ExecutablePath)}catch{continue}
+    if($actual -ine $expected){continue}
+    Write-Host "  Останавливаю предыдущий Cosmos GigaChat Proxy (PID $($process.ProcessId)) перед обновлением..." -ForegroundColor Yellow
+    Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
+    for($i=0;$i -lt 20;$i++){
+      $stillRunning=Get-Process -Id ([int]$process.ProcessId) -ErrorAction SilentlyContinue
+      if(-not $stillRunning){break}
+      Start-Sleep -Milliseconds 250
+    }
+    if(Get-Process -Id ([int]$process.ProcessId) -ErrorAction SilentlyContinue){
+      Fail "Не удалось остановить предыдущий GigaChat Proxy (PID $($process.ProcessId)). Закрой только старое окно Cosmos и повтори запуск."
+    }
+  }
+}
 function Get-InstalledGpt2Giga([string]$Python){
   try {
     $probe="import importlib.metadata as m; print(next((d.version for d in m.distributions() if (d.metadata.get('Name') or '').lower() == 'gpt2giga'),''))"
@@ -66,6 +85,7 @@ if(-not(Test-Path $pythonOffice)){
 }
 $installedGpt2Giga=Get-InstalledGpt2Giga $pythonOffice
 if($installedGpt2Giga -ne '0.3.3a1'){
+  Stop-LocalGpt2Giga $pythonExe
   Write-Host "Устанавливаю gpt2giga==0.3.3a1 (обновление изолированного Proxy; /v1 остаётся доступен)..." -ForegroundColor Yellow
   & $pythonOffice -m pip install --disable-pip-version-check --upgrade -r $proxyRequirements
   if($LASTEXITCODE -ne 0){Fail 'Не удалось установить gpt2giga==0.3.3a1. Проверь доступ к PyPI; подробности выше.'}
