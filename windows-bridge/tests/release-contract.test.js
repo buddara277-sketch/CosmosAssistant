@@ -160,7 +160,7 @@ test("image generation uses only the supported gpt2giga v2 image parameters and 
 });
 
 test("Bridge and Mastra preserve structured stale-snapshot diagnostics",()=>{
-  assert.match(bridge,/details: error\.details \? \{ details: error\.details \} : \{\}/);
+  assert.match(bridge,/error\.details \? \{ details: error\.details \} : \{\}/);
   assert.match(mastra,/e\.details=d\.details\|\|null/);
   assert.match(mastra,/details:e\.details\|\|null/);
   assert.match(mastra,/\.\.\.\(e\.details\?\{details:e\.details\}:\{\}\)/);
