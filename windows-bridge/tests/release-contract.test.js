@@ -140,3 +140,8 @@ test("agent budget and web research rules address the observed failures",()=>{
   assert.match(mastra,/refreshedSnapshot/);
   assert.match(mastra,/savePath/);
 });
+
+test("VK navigation accepts the official vk.com to vk.ru redirect",()=>{
+  assert.match(bridge,/expectedHost === "vk\.com" \|\| expectedHost === "vk\.ru"/);
+  assert.match(bridge,/actualHost === "vk\.com" \|\| actualHost === "vk\.ru"/);
+});
