@@ -113,6 +113,13 @@ try {
   assert.equal(proxyRequests.length, 3, "PDF processing must call GigaChat once for extraction and Mastra once for the actual task");
   assert.ok(proxyRequests[1].messages.some(message => Array.isArray(message.attachments) && message.attachments.includes("smoke-resume-file")), "PDF must be attached to the extraction request");
   assert.ok(proxyRequests[2].messages.some(message => typeof message.content === "string" && message.content.includes("resume-extracted-context")), "Extracted PDF context must be forwarded into the Mastra agent request");
+  const agentRequestText = JSON.stringify(proxyRequests[2]);
+  assert.match(agentRequestText, /СЦЕНАРИЙ: ПОИСК И ОТБОР ВАКАНСИЙ ПО РЕЗЮМЕ/, "Resume attachment task must receive the dedicated vacancy workflow instructions");
+  assert.match(agentRequestText, /search_pc_files/, "Agent request must expose local resume discovery");
+  assert.match(agentRequestText, /read_pc_document/, "Agent request must expose PDF/DOCX reading");
+  assert.match(agentRequestText, /gigachat_web_search/, "Agent request must expose live web search");
+  assert.match(agentRequestText, /gigachat_extract_url/, "Agent request must expose page-level vacancy verification");
+  assert.match(agentRequestText, /create_spreadsheet/, "Agent request must expose XLSX output");
   console.log("Mastra runtime + PDF attachment smoke OK: startup, LibSQL storage, custom model resolver, Chat Completions request, and /api/chat response.");
 } finally {
   if (child && child.exitCode === null) {
