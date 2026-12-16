@@ -137,7 +137,7 @@ if($bridgeStatus.version -ne '0.7.13' -or $bridgeStatus.access -ne 'desktop-work
 $desktopRoot=[string]$bridgeStatus.workspaceRoots[0]
 if([IO.Path]::GetFileName($desktopRoot) -notin @('Desktop','Рабочий стол')){Fail "Bridge не определил корень рабочего стола Windows. Найден первый рабочий каталог: $desktopRoot"}
 if($health.bridge.version -ne '0.7.13'){Fail "На порту 47821 обнаружен Bridge версии '$($health.bridge.version)', ожидалась 0.7.13. Проверь обновлённый Bridge."}
-if($health.mastra.version -ne '0.1.4'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.4. Проверь запуск обновлённого комплекта."}
+if($health.mastra.version -ne '0.1.5'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.5. Проверь запуск обновлённого комплекта."}
 $bo=[bool]$health.bridge.online;$po=[bool]$health.proxy.online
 Write-Host '';Write-Host 'Проверка соединений:' -ForegroundColor Cyan
 Write-Host "  Bridge: $(if($bo){'ONLINE'}else{'OFFLINE'})";Write-Host "  Proxy:  $(if($po){'ONLINE'}else{'OFFLINE'})";Write-Host "  Mastra: $(if($health.mastra.online){'ONLINE'}else{'OFFLINE'})"
