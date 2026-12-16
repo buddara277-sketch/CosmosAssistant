@@ -182,7 +182,8 @@ def read_file(p):
     elif ext == ".odt":
         from odf.opendocument import load
         from odf import text
-        d=load(str(path)); data="\n".join(str(x) for x in d.getElementsByType(text.P))
+        from odf.teletype import extractText
+        d=load(str(path)); data="\n".join(extractText(x) for x in d.getElementsByType(text.P))
     elif ext == ".pdf":
         from pypdf import PdfReader
         reader=PdfReader(str(path)); data="\n".join(page.extract_text() or "" for page in reader.pages[:100])
@@ -199,13 +200,14 @@ def read_file(p):
         from odf.opendocument import load
         from odf.table import Table,TableRow,TableCell
         from odf.text import P
+        from odf.teletype import extractText
         d=load(str(path)); parts=[]
         for table in d.spreadsheet.getElementsByType(Table):
             parts.append("ЛИСТ "+table.getAttribute("name"))
             for row in table.getElementsByType(TableRow):
                 vals=[]
                 for cell in row.getElementsByType(TableCell):
-                    vals.extend(x.firstChild.data if x.firstChild else "" for x in cell.getElementsByType(P))
+                    vals.extend(extractText(x) for x in cell.getElementsByType(P))
                 if any(vals): parts.append(" | ".join(vals))
         data="\n".join(parts)
     elif ext == ".pptx":
@@ -220,7 +222,8 @@ def read_file(p):
         from odf.opendocument import load
         from odf.draw import Page
         from odf.text import P
-        d=load(str(path)); data="\n".join(x.firstChild.data for x in d.getElementsByType(P) if x.firstChild)
+        from odf.teletype import extractText
+        d=load(str(path)); data="\n".join(extractText(x) for x in d.getElementsByType(P))
     else: raise ValueError("Формат чтения не поддерживается этим модулем.")
     emit({"success":True,"path":str(path),"content":data[:45000],"format":ext})
 
