@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID, createHash, timingSafeEqual } from "node:crypto";
 
-const env=process.env, APP_VERSION="0.1.3", HOST=env.COSMOS_MASTRA_HOST||"127.0.0.1", PORT=Number(env.COSMOS_MASTRA_PORT||8091);
+const env=process.env, APP_VERSION="0.1.4", HOST=env.COSMOS_MASTRA_HOST||"127.0.0.1", PORT=Number(env.COSMOS_MASTRA_PORT||8091);
 const MODEL_URL=(env.GPT2GIGA_BASE_URL||"http://127.0.0.1:8090/v1").replace(/\/+$/,""), PROXY_ROOT=MODEL_URL.replace(/\/v1$/,""), V2_URL=PROXY_ROOT+"/v2", API_KEY=env.GPT2GIGA_API_KEY||"";
 const BRIDGE_URL=(env.COSMOS_BRIDGE_URL||"http://127.0.0.1:47821").replace(/\/+$/,"");
 const TOKEN_FILE=env.COSMOS_BRIDGE_TOKEN_FILE||path.join(os.homedir(),".cosmos-pc-bridge","access-token");
