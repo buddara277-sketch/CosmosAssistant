@@ -101,11 +101,13 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
    try{payload=raw?JSON.parse(raw):{}}catch{payload={message:raw.slice(0,1000)}}
    if(!response.ok){
     const upstream=payload.error&&typeof payload.error==="object"?payload.error:{};
-    const parameter=upstream.param||payload.param||null;
-    const message=upstream.message||payload.message||("GigaChat image HTTP "+response.status);
+    const upstreamMessage=upstream.message||(typeof payload.error==="string"?payload.error:null)||payload.message||null;
+    const unsupportedMatch=String(upstreamMessage||"").match(/Unsupported image parameter\\s*:?\\s*([A-Za-z0-9_]+)/i);
+    const parameter=upstream.param||payload.param||(unsupportedMatch&&unsupportedMatch[1])||null;
+    const message=upstreamMessage||("GigaChat image HTTP "+response.status);
     const error=Object.assign(new Error(parameter?message+" (параметр: "+parameter+")":message),{
      code:"GIGACHAT_IMAGE_HTTP_"+response.status,
-     details:{httpStatus:response.status,endpoint,requestModel,expectedProxyVersion:"0.3.3a1",parameter,upstreamCode:upstream.code||payload.code||null,errorType:upstream.type||null}
+     details:{httpStatus:response.status,endpoint,requestModel,expectedProxyVersion:"0.3.3a1",requestBodyKeys:["model","prompt","n","response_format"],parameter,upstreamMessage,upstreamCode:upstream.code||payload.code||null,errorType:upstream.type||null}
     });
     throw error;
    }
@@ -128,7 +130,8 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
   }catch(e){
    await log("gigachat_image_failure",{taskId:activeTask.id,code:e.code,error:e.message,details:e.details||null,durationMs:Date.now()-started});
    const parameter=e.details?.parameter;
-   const hint=parameter?"Прокси отклонил параметр «"+parameter+"». Cosmos отправляет только model, prompt, n=1 и response_format=b64_json. Проверь фактическую версию запущенного gpt2giga и маршрут /v2.":"Проверь доступность GigaChat v2, модель и права аккаунта на генерацию изображений.";
+   const unsupportedParameter=/Unsupported image parameter/i.test(e.message||"");
+   const hint=parameter?"Прокси отклонил параметр «"+parameter+"». Cosmos отправляет только model, prompt, n=1 и response_format=b64_json. Проверь фактическую версию запущенного gpt2giga и маршрут /v2.":unsupportedParameter?"Прокси вернул Unsupported image parameter, но не назвал поле. Запрос Cosmos содержит только model, prompt, n и response_format; проверь, что запущен именно .venv-gpt2giga из этой версии проекта (gpt2giga 0.3.3a1), а не старый экземпляр прокси.":"Проверь доступность GigaChat v2, модель и права аккаунта на генерацию изображений.";
    return{ok:false,code:e.code||"GIGACHAT_IMAGE_ERROR",error:e.message||String(e),details:e.details||null,hint};
   }
  }});
