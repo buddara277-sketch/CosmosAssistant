@@ -42,7 +42,11 @@ const proxy = createServer(async (req, res) => {
 });
 const bridge = createServer(async (req, res) => {
   if (req.method === "GET" && req.url === "/api/agent/tools") {
-    return json(req, res, { tools: [{ name: "smoke_noop", description: "Smoke-test tool", parameters: { type: "object", properties: {}, required: [] } }] });
+    const vacancyTools = [
+      "search_pc_files", "read_pc_document", "search_internet", "fetch_web_page",
+      "open_website", "read_browser_page", "get_browser_snapshot", "create_spreadsheet",
+    ].map(name => ({ name, description: "Vacancy workflow smoke-test tool: " + name, parameters: { type: "object", properties: {}, required: [] } }));
+    return json(req, res, { tools: [...vacancyTools, { name: "smoke_noop", description: "Smoke-test tool", parameters: { type: "object", properties: {}, required: [] } }] });
   }
   if (req.method === "GET" && req.url === "/api/status") return json(req, res, { version: "0.7.13" });
   return json(req, res, { error: "Unexpected Bridge route: " + req.method + " " + req.url }, 404);
@@ -117,9 +121,15 @@ try {
   assert.match(agentRequestText, /СЦЕНАРИЙ: ПОИСК И ОТБОР ВАКАНСИЙ ПО РЕЗЮМЕ/, "Resume attachment task must receive the dedicated vacancy workflow instructions");
   assert.match(agentRequestText, /search_pc_files/, "Agent request must expose local resume discovery");
   assert.match(agentRequestText, /read_pc_document/, "Agent request must expose PDF/DOCX reading");
-  assert.match(agentRequestText, /gigachat_web_search/, "Agent request must expose live web search");
-  assert.match(agentRequestText, /gigachat_extract_url/, "Agent request must expose page-level vacancy verification");
-  assert.match(agentRequestText, /create_spreadsheet/, "Agent request must expose XLSX output");
+  assert.match(agentRequestText, /search_internet/, "Agent request must prefer the Bridge live web search");
+  assert.match(agentRequestText, /fetch_web_page/, "Agent request must expose direct page extraction");
+  assert.match(agentRequestText, /open_website/, "Agent request must expose Edge navigation fallback");
+  assert.match(agentRequestText, /read_browser_page/, "Agent request must expose rendered page reading");
+  assert.match(agentRequestText, /gigachat_web_search/, "Agent request must retain native web-search fallback");
+  assert.match(agentRequestText, /gigachat_extract_url/, "Agent request must retain native page-extraction fallback");
+  for (const tool of ["search_pc_files", "read_pc_document", "search_internet", "fetch_web_page", "open_website", "read_browser_page", "get_browser_snapshot", "create_spreadsheet"]) {
+    assert.ok(agentRequestText.includes(tool), "Agent model request must receive the Bridge tool: " + tool);
+  }
   console.log("Mastra runtime + PDF attachment smoke OK: startup, LibSQL storage, custom model resolver, Chat Completions request, and /api/chat response.");
 } finally {
   if (child && child.exitCode === null) {
