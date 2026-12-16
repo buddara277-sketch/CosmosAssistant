@@ -27,18 +27,29 @@ foreach ($serviceName in @('mastra', 'proxy', 'bridge')) {
                 'mastra' { 'mastra-http\.mjs' }
                 default  { '(?!)' }
             }
-
-            # Require both the service-specific command and this exact installation
-            # path. This avoids killing an unrelated process after PID reuse.
-            $sameInstallation = $cmd.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0
             $sameService = $cmd -match $expected
+            $sameInstallation = $false
+
+            if ($item.name -eq 'proxy') {
+                # Proxy is launched from this installation's private virtualenv.
+                $sameInstallation = $cmd.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            }
+            else {
+                # Node's command line does not include its working directory.
+                # For Node services, additionally require the PID's process start
+                # time to match the launch record, preventing PID-reuse termination.
+                $recordedStart = [DateTime]::Parse($item.startedAt).ToLocalTime()
+                $actualStart = $proc.StartTime
+                $deltaSeconds = [Math]::Abs(($actualStart - $recordedStart).TotalSeconds)
+                $sameInstallation = $deltaSeconds -le 30
+            }
 
             if ($sameInstallation -and $sameService) {
                 Stop-Process -Id $pidValue -Force
                 Write-Host "$($item.name): stopped (PID $pidValue)"
             }
             else {
-                Write-Host "$($item.name): identity did not match this installation; skipped" -ForegroundColor Yellow
+                Write-Host "$($item.name): identity did not match this launch record; skipped" -ForegroundColor Yellow
             }
         }
         catch {
