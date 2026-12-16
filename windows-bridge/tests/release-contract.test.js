@@ -123,7 +123,7 @@ test("image generation records proxy parameter diagnostics without retrying unce
   assert.match(mastra,/endpoint=V2_URL\+"\/images\/generations"/);
   assert.match(mastra,/response_format:"b64_json"/);
   assert.match(mastra,/const parameter=upstream\.param\|\|payload\.param\|\|\(unsupportedMatch&&unsupportedMatch\[1\]\)\|\|null/);
-  assert.match(mastra,/details:\{httpStatus:response\.status,endpoint,requestModel,expectedProxyVersion:"0\.3\.3a1",parameter/);
+  assert.match(mastra,/details:\{httpStatus:response\.status,endpoint,requestModel,expectedProxyVersion:"0\.3\.3a1",requestBodyKeys:\["model","prompt","n","response_format"\],parameter/);
   assert.match(mastra,/Проверь фактическую версию запущенного gpt2giga/);
   assert.doesNotMatch(mastra,/for\s*\(\s*let\s+retry/);
 });
