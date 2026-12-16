@@ -102,7 +102,7 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
    if(!response.ok){
     const upstream=payload.error&&typeof payload.error==="object"?payload.error:{};
     const upstreamMessage=upstream.message||(typeof payload.error==="string"?payload.error:null)||payload.message||null;
-    const unsupportedMatch=String(upstreamMessage||"").match(/Unsupported image parameter\\s*:?\\s*([A-Za-z0-9_]+)/i);
+    const unsupportedMatch=String(upstreamMessage||"").match(/Unsupported image parameter:?\s*([A-Za-z0-9_]+)/i);
     const parameter=upstream.param||payload.param||(unsupportedMatch&&unsupportedMatch[1])||null;
     const message=upstreamMessage||("GigaChat image HTTP "+response.status);
     const error=Object.assign(new Error(parameter?message+" (параметр: "+parameter+")":message),{
