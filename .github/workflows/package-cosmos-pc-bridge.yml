@@ -5,6 +5,7 @@ on:
     branches:
       - feat/full-desktop-workspace-access-0.7.13
       - feat/attachments-and-image-workflow-0.7.14
+      - feat/cosmosassistant-tested-fixes-0.7.15
 
 permissions:
   contents: read
