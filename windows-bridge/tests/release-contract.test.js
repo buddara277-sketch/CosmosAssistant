@@ -104,3 +104,32 @@ test("Mastra API version and package version stay aligned",()=>{
   assert.equal(mastraPkg.version,"0.1.3");
   assert.match(mastra,/APP_VERSION="0\.1\.3"/);
 });
+
+
+test("Edge target discovery retries transient CDP fetch failures within a bounded deadline",()=>{
+  const start=bridge.indexOf("async function activeSiteTarget(site)");
+  const end=bridge.indexOf("\nasync function clickBrowserElement",start);
+  const target=bridge.slice(start,end);
+  assert.ok(start>=0&&end>start,"activeSiteTarget should be present");
+  assert.match(target,/try\s*\{\s*lastTabs=await edgeTargets\(\)/);
+  assert.match(target,/const retryable=error instanceof TypeError/);
+  assert.match(target,/error\.code==="EDGE_CDP_UNAVAILABLE"/);
+  assert.match(target,/EDGE_CDP_DISCOVERY_FAILED/);
+  assert.match(target,/error\.retryable=true/);
+});
+
+test("image generation records proxy parameter diagnostics without retrying uncertain generation",()=>{
+  assert.match(mastra,/expectedProxyVersion:"0\.3\.3a1"/);
+  assert.match(mastra,/const endpoint=V2_URL\+"\/images\/generations"/);
+  assert.match(mastra,/response_format:"b64_json"/);
+  assert.match(mastra,/const parameter=upstream\.param\|\|payload\.param\|\|null/);
+  assert.match(mastra,/details:\{httpStatus:response\.status,endpoint,requestModel,expectedProxyVersion:"0\.3\.3a1",parameter/);
+  assert.match(mastra,/Проверь фактическую версию запущенного gpt2giga/);
+  assert.doesNotMatch(mastra,/for\s*\(\s*let\s+retry/);
+});
+
+test("VK music instructions require exact-track matching and verified player state",()=>{
+  assert.match(mastra,/VK MUSIC: Для поиска и запуска конкретной композиции/);
+  assert.match(mastra,/сопоставь результат одновременно по названию и исполнителю/i);
+  assert.match(mastra,/Не используй общий control_browser_media\(play\)/);
+});
