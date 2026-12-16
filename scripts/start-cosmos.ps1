@@ -45,6 +45,7 @@ function Get-PortOwnerPid([int]$Port){
   if($line){$parts=($line.Trim() -split '\s+');return [int]$parts[-1]}
   return $null
 }
+# Process ownership is verified from the live Node command line; the launcher registry is intentionally not authoritative.
 function Stop-ManagedNodeOnPort([int]$Port,[string]$Name,[string]$ExpectedMarker){
   if(-not(Test-Port $Port)){return}
   $owner=Get-PortOwnerPid $Port
