@@ -22,8 +22,8 @@ function Get-PortOwnerPid([int]$Port){
     $connection=Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop | Select-Object -First 1
     if($connection){return [int]$connection.OwningProcess}
   } catch {}
-  $line=netstat -ano -p tcp | Where-Object { $_ -match (":[.]?$Port\\s+.*LISTENING\\s+\\d+$") } | Select-Object -First 1
-  if($line){$parts=($line.Trim() -split '\\s+');return [int]$parts[-1]}
+  $line=netstat -ano -p tcp | Where-Object { $_ -match (":$Port\s+.*LISTENING\s+\d+$") } | Select-Object -First 1
+  if($line){$parts=($line.Trim() -split '\s+');return [int]$parts[-1]}
   return $null
 }
 function Stop-ManagedNodeOnPort([int]$Port,[string]$Name,[string]$ExpectedMarker){
