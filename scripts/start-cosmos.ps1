@@ -21,7 +21,7 @@ function Stop-TrackedStaleMastra([string]$Token,[string]$ProcessList){
   if(-not(Test-Port 8091)){return}
   $health=$null
   try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/health' -Headers @{Authorization="Bearer $Token"} -TimeoutSec 4}catch{}
-  if($health -and $health.mastra.version -eq '0.1.3'){return}
+  if($health -and $health.mastra.version -eq '0.1.5'){return}
   $listener=Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8091 -State Listen -ErrorAction SilentlyContinue|Select-Object -First 1
   $pidOnPort=if($listener){[int]$listener.OwningProcess}else{0}
   $tracked=$null
@@ -111,7 +111,7 @@ $headers=@{Authorization="Bearer $token"};$health=$null
 for($i=0;$i -lt 15;$i++){try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/health' -Headers $headers -TimeoutSec 4;break}catch{Start-Sleep -Seconds 1}}
 if(-not $health){Fail 'Mastra API не прошёл авторизованную проверку /health.'}
 if($health.bridge.version -ne '0.7.13'){Fail "На порту 47821 обнаружен Bridge версии '$($health.bridge.version)', ожидалась 0.7.13. Останови старый процесс и запусти этот комплект заново."}
-if($health.mastra.version -ne '0.1.3'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.3. Останови старый процесс и запусти этот комплект заново."}
+if($health.mastra.version -ne '0.1.5'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.5. Останови старый процесс и запусти этот комплект заново."}
 $bo=[bool]$health.bridge.online;$po=[bool]$health.proxy.online
 Write-Host '';Write-Host 'Проверка соединений:' -ForegroundColor Cyan
 Write-Host "  Bridge: $(if($bo){'ONLINE'}else{'OFFLINE'})";Write-Host "  Proxy:  $(if($po){'ONLINE'}else{'OFFLINE'})";Write-Host "  Mastra: $(if($health.mastra.online){'ONLINE'}else{'OFFLINE'})"
