@@ -3,12 +3,15 @@ import { Mastra } from "@mastra/core";
 import { createTool } from "@mastra/core/tools";
 import { LibSQLStore } from "@mastra/libsql";
 import { z } from "zod";
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { isIP } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID, createHash, timingSafeEqual } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+const execFileAsync=promisify(execFile);
 
 const env=process.env, APP_VERSION="0.1.5", HOST=env.COSMOS_MASTRA_HOST||"127.0.0.1", PORT=Number(env.COSMOS_MASTRA_PORT||8091);
 const MODEL_URL=(env.GPT2GIGA_BASE_URL||"http://127.0.0.1:8090/v1").replace(/\/+$/,""), PROXY_ROOT=MODEL_URL.replace(/\/v1$/,""), V2_URL=PROXY_ROOT+"/v2", API_KEY=env.GPT2GIGA_API_KEY||"";
@@ -47,7 +50,24 @@ function redact(v,k=""){if(/token|secret|password|credential|authorization|api.?
 function redactApproval(v,k=""){if(/token|secret|password|credential|authorization|api.?key|cookie/i.test(k))return "[REDACTED]";if(Array.isArray(v))return v.map(x=>redactApproval(x));if(v&&typeof v==="object")return Object.fromEntries(Object.entries(v).map(([a,b])=>[a,redactApproval(b,a)]));if(typeof v==="string"&&v.length>12000)return v.slice(0,12000)+"…[truncated]";return v}
 const approvalSweep=setInterval(()=>{for(const[id,item]of pending){if(item.expiresAt<Date.now()){pending.delete(id);const confirmationId=item.result.suspendPayload?.args?.confirmationId;if(item.result.suspendPayload?.toolName==="confirm_bridge_action"&&confirmationId)bridge("/api/agent/confirmations/cancel",{method:"POST",body:JSON.stringify({confirmationId})}).catch(()=>{});if(activeTask?.id===item.task.id)activeTask=null;log("approval_expired",{taskId:item.task.id,tool:item.result.suspendPayload?.toolName}).catch(()=>{})}}},30000);approvalSweep.unref();
 async function log(event,data={}){const safe=safeLogValue(data);const payload={at:new Date().toISOString(),event,...(safe&&typeof safe==="object"&&!Array.isArray(safe)?safe:{value:safe})};const line=JSON.stringify(payload)+"\n";await appendFile(JOURNAL_FILE,line,"utf8");if(debugEnabled)await appendFile(DEBUG_FILE,line,"utf8")}
-async function bridge(route,options={}){if(!bridgeToken)throw Error("Не найден локальный токен Windows Bridge.");const r=await fetch(BRIDGE_URL+route,{...options,headers:{Authorization:"Bearer "+bridgeToken,...(options.body?{"Content-Type":"application/json"}:{}),...options.headers},signal:AbortSignal.timeout(TIMEOUT)});const raw=await r.text();let d={};try{d=raw?JSON.parse(raw):{}}catch{d={message:raw.slice(0,1000)}}if(!r.ok){const e=Error(d.error||d.message||("Bridge HTTP "+r.status));e.code=d.code||("BRIDGE_HTTP_"+r.status);e.retryable=r.status>=500||r.status===408||r.status===429;throw e}return d}
+async function bridge(route,options={}){if(!bridgeToken)throw Error("Не найден локальный токен Windows Bridge.");const r=await fetch(BRIDGE_URL+route,{...options,headers:{Authorization:"Bearer "+bridgeToken,...(options.body?{"Content-Type":"application/json"}:{}),...options.headers},signal:AbortSignal.timeout(TIMEOUT)});const raw=await r.text();let d={};try{d=raw?JSON.parse(raw):{}}catch{d={message:raw.slice(0,1000)}}if(!r.ok){const e=Error(d.error||d.message||("Bridge HTTP "+r.status));e.code=d.code||("BRIDGE_HTTP_"+r.status);e.retryable=r.status>=500||r.status===408||r.status===429;e.details=d.details||null;throw e}return d}
+async function convertImageFormat(bytes,sourceExtension,targetFormat){
+ if(process.platform!=="win32")throw Object.assign(Error("Конвертация формата изображения требует Windows PowerShell."),{code:"IMAGE_CONVERSION_UNAVAILABLE"});
+ const tempDir=await mkdtemp(path.join(os.tmpdir(),"cosmos-image-convert-"));
+ const sourcePath=path.join(tempDir,"source."+sourceExtension),targetPath=path.join(tempDir,"converted."+targetFormat),scriptPath=path.join(tempDir,"convert.ps1");
+ const imageFormat=targetFormat==="jpg"?"Jpeg":"Png";
+ const script="$ErrorActionPreference = 'Stop'\r\nAdd-Type -AssemblyName System.Drawing\r\n$source = [System.Drawing.Image]::FromFile($args[0])\r\ntry { $format = [System.Drawing.Imaging.ImageFormat]::"+imageFormat+"; $source.Save($args[1], $format) } finally { $source.Dispose() }\r\n";
+ try{
+  await writeFile(sourcePath,bytes,{flag:"wx"});
+  await writeFile(scriptPath,script,{flag:"wx"});
+  await execFileAsync("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",scriptPath,sourcePath,targetPath],{windowsHide:true,timeout:30000,maxBuffer:1024*1024});
+  const converted=await readFile(targetPath);
+  const valid=targetFormat==="jpg"?converted.subarray(0,3).equals(Buffer.from("ffd8ff","hex")):converted.subarray(0,8).equals(Buffer.from("89504e470d0a1a0a","hex"));
+  if(!valid)throw Object.assign(Error("Конвертер создал файл с неверной сигнатурой."),{code:"IMAGE_CONVERSION_VERIFY_FAILED"});
+  return converted;
+ }finally{await rm(tempDir,{recursive:true,force:true}).catch(()=>{});}
+}
+
 function toZod(s={}){if(s.enum?.length)return s.enum.every(v=>typeof v==="string")?z.enum(s.enum):z.union(s.enum.map(v=>z.literal(v)));let v;switch(s.type){case"string":v=z.string();if(Number.isInteger(s.minLength))v=v.min(s.minLength);if(Number.isInteger(s.maxLength))v=v.max(s.maxLength);break;case"integer":v=z.number().int();break;case"number":v=z.number();break;case"boolean":v=z.boolean();break;case"array":v=z.array(toZod(s.items||{}));break;case"object":{const req=new Set(s.required||[]),shape={};for(const[k,x]of Object.entries(s.properties||{}))shape[k]=req.has(k)?toZod(x):toZod(x).optional();v=z.object(shape);break}default:v=z.unknown()}return s.description&&v.describe?v.describe(s.description):v}
 async function callNativeUtility(route,method="POST",body){const response=await fetch(PROXY_ROOT+route,{method,headers:{Authorization:"Bearer "+API_KEY,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(30000)});const payload=await response.json().catch(()=>({}));if(!response.ok)throw Object.assign(Error(payload.error?.message||payload.message||("GigaChat utility HTTP "+response.status)),{code:"GIGACHAT_UTILITY_HTTP_"+response.status});return payload}
 async function runNativeGigaChatTool(type,prompt,configuration={}){const tool={type,[type]:configuration};const response=await fetch(V2_URL+"/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:proxyModelId(modelId),messages:[{role:"user",content:prompt}],tools:[tool],tool_choice:"auto"}),signal:AbortSignal.timeout(180000)});const payload=await response.json().catch(()=>({}));if(!response.ok)throw Object.assign(Error(payload.error?.message||payload.message||("GigaChat v2 HTTP "+response.status)),{code:"GIGACHAT_V2_HTTP_"+response.status});const message=payload.choices?.[0]?.message;if(!message)throw Object.assign(Error("GigaChat v2 вернул пустой ответ."),{code:"GIGACHAT_V2_EMPTY"});const content=typeof message.content==="string"?message.content:Array.isArray(message.content)?message.content.map(x=>x.text||"").filter(Boolean).join(String.fromCharCode(10)):"";if(!content.trim()&&!message.tool_calls?.length)throw Object.assign(Error("Встроенный инструмент не вернул содержимого."),{code:"GIGACHAT_V2_TOOL_EMPTY"});return{content,toolCalls:message.tool_calls||[],finishReason:payload.choices?.[0]?.finish_reason||null}}
@@ -63,7 +83,7 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
    if(result?.confirmationRequired){await log("tool_confirmation_required",{taskId:activeTask.id,tool:def.name,args,confirmationId:result.confirmationId,label:result.label,expiresAt:result.expiresAt});return{ok:true,result}}
    await log(failed?"tool_failure":"tool_success",{taskId:activeTask.id,tool:def.name,args,durationMs:Date.now()-started,result});
    if(failed)return{ok:false,code:result.code||"TOOL_FAILED",error:result.error||result.message||"Действие не выполнено.",retryable:Boolean(result.retryable)};if(browserMutationTools.has(def.name))activeTask.browserEpoch=(activeTask.browserEpoch||0)+1;return{ok:true,result}
-  }catch(e){await log("tool_error",{taskId:activeTask.id,tool:def.name,args,durationMs:Date.now()-started,code:e.code,error:e.message,stack:e.stack});return{ok:false,code:e.code||"TOOL_ERROR",error:e.message||String(e),retryable:Boolean(e.retryable)}}
+  }catch(e){const stale=["SNAPSHOT_EXPIRED","SNAPSHOT_STALE","REF_NOT_FOUND","STALE_REF","CLICK_BLOCKED"].includes(e.code)||/SNAPSHOT_EXPIRED|SNAPSHOT_STALE|REF_NOT_FOUND|STALE_REF|CLICK_BLOCKED/.test(e.message||"");if(stale)activeTask.browserEpoch=(activeTask.browserEpoch||0)+1;await log("tool_error",{taskId:activeTask.id,tool:def.name,args,durationMs:Date.now()-started,code:e.code,error:e.message,details:e.details||null,stack:e.stack});return{ok:false,code:e.code||"TOOL_ERROR",error:e.message||String(e),retryable:Boolean(e.retryable),...(e.details?{details:e.details}:{})}}
  }})]));
  tools.confirm_bridge_action=createTool({
   id:"confirm_bridge_action",
@@ -104,22 +124,26 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
     const response=await fetch(V2_URL+"/images/generations",{
      method:"POST",
      headers:{Authorization:"Bearer "+API_KEY,"Content-Type":"application/json"},
-     body:JSON.stringify({model:"gpt-image-1",prompt,n:1,response_format:"b64_json",output_format:requestedFormat==="png"?"png":"jpeg"}),
+     body:JSON.stringify({model:"gpt-image-1",prompt,n:1,response_format:"b64_json"}),
      signal:AbortSignal.timeout(180000)
     });
     const payload=await response.json().catch(()=>({}));
     if(!response.ok)throw Object.assign(Error(payload.error?.message||payload.message||("GigaChat image HTTP "+response.status)),{code:"GIGACHAT_IMAGE_HTTP_"+response.status});
-    const encoded=payload.data?.[0]?.b64_json;
+    let encoded=payload.data?.[0]?.b64_json;
     if(typeof encoded!=="string"||!encoded.length)throw Object.assign(Error("GigaChat не вернул изображение в b64_json."),{code:"GIGACHAT_IMAGE_EMPTY"});
-    const bytes=Buffer.from(encoded,"base64");
+    let bytes=Buffer.from(encoded,"base64");
     if(!bytes.length||bytes.length>20*1024*1024)throw Object.assign(Error("Размер изображения пуст или превышает 20 МБ."),{code:"GIGACHAT_IMAGE_SIZE"});
     let mimeType,extension;
     if(bytes.subarray(0,8).equals(Buffer.from("89504e470d0a1a0a","hex"))){mimeType="image/png";extension="png";}
     else if(bytes.subarray(0,3).equals(Buffer.from("ffd8ff","hex"))){mimeType="image/jpeg";extension="jpg";}
     else if(bytes.length>=12&&bytes.toString("ascii",0,4)==="RIFF"&&bytes.toString("ascii",8,12)==="WEBP"){mimeType="image/webp";extension="webp";}
     else throw Object.assign(Error("Формат изображения GigaChat не распознан."),{code:"GIGACHAT_IMAGE_FORMAT"});
-    if(requestedFormat==="png"&&extension!=="png")throw Object.assign(Error("Провайдер вернул "+extension+", хотя был запрошен PNG."),{code:"GIGACHAT_IMAGE_FORMAT_MISMATCH"});
-    if(requestedFormat==="jpg"&&extension!=="jpg")throw Object.assign(Error("Провайдер не вернул JPG по умолчанию (получен "+extension+"). Файл не будет ошибочно переименован."),{code:"GIGACHAT_IMAGE_FORMAT_MISMATCH"});
+    if(extension!==requestedFormat){
+     if(!["png","jpg"].includes(extension))throw Object.assign(Error("Нельзя безопасно преобразовать формат изображения "+extension+"."),{code:"GIGACHAT_IMAGE_FORMAT_MISMATCH"});
+     bytes=await convertImageFormat(bytes,extension,requestedFormat);
+     if(!bytes.length||bytes.length>20*1024*1024)throw Object.assign(Error("Размер преобразованного изображения пуст или превышает 20 МБ."),{code:"GIGACHAT_IMAGE_SIZE"});
+     extension=requestedFormat;mimeType=requestedFormat==="jpg"?"image/jpeg":"image/png";encoded=bytes.toString("base64");
+    }
     if(savePath&&!path.isAbsolute(savePath))throw Object.assign(Error("Папка назначения должна быть абсолютным путём Windows."),{code:"IMAGE_SAVE_PATH_INVALID"});
     const defaultDownloads=path.join(process.env.USERPROFILE||os.homedir(),"Downloads");
     const dir=savePath?path.resolve(savePath):defaultDownloads;
