@@ -122,7 +122,7 @@ test("image generation records proxy parameter diagnostics without retrying unce
   assert.match(mastra,/expectedProxyVersion:"0\.3\.3a1"/);
   assert.match(mastra,/endpoint=V2_URL\+"\/images\/generations"/);
   assert.match(mastra,/response_format:"b64_json"/);
-  assert.match(mastra,/const parameter=upstream\.param\|\|payload\.param\|\|null/);
+  assert.match(mastra,/const parameter=upstream\.param\|\|payload\.param\|\|\(unsupportedMatch&&unsupportedMatch\[1\]\)\|\|null/);
   assert.match(mastra,/details:\{httpStatus:response\.status,endpoint,requestModel,expectedProxyVersion:"0\.3\.3a1",parameter/);
   assert.match(mastra,/Проверь фактическую версию запущенного gpt2giga/);
   assert.doesNotMatch(mastra,/for\s*\(\s*let\s+retry/);
@@ -135,7 +135,7 @@ test("VK music instructions require exact-track matching and verified player sta
 });
 
 test("VK playback controls in Russian are classified as safe media actions",()=>{
-  const safeLabelLines=bridge.split("\\n").filter(line=>line.includes("const safeLabel="));
+  const safeLabelLines=bridge.split("\n").filter(line=>line.includes("const safeLabel="));
   assert.equal(safeLabelLines.length,2,"both ref-click and text-click paths must use the same safe media labels");
   for(const line of safeLabelLines) {
     assert.ok(line.includes("воспроизвести"));
@@ -144,8 +144,8 @@ test("VK playback controls in Russian are classified as safe media actions",()=>
   }
 });
 test("image HTTP errors preserve string error messages and extract unsupported parameter names",()=>{
-  assert.match(mastra,/typeof payload\.error==="string"\?payload\.error/);
-  assert.ok(mastra.includes("Unsupported image parameter:?\\s*([A-Za-z0-9_]+)"));
+  assert.match(mastra,/typeof payload\.error==="string"\?payload\.error:null/);
+  assert.match(mastra,/unsupportedMatch=String\(upstreamMessage\|\|""\)\.match\(\/Unsupported image parameter:\?\\s\*\(\[A-Za-z0-9_\]\+\)\/i\)/);
   assert.match(mastra,/requestBodyKeys:\["model","prompt","n","response_format"\]/);
   assert.match(mastra,/старый экземпляр прокси/);
 });
