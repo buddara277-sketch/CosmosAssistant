@@ -104,3 +104,39 @@ test("Mastra API version and package version stay aligned",()=>{
   assert.equal(mastraPkg.version,"0.1.5");
   assert.match(mastra,/APP_VERSION="0.1.5"/);
 });
+
+
+test("browser navigation has adaptive wait budget and stale refs return a fresh snapshot",()=>{
+  assert.match(bridge,/const MAX_TOOL_ROUNDS = 60/);
+  assert.match(bridge,/waitForBrowserNavigation\(targetId, expectedUrl, previousUrl = null, timeoutMs = 45000\)/);
+  assert.match(bridge,/waitForNewBrowserTarget\(expectedUrl, timeoutMs = 45000\)/);
+  assert.match(bridge,/async function attachFreshSnapshot\(site,error\)/);
+  assert.match(bridge,/refreshedSnapshot:\{/);
+  assert.match(bridge,/await attachFreshSnapshot\(site,error\)/);
+});
+test("media control supports custom player buttons and verifies actual playback",()=>{
+  assert.match(bridge,/async function controlBrowserMedia\(site,mode\)/);
+  assert.match(bridge,/querySelectorAll\("audio,video"\)/);
+  assert.match(bridge,/воспроизвести\|слушать\|запустить/);
+  assert.match(bridge,/verified:true,paused:false/);
+  assert.match(bridge,/фактическое воспроизведение не подтверждено/);
+});
+test("Mastra generated images default to Downloads and allow explicit destination",()=>{
+  assert.match(mastra,/MAX_CALLS\)\|\|60/);
+  assert.match(mastra,/savePath:z\.string\(\)\.min\(1\)\.max\(1000\)\.optional\(\)/);
+  assert.match(mastra,/process\.env\.USERPROFILE\|\|os\.homedir\(\),"Downloads"/);
+  assert.match(mastra,/path\.isAbsolute\(savePath\)/);
+  assert.match(mastra,/output_format:requestedFormat==="png"\?"png":"jpeg"/);
+  assert.match(mastra,/await readFile\(filePath\)/);
+  assert.match(mastra,/IMAGE_SAVE_VERIFY_FAILED/);
+  assert.match(mastra,/format:extension,bytes:bytes\.length/);
+});
+test("agent budget and web research rules address the observed failures",()=>{
+  assert.match(mastra,/MAX_STEPS=Number\(env\.COSMOS_AGENT_MAX_STEPS\)\|\|50/);
+  assert.match(mastra,/MAX_CALLS=Number\(env\.COSMOS_AGENT_MAX_TOOL_CALLS\)\|\|60/);
+  assert.match(mastra,/первичный источник/);
+  assert.match(mastra,/прайс-листы/);
+  assert.match(mastra,/HTTP-статус/);
+  assert.match(mastra,/refreshedSnapshot/);
+  assert.match(mastra,/savePath/);
+});
