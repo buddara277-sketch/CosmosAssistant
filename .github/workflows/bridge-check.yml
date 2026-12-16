@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - cosmos-pc-bridge
+      - fix/xlsx-create-read-and-approval-policy
     paths:
       - "windows-bridge/**"
       - "cosmos-mastra-bridge-integration/**"
@@ -38,6 +39,14 @@ jobs:
           node --check cosmos-mastra-bridge-integration/scripts/mastra-http.mjs
           node --check cosmos-mastra-bridge-integration/scripts/bridge-agent.mjs
           node -e "JSON.parse(require('fs').readFileSync('cosmos-mastra-bridge-integration/package.json','utf8')); console.log('Mastra package.json OK')"
+      - name: Set up Python Office dependencies
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Office dependencies and run format smoke tests
+        run: |
+          python -m pip install -r windows-bridge/requirements-office.txt
+          python windows-bridge/test-office-documents.py
       - name: Check PowerShell launchers
         shell: pwsh
         run: |
