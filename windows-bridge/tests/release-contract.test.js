@@ -104,3 +104,50 @@ test("Mastra API version and package version stay aligned",()=>{
   assert.equal(mastraPkg.version,"0.1.3");
   assert.match(mastra,/APP_VERSION="0\.1\.3"/);
 });
+
+
+test("Edge target discovery retries transient CDP fetch failures within a bounded deadline",()=>{
+  const start=bridge.indexOf("async function activeSiteTarget(site)");
+  const end=bridge.indexOf("\nasync function clickBrowserElement",start);
+  const target=bridge.slice(start,end);
+  assert.ok(start>=0&&end>start,"activeSiteTarget should be present");
+  assert.match(target,/try\s*\{\s*lastTabs=await edgeTargets\(\)/);
+  assert.match(target,/const retryable=error instanceof TypeError/);
+  assert.match(target,/error\.code==="EDGE_CDP_UNAVAILABLE"/);
+  assert.match(target,/EDGE_CDP_DISCOVERY_FAILED/);
+  assert.match(target,/error\.retryable=true/);
+});
+
+test("image generation records proxy parameter diagnostics without retrying uncertain generation",()=>{
+  assert.match(mastra,/expectedProxyVersion:"0\.3\.3a1"/);
+  assert.match(mastra,/endpoint=V2_URL\+"\/images\/generations"/);
+  assert.match(mastra,/response_format:"b64_json"/);
+  assert.match(mastra,/const parameter=upstream\.param\|\|payload\.param\|\|\(unsupportedMatch&&unsupportedMatch\[1\]\)\|\|null/);
+  assert.match(mastra,/details:\{httpStatus:response\.status,endpoint,requestModel,expectedProxyVersion:"0\.3\.3a1",requestBodyKeys:\["model","prompt","n","response_format"\],parameter/);
+  assert.match(mastra,/Проверь фактическую версию запущенного gpt2giga/);
+  assert.doesNotMatch(mastra,/for\s*\(\s*let\s+retry/);
+});
+
+test("VK music instructions require exact-track matching and verified player state",()=>{
+  assert.match(mastra,/VK MUSIC: Для поиска и запуска конкретной композиции/);
+  assert.match(mastra,/сопоставь результат одновременно по названию и исполнителю/i);
+  assert.match(mastra,/Не используй общий control_browser_media\(play\)/);
+});
+
+test("VK playback controls in Russian are classified as safe media actions",()=>{
+  const safeLabelLines=bridge.split("\n").filter(line=>line.includes("const safeLabel="));
+  assert.equal(safeLabelLines.length,2,"both ref-click and text-click paths must use the same safe media labels");
+  for(const line of safeLabelLines) {
+    assert.ok(line.includes("воспроизвести"));
+    assert.ok(line.includes("проиграть"));
+    assert.ok(line.includes("пауза"));
+  }
+});
+test("image HTTP errors preserve string error messages and extract unsupported parameter names",()=>{
+  assert.match(mastra,/typeof payload\.error==="string"\?payload\.error:null/);
+  assert.match(mastra,/unsupportedMatch=String\(upstreamMessage\|\|""\)\.match\(\/Unsupported image parameter:\?\\s\*\(\[A-Za-z0-9_\]\+\)\/i\)/);
+  assert.match(mastra,/const parameter=upstream\.param\|\|payload\.param\|\|\(unsupportedMatch&&unsupportedMatch\[1\]\)\|\|null/);
+  assert.match(mastra,/requestBodyKeys:\["model","prompt","n","response_format"\]/);
+  assert.match(mastra,/requestBodyKeys:\["model","prompt","n","response_format"\]/);
+  assert.match(mastra,/старый экземпляр прокси/);
+});

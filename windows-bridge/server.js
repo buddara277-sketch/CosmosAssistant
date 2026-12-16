@@ -828,7 +828,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
     const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(label)||/^(ок|готово)$/i.test(label);
-    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
+    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|воспроизвести|проиграть|пауза|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
     const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(el.href||"");
     const navigationLink=el.tagName==="A"&&!!el.href&&!el.closest("form")&&!riskyLabel&&!riskyHref;
     const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
@@ -980,9 +980,21 @@ async function activeSiteTarget(site) {
   const domains=siteDomains(site);
   if(site!=="current"&&!domains)throw new Error("Укажи current или домен открытой вкладки.");
   const deadline=Date.now()+12000;
-  let lastTabs=[];
+  let lastTabs=[],lastError=null,attempt=0;
   while(Date.now()<=deadline){
-    lastTabs=await edgeTargets();
+    try{
+      lastTabs=await edgeTargets();
+      lastError=null;
+    }catch(error){
+      const retryable=error instanceof TypeError||error.name==="AbortError"||error.name==="TimeoutError"||error.code==="EDGE_CDP_UNAVAILABLE"||error.code==="ECONNREFUSED"||error.code==="ECONNRESET";
+      if(!retryable)throw error;
+      lastError=error;
+      attempt++;
+      const remaining=deadline-Date.now();
+      if(remaining<=0)break;
+      await new Promise(resolve=>setTimeout(resolve,Math.min(1000,250*Math.min(attempt,4),remaining)));
+      continue;
+    }
     const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
     if(site==="current"){
       const target=tracked||lastTabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});
@@ -993,6 +1005,13 @@ async function activeSiteTarget(site) {
       if(target){activeBrowserTargetId=target.id;return target;}
     }
     await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  if(lastError){
+    const error=new Error("Не удалось получить список вкладок Edge через CDP за 12 секунд: "+(lastError.message||String(lastError)));
+    error.code="EDGE_CDP_DISCOVERY_FAILED";
+    error.retryable=true;
+    error.details={causeCode:lastError.code||null,causeName:lastError.name||"Error",attempts:attempt};
+    throw error;
   }
   if(site==="current")throw new Error("Не найдена активная вкладка Edge Cosmos. Открой сайт и повтори действие.");
   const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
@@ -1061,7 +1080,7 @@ async function clickBrowserElement(site,text,confirmed) {
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
     const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|применить|подтверд|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|submit|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(txt)||/^(ок|готово)$/i.test(txt);
-    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(txt);
+    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|воспроизвести|проиграть|пауза|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(txt);
     const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(expectedHref||"");
     const navigationLink=el.tagName==="A"&&!!expectedHref&&!el.closest("form")&&!riskyLabel&&!riskyHref;
     const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
