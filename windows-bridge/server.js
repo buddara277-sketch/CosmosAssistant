@@ -548,7 +548,7 @@ async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = nul
         const state = await edgeEvaluate(target, "({url:location.href,title:document.title,readyState:document.readyState})");
         const actual = new URL(state && state.url || target.url);
         const actualHost = actual.hostname.toLowerCase().replace(/^www\./, "");
-        const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
+        const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost) || ((expectedHost === "vk.com" || expectedHost === "vk.ru") && (actualHost === "vk.com" || actualHost === "vk.ru"));
         if (sameHost && ["interactive", "complete"].includes(state.readyState) && (actual.href === expected.href || actual.href !== String(previousUrl || ""))) {
           activeBrowserTargetId = targetId;
           return { id: targetId, url: actual.href, title: String(state.title || ""), readyState: state.readyState };
