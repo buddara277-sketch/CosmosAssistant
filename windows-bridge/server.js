@@ -1072,11 +1072,16 @@ async function clickBrowserElement(site,text,confirmed) {
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const allElements=[...document.querySelectorAll("*")];
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
-    const ranked=nodes.map(el=>{
+    let ranked=nodes.map(el=>{
       const names=[el.innerText,el.textContent,el.getAttribute("aria-label"),el.getAttribute("title"),el.getAttribute("alt"),el.value].filter(Boolean).map(norm);
       const exact=names.some(v=>v===norm(wanted)),partial=names.some(v=>v.includes(norm(wanted)));
       return {el,score:exact?100:partial?60:0,names};
     }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
+    if(!ranked.length){
+      const needle=norm(wanted);
+      const matches=allElements.filter(visible).map(el=>({el,text:norm(el.innerText||el.textContent||"")})).filter(item=>item.text&&(item.text===needle||item.text.includes(needle))&&!Array.from(item.el.children).some(child=>norm(child.innerText||child.textContent||"")===item.text));
+      ranked=matches.map(item=>({el:item.el,score:item.text===needle?100:60,names:[item.text],textFallback:true})).sort((a,b)=>b.score-a.score);
+    }
     const describe=(item,index,full)=>{
       const el=item.el,r=el.getBoundingClientRect(),s=getComputedStyle(el),parent=el.parentElement;
       let checkVisibility=null;
@@ -1115,11 +1120,16 @@ async function clickBrowserElement(site,text,confirmed) {
     const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
-    const ranked=nodes.map(el=>{
+    let ranked=nodes.map(el=>{
       const names=[el.innerText,el.textContent,el.getAttribute("aria-label"),el.getAttribute("title"),el.getAttribute("alt"),el.value].filter(Boolean).map(norm);
       const exact=names.some(v=>v===norm(wanted)),partial=names.some(v=>v.includes(norm(wanted)));
       return {el,score:exact?100:partial?60:0};
     }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
+    if(!ranked.length){
+      const needle=norm(wanted),all=[...document.querySelectorAll("*")];
+      const matches=all.filter(visible).map(el=>({el,text:norm(el.innerText||el.textContent||"")})).filter(item=>item.text&&(item.text===needle||item.text.includes(needle))&&!Array.from(item.el.children).some(child=>norm(child.innerText||child.textContent||"")===item.text));
+      ranked=matches.map(item=>({el:item.el,score:item.text===needle?100:60})).sort((a,b)=>b.score-a.score);
+    }
     if(!ranked.length)return {ok:false,error:"Элемент исчез до нажатия; обнови страницу и повтори."};
     if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"После повторной проверки найдено несколько элементов; нажатие отменено."};
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
@@ -1840,7 +1850,7 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: "Маршрут не найден." });
   } catch (error) {
-    return send(res, 400, { error: error.message || "Ошибка операции.", code: error.code || "REQUEST_ERROR" });
+    return send(res, 400, { error: error.message || "Ошибка операции.", code: error.code || "REQUEST_ERROR", ...(error.details ? { details: error.details } : {}) });
   }
 });
 
