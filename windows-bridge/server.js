@@ -1472,7 +1472,7 @@ server.listen(PORT, HOST, () => {
   console.log("");
   console.log("Cosmos PC Bridge запущен: http://" + HOST + ":" + PORT);
   console.log("Токен доступа (не публикуйте и не отправляйте его): " + token);
-  console.log("Файлы и Office: чтение документов, создание DOCX/PPTX и резервное копирование.");
+  console.log("Файлы и Office: чтение документов, создание DOCX/XLSX/PPTX и резервное копирование.");
   console.log("Edge Cosmos: публичные сайты, поиск в интернете, клики, формы, Telegram, VK media и загрузка файлов.");
   console.log("Остановка: Ctrl+C.");
   console.log("");
