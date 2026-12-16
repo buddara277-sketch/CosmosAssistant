@@ -156,7 +156,7 @@ $("githubCheck").onclick=async()=>{
 setInterval(()=>{if(accessToken)refreshGitHubMonitor()},60000);
 async function loadRoots(){
  const d=await api("/api/drives"),host=$("workspaceRoots");host.innerHTML="";
- const labels=["Ai","проекты","ЛИЗА","Ai проекты (D:)"];
+ const labels=["Рабочий стол","Документы","Загрузки","Ai проекты (D:)"];
  (d.searchRoots||[]).forEach((p,i)=>{const b=document.createElement("button");b.className="secondary";b.textContent="Открыть "+(labels[i]||p);b.title=p;b.onclick=async()=>{try{await api("/api/open-folder",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:p})});addMessage("ai","Открыта рабочая папка: "+p)}catch(e){addMessage("ai","Не удалось открыть папку: "+e.message)}};host.appendChild(b)});
  if(!host.children.length){host.textContent="Рабочие папки не найдены. Проверь их расположение."}
 }
