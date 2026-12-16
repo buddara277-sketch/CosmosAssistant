@@ -147,7 +147,10 @@ function localRoots() {
   return roots;
 }
 
+let cachedWindowsDesktopPath;
+let windowsDesktopPathResolved = false;
 function windowsDesktopPath() {
+  if (windowsDesktopPathResolved) return cachedWindowsDesktopPath;
   const candidates = [];
   try {
     const registry = spawnSync("reg.exe", [
@@ -169,9 +172,15 @@ function windowsDesktopPath() {
   candidates.push(path.join(os.homedir(), "Desktop"));
   for (const candidate of [...new Set(candidates.filter(Boolean))]) {
     try {
-      if (fs.statSync(candidate).isDirectory()) return fs.realpathSync.native(candidate);
+      if (fs.statSync(candidate).isDirectory()) {
+        cachedWindowsDesktopPath = fs.realpathSync.native(candidate);
+        windowsDesktopPathResolved = true;
+        return cachedWindowsDesktopPath;
+      }
     } catch {}
   }
+  windowsDesktopPathResolved = true;
+  cachedWindowsDesktopPath = null;
   return null;
 }
 
@@ -355,10 +364,10 @@ const LOCAL_FUNCTIONS = [
   { name: "fetch_web_page", description: "Получить и извлечь основной текст публичной веб-страницы по HTTP/HTTPS. Используй после поиска, если сниппета недостаточно для проверки фактов. Не выполняет JavaScript и не заменяет Edge для интерактивных действий. Запрещены локальные/частные IP и небезопасные перенаправления.", parameters: { type: "object", properties: { url: { type: "string", description: "Публичный HTTP/HTTPS URL из результатов поиска или предоставленный пользователем" } }, required: ["url"] } },
   { name: "send_telegram_message", description: "Создать запрос на отправку сообщения в открытый чат Telegram. Bridge сохранит операцию и вернёт confirmationId; фактическая отправка возможна только через confirm_bridge_action после одобрения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" } }, required: ["recipient", "text"] } },
   { name: "upload_browser_file", description: "Запросить прикрепление файла с рабочего стола Windows или из другого разрешённого рабочего каталога к полю загрузки на сайте. Требует отдельного подтверждения пользователя; форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
-  { name: "read_pc_document", description: "Прочитать текстовый документ или извлечь текст из DOCX/DOC, PDF, XLSX/XLS и PPTX/PPT на компьютере.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
-  { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
-  { name: "create_spreadsheet", description: "Создать XLSX-книгу с листом, заголовками и строками данных. Проверить файл после создания. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheetName: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } }, required: ["path", "headers", "rows"] } },
-  { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
+  { name: "read_pc_document", description: "Прочитать поддерживаемый документ, таблицу или презентацию из любой папки рабочего стола Windows, Documents, Downloads или D:\\Ai проекты.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
+  { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в любой папке рабочего стола Windows и других разрешённых рабочих каталогах. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
+  { name: "create_spreadsheet", description: "Создать XLSX-книгу в любой папке рабочего стола Windows и других разрешённых рабочих каталогах. Проверить файл после создания. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheetName: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } }, required: ["path", "headers", "rows"] } },
+  { name: "create_presentation", description: "Создать презентацию PPTX в любой папке рабочего стола Windows и других разрешённых рабочих каталогах. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
   { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
   { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, переиспользуй активную вкладку; не создавай новые окна или вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
@@ -1396,10 +1405,11 @@ async function executeLocalFunction(name, args, context = {}) {
     const stat = await fs.promises.stat(target);
     if (!stat.isDirectory()) throw new Error("Указанный путь не является папкой.");
     const entries = await fs.promises.readdir(target, { withFileTypes: true });
-    return { path: target, items: entries.slice(0, MAX_RESULTS).map(entry => {
+    const visibleEntries = entries.filter(entry => !entry.isDirectory() || !ignoredDirectory(path.join(target, entry.name)));
+    return { path: target, items: visibleEntries.slice(0, MAX_RESULTS).map(entry => {
       const full = path.join(target, entry.name);
       return { name: entry.name, path: full, type: entry.isDirectory() ? "directory" : "file", bytes: entry.isFile() ? safeSize(full) : null };
-    }), truncated: entries.length > MAX_RESULTS };
+    }), truncated: visibleEntries.length > MAX_RESULTS };
   }
   if (name === "write_project_file") return await writeProjectFile(args.path, args.content);
   if (name === "search_internet") return await searchInternet(args.query);
