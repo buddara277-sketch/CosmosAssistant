@@ -53,17 +53,17 @@ test("Bridge exposes only stored confirmation-ID execution, never model-supplied
 });
 test("Enter in forms is gated by any visible action control, not button wording",()=>{
   assert.match(bridge,/if\(value==="Enter"&&confirmed!==true\)/);
-  assert.match(bridge,/form\.querySelectorAll\('button,input\[type=button\],input\[type=submit\],\[role=button\]'\)/);
-  assert.match(bridge,/throw requireConfirmationError\("Enter заблокирован/);
+  assert.match(bridge,/scope\.querySelectorAll\('button,input\[type=submit\],\[role=button\]'\)/);
+  assert.match(bridge,/if\(criticalSubmit\)throw requireConfirmationError\("Enter/);
 });
-test("browser clicks fail closed except explicit read-only allowlist",()=>{
-  assert.match(bridge,/const safeReadOnly=!riskyLabel&&\(safeLabel\|\|navigationLink\|\|el\.getAttribute\("role"\)==="tab"\|\|el\.hasAttribute\("aria-expanded"\)\)/);
-  assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
-  assert.match(bridge,/registerPendingConfirmation\(name, args, error\.message\)/);
+test("browser clicks request confirmation for critical send, purchase and delete actions",()=>{
+  assert.match(bridge,/const criticalAction=/);
+  assert.match(bridge,/if\(criticalAction&&!approved\)/);
+  assert.match(bridge,/confirmationRequired:true/);
 });
 test("site controls require confirmation unless their label is explicitly read-only",()=>{
   assert.match(bridge,/async function setBrowserControl\(site,field,value,confirmed\)/);
-  assert.match(bridge,/if\(!approved&&!\(allowSafeFilter&&el\.tagName==="SELECT"\)\)return \{ok:false,code:"CONFIRMATION_REQUIRED"/);
+  assert.match(bridge,/if\(!approved&&requiresApproval\)return \{ok:false,code:"CONFIRMATION_REQUIRED"/);
   assert.match(bridge,/setBrowserControl\(args\.site, args\.field, args\.value, context\.confirmed === true\)/);
 });
 test("Mastra approval is attached only to Bridge confirmation tool and shows stored operation details",()=>{
@@ -122,7 +122,7 @@ test("media control supports custom player buttons and verifies actual playback"
   assert.match(bridge,/фактическое воспроизведение не подтверждено/);
 });
 test("Mastra generated images default to Downloads and allow explicit destination",()=>{
-  assert.match(mastra,/MAX_CALLS\)\|\|60/);
+  assert.match(mastra,/COSMOS_AGENT_MAX_TOOL_CALLS\)\|\|60/);
   assert.match(mastra,/savePath:z\.string\(\)\.min\(1\)\.max\(1000\)\.optional\(\)/);
   assert.match(mastra,/process\.env\.USERPROFILE\|\|os\.homedir\(\),"Downloads"/);
   assert.match(mastra,/path\.isAbsolute\(savePath\)/);
