@@ -40,7 +40,7 @@ def create_xlsx(payload):
         ws["A1"].font = Font(bold=True, size=14)
         ws["A1"].alignment = Alignment(vertical="center")
         ws.row_dimensions[1].height = 24
-        ws.append([])
+        ws.append([""])
         header_row = 3
     else:
         header_row = 1
