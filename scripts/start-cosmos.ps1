@@ -17,6 +17,35 @@ function Get-InstalledGpt2Giga([string]$Python){
   } catch { return '' }
 }
 function Wait-Port([int]$Port,[string]$Name){for($i=0;$i -lt 25;$i++){if(Test-Port $Port){Write-Host "  $($Name): порт $Port отвечает" -ForegroundColor Green;return $true};Start-Sleep -Seconds 1};Write-Host "  $($Name): порт $Port не открылся" -ForegroundColor Red;return $false}
+function Get-PortOwnerPid([int]$Port){
+  try {
+    $connection=Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop | Select-Object -First 1
+    if($connection){return [int]$connection.OwningProcess}
+  } catch {}
+  $line=netstat -ano -p tcp | Where-Object { $_ -match (":[.]?$Port\\s+.*LISTENING\\s+\\d+$") } | Select-Object -First 1
+  if($line){$parts=($line.Trim() -split '\\s+');return [int]$parts[-1]}
+  return $null
+}
+function Stop-ManagedNodeOnPort([int]$Port,[string]$Name,[string]$ExpectedMarker){
+  if(-not(Test-Port $Port)){return}
+  $owner=Get-PortOwnerPid $Port
+  if(-not $owner){Fail "Порт $Port занят, но PID процесса определить не удалось. Не останавливаю неизвестный процесс."}
+  $managed=$false
+  if(Test-Path -LiteralPath $ProcessFile){
+    try {
+      $records=@(Get-Content -Raw -LiteralPath $ProcessFile | ConvertFrom-Json)
+      $managed=@($records | Where-Object { $_.name -eq $Name -and [int]$_.pid -eq $owner }).Count -gt 0
+    } catch {}
+  }
+  $process=Get-CimInstance Win32_Process -Filter "ProcessId = $owner" -ErrorAction SilentlyContinue
+  if(-not $managed -or -not $process -or $process.Name -ne 'node.exe' -or $process.CommandLine -notlike "*$ExpectedMarker*"){
+    Fail "Порт $Port занят неизвестным процессом PID $owner. Его не останавливаю. Закрой только старый Cosmos $Name и запусти лаунчер снова."
+  }
+  Stop-Process -Id $owner -Force
+  for($i=0;$i -lt 15 -and (Test-Port $Port);$i++){Start-Sleep -Milliseconds 500}
+  if(Test-Port $Port){Fail "Не удалось освободить порт $Port после остановки старого процесса Cosmos $Name."}
+  Write-Host "  Остановлен устаревший Cosmos $Name (PID $owner)" -ForegroundColor Yellow
+}
 function Start-LocalProcess([string]$Name,[string]$File,[string[]]$Arguments,[string]$WorkingDirectory){$out=Join-Path $LogDir "$Name.out.log";$err=Join-Path $LogDir "$Name.err.log";if($Arguments -and $Arguments.Count -gt 0){$p=Start-Process -FilePath $File -ArgumentList $Arguments -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru}else{$p=Start-Process -FilePath $File -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru};$script:Started += [pscustomobject]@{name=$Name;pid=$p.Id;startedAt=(Get-Date).ToString('o')};$script:Started|ConvertTo-Json|Set-Content -LiteralPath $ProcessFile -Encoding UTF8;Write-Host "  Запущен $Name (PID $($p.Id))"}
 Write-Host '';Write-Host 'COSMOS ASSISTANT — запуск полного стека' -ForegroundColor Cyan
 if(-not(Get-Command node -ErrorAction SilentlyContinue)){Fail 'Node.js не найден в PATH.'}
@@ -72,6 +101,9 @@ if(-not $gc -or $gc -match 'replace-with|your-|placeholder'){Fail "Заполн�
 if(-not $mk -or $mk -match 'replace-with|your-|placeholder'){Fail "Заполни GPT2GIGA_API_KEY в $MastraEnv."}
 if($pk -cne $mk){Fail 'GPT2GIGA_API_KEY в двух .env-файлах не совпадают. Значения не выводятся.'}
 $script:Started=@()
+# Replace only Bridge/Mastra processes recorded by this launcher; never kill an unknown process.
+Stop-ManagedNodeOnPort 47821 'bridge' 'server.js'
+Stop-ManagedNodeOnPort 8091 'mastra' 'scripts/mastra-http.mjs'
 if(-not(Test-Port 47821)){Start-LocalProcess 'bridge' (Get-Command node).Source @('--use-system-ca','server.js') $BridgeDir}
 if(-not(Wait-Port 47821 'Windows Bridge')){Fail 'Bridge не запустился. См. launcher-logs\bridge.err.log.'}
 if(-not(Test-Port 8090)){Start-LocalProcess 'proxy' $pythonExe @() $ProxyDir}
@@ -83,8 +115,12 @@ if(-not(Wait-Port 8091 'Mastra API')){Fail 'Mastra не запустился. С
 $headers=@{Authorization="Bearer $token"};$health=$null
 for($i=0;$i -lt 15;$i++){try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/health' -Headers $headers -TimeoutSec 4;break}catch{Start-Sleep -Seconds 1}}
 if(-not $health){Fail 'Mastra API не прошёл авторизованную проверку /health.'}
-if($health.bridge.version -ne '0.7.13'){Fail "На порту 47821 обнаружен Bridge версии '$($health.bridge.version)', ожидалась 0.7.13. Останови старый процесс и запусти этот комплект заново."}
-if($health.mastra.version -ne '0.1.3'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.3. Останови старый процесс и запусти этот комплект заново."}
+$bridgeStatus=Invoke-RestMethod -Uri 'http://127.0.0.1:47821/api/status' -Headers $headers -TimeoutSec 5
+if($bridgeStatus.version -ne '0.7.13' -or $bridgeStatus.access -ne 'desktop-workspace' -or -not $bridgeStatus.workspaceRoots){Fail 'Bridge не подтвердил режим полного рабочего стола. Запусти обновлённый комплект CosmosAssistant.'}
+$desktopRoot=[string]$bridgeStatus.workspaceRoots[0]
+if([IO.Path]::GetFileName($desktopRoot) -notin @('Desktop','Рабочий стол')){Fail "Bridge не определил корень рабочего стола Windows. Найден первый рабочий каталог: $desktopRoot"}
+if($health.bridge.version -ne '0.7.13'){Fail "На порту 47821 обнаружен Bridge версии '$($health.bridge.version)', ожидалась 0.7.13. Проверь обновлённый Bridge."}
+if($health.mastra.version -ne '0.1.4'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.4. Проверь запуск обновлённого комплекта."}
 $bo=[bool]$health.bridge.online;$po=[bool]$health.proxy.online
 Write-Host '';Write-Host 'Проверка соединений:' -ForegroundColor Cyan
 Write-Host "  Bridge: $(if($bo){'ONLINE'}else{'OFFLINE'})";Write-Host "  Proxy:  $(if($po){'ONLINE'}else{'OFFLINE'})";Write-Host "  Mastra: $(if($health.mastra.online){'ONLINE'}else{'OFFLINE'})"
