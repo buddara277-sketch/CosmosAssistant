@@ -11,7 +11,8 @@
     "start": "node --env-file=.env scripts/mastra-http.mjs",
     "check": "node --check scripts/mastra-http.mjs && node --check scripts/bridge-agent.mjs && node scripts/check-approval-contract.mjs",
     "cli": "node --env-file=.env scripts/bridge-agent.mjs",
-    "smoke-test": "node --env-file=.env scripts/smoke-test.mjs"
+    "smoke-test": "node --env-file=.env scripts/smoke-test.mjs",
+    "http-web-smoke-test": "node --env-file=.env scripts/http-web-smoke-test.mjs"
   },
   "dependencies": {
     "@mastra/core": "1.89.0",
