@@ -73,7 +73,8 @@ const start = events.find(event =>
 assert.ok(start?.taskId, "В журнале не найдена новая задача HTTP-first теста.");
 
 const taskEvents = events.filter(event => event.taskId === start.taskId);
-const successes = taskEvents.filter(event => event.event === "tool_success");
+const chronologicalTaskEvents = [...taskEvents].sort((a, b) => Date.parse(a.at || "") - Date.parse(b.at || ""));
+const successes = chronologicalTaskEvents.filter(event => event.event === "tool_success");
 assert.deepEqual(successes.map(event => event.tool), ["search_internet", "fetch_web_page"],
   "Инструменты не выполнились строго в ожидаемом порядке.");
 
@@ -82,7 +83,7 @@ assert.equal(page?.status, 200, "HTTP-загрузчик не подтверди
 assert.match(String(page?.title || ""), /Example Domain/i, "Не получен ожидаемый заголовок example.com.");
 assert.match(String(page?.text || ""), /Example Domain/i, "В извлечённом тексте нет содержимого example.com.");
 
-const browserCalls = taskEvents.filter(event =>
+const browserCalls = chronologicalTaskEvents.filter(event =>
   /^open_website$|^open_browser_url$|^get_browser_snapshot$|^read_browser_page$|^click_browser_|^type_browser_|^press_browser_key$/.test(String(event.tool || ""))
 );
 assert.equal(browserCalls.length, 0, "Тест неожиданно использовал браузерные инструменты: " + JSON.stringify(browserCalls));
