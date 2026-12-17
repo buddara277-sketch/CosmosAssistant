@@ -10,7 +10,7 @@ function Test-Port([int]$Port){$c=[System.Net.Sockets.TcpClient]::new();try{$t=$
 function Read-EnvValue([string]$File,[string]$Name){if(-not(Test-Path $File)){return $null};$line=Get-Content -LiteralPath $File|Where-Object{$_ -match "^\s*$([regex]::Escape($Name))\s*="}|Select-Object -Last 1;if(-not $line){return $null};return (($line -replace "^\s*$([regex]::Escape($Name))\s*=",'').Trim().Trim('"').Trim("'"))}
 function Stop-LocalGpt2Giga([string]$Executable){
   $expected=[IO.Path]::GetFullPath($Executable)
-  $processes=@(Get-CimInstance Win32_Process -Filter "Name = 'gpt2giga.exe'" -ErrorAction SilentlyContinue)
+  $processes=@(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" -ErrorAction SilentlyContinue)
   foreach($process in $processes){
     # gpt2giga.exe is launched through the venv's python.exe. Windows reports
     # the global Python executable in ExecutablePath, so identify the process
