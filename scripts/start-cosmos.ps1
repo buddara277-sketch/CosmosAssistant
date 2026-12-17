@@ -58,9 +58,16 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
     # gpt2giga.exe; require the exact project entry-point path in CommandLine.
     if($process.Name -ieq 'python.exe' -and $process.CommandLine){
       try{
-        $expected=[IO.Path]::GetFullPath($ExpectedExecutable)
-        $commandLine=[string]$process.CommandLine
-        $verified=($commandLine.IndexOf($expected,[StringComparison]::OrdinalIgnoreCase) -ge 0)
+        # The venv launcher may appear in the command line as either the
+        # gpt2giga console entry point or its Python interpreter. Accept
+        # either exact path, but never a global Python process.
+        $expectedEntry=[IO.Path]::GetFullPath($ExpectedExecutable)
+        $scriptsDir=[IO.Path]::GetDirectoryName($expectedEntry)
+        $expectedPython=[IO.Path]::GetFullPath((Join-Path $scriptsDir 'python.exe'))
+        $commandLine=([string]$process.CommandLine).Replace('/','\\')
+        $entryMatch=($commandLine.IndexOf($expectedEntry,[StringComparison]::OrdinalIgnoreCase) -ge 0)
+        $pythonMatch=($commandLine.IndexOf($expectedPython,[StringComparison]::OrdinalIgnoreCase) -ge 0)
+        $verified=($entryMatch -or $pythonMatch)
       }catch{$verified=$false}
     }
   } else {
