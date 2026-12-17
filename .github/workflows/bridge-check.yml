@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - cosmos-pc-bridge
+      - feat/mastra-orchestration-v2
     paths:
       - "windows-bridge/**"
       - "cosmos-mastra-bridge-integration/**"
@@ -15,6 +16,9 @@ on:
     paths:
       - "windows-bridge/**"
       - "cosmos-mastra-bridge-integration/**"
+      - "scripts/**"
+      - "START-COSMOS.cmd"
+      - "STOP-COSMOS.cmd"
       - ".github/workflows/bridge-check.yml"
 
 jobs:

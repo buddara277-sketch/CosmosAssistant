@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([switch]$NoBrowser)
 $ErrorActionPreference='Stop'
 $Root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -49,8 +49,16 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
   }
   if($pids.Count -ne 1){ Fail "Порт $Port занят несколькими процессами ($($pids -join ', ')). Автоматическая остановка отменена." }
   $pidToStop=[int]$pids[0]
-  $process=Get-CimInstance Win32_Process -Filter "ProcessId = $pidToStop" -ErrorAction SilentlyContinue
+  # Request only the fields needed for ownership verification. Some CIM
+  # providers return a partial object when the default property set is used.
+  $process=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $pidToStop" -Property ProcessId,Name,CommandLine -ErrorAction SilentlyContinue
   if(-not $process){ Fail "Не удалось проверить процесс PID $pidToStop на порту $Port. Он не будет остановлен." }
+  $processCommandLine=[string]$process.PSObject.Properties['CommandLine'].Value
+  if([string]::IsNullOrWhiteSpace($processCommandLine)){
+    # Retry with an explicit WQL projection before refusing to identify the process.
+    $process=Get-CimInstance -Query "SELECT ProcessId, Name, CommandLine FROM Win32_Process WHERE ProcessId = $pidToStop" -ErrorAction SilentlyContinue
+    if($process){$processCommandLine=[string]$process.PSObject.Properties['CommandLine'].Value}
+  }
   $verified=$false
   $expectedEntry=''
   $expectedPython=''
@@ -61,7 +69,7 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
     # The proxy entry point is a .exe script launched by the venv Python.
     # Win32_Process.ExecutablePath therefore points to python.exe, not
     # gpt2giga.exe; require the exact project entry-point path in CommandLine.
-    if($process.Name -ieq 'python.exe' -and $process.CommandLine){
+    if($process.Name -ieq 'python.exe' -and -not [string]::IsNullOrWhiteSpace($processCommandLine)){
       try{
         # The venv launcher may appear in the command line as either the
         # gpt2giga console entry point or its Python interpreter. Accept
@@ -69,7 +77,7 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
         $expectedEntry=[IO.Path]::GetFullPath($ExpectedExecutable)
         $scriptsDir=[IO.Path]::GetDirectoryName($expectedEntry)
         $expectedPython=[IO.Path]::GetFullPath((Join-Path $scriptsDir 'python.exe'))
-        $commandLine=[string]$process.CommandLine
+        $commandLine=$processCommandLine
         $entryMatch=($commandLine.IndexOf($expectedEntry,[StringComparison]::OrdinalIgnoreCase) -ge 0)
         $pythonMatch=($commandLine.IndexOf($expectedPython,[StringComparison]::OrdinalIgnoreCase) -ge 0)
         $verified=($entryMatch -or $pythonMatch)
@@ -95,7 +103,7 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
   }
   if(-not $verified){
     if($ExpectedExecutable){
-      Write-Host "  Диагностика Proxy: PID=$pidToStop; Name=$($process.Name); ExpectedExecutable='$ExpectedExecutable'; EntryPoint='$expectedEntry'; VenvPython='$expectedPython'; EntryMatch=$entryMatch; PythonMatch=$pythonMatch; Exception='$verificationError'" -ForegroundColor DarkYellow
+      Write-Host "  Диагностика Proxy: PID=$pidToStop; Name=$($process.Name); CommandLinePresent=$(-not [string]::IsNullOrWhiteSpace($processCommandLine)); CommandLineLength=$($processCommandLine.Length); ExpectedExecutable='$ExpectedExecutable'; EntryPoint='$expectedEntry'; VenvPython='$expectedPython'; EntryMatch=$entryMatch; PythonMatch=$pythonMatch; Exception='$verificationError'" -ForegroundColor DarkYellow
     }
     Fail "Порт $Port занят PID $pidToStop, но его принадлежность CosmosAssistant не подтверждена. Процесс не остановлен. Проверь диагностические значения выше."
   }
@@ -144,7 +152,7 @@ if(Test-Path -LiteralPath $ProcessFile){
 Stop-ManagedPortProcess 'bridge' 47821 $null
 Start-LocalProcess 'bridge' (Get-Command node).Source @('--use-system-ca','server.js') $BridgeDir
 if(-not(Wait-Port 47821 'Windows Bridge')){Fail 'Bridge не запустился. См. launcher-logs\bridge.err.log.'}
-Stop-ManagedPortProcess 'proxy' 8090 $pythonExe
+Stop-ManagedPortProcess -Name 'proxy' -Port 8090 -ExpectedExecutable $pythonExe
 Start-LocalProcess 'proxy' $pythonExe @() $ProxyDir
 if(-not(Wait-Port 8090 'GigaChat Proxy')){Fail 'Proxy не запустился. Проверь credentials и launcher-logs\proxy.err.log.'}
 $tokenPath=Join-Path $env:USERPROFILE '.cosmos-pc-bridge\access-token';for($i=0;$i -lt 10 -and -not(Test-Path $tokenPath);$i++){Start-Sleep -Milliseconds 500}
