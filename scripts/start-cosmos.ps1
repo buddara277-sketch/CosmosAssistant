@@ -52,6 +52,10 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
   $process=Get-CimInstance Win32_Process -Filter "ProcessId = $pidToStop" -ErrorAction SilentlyContinue
   if(-not $process){ Fail "Не удалось проверить процесс PID $pidToStop на порту $Port. Он не будет остановлен." }
   $verified=$false
+  $expectedEntry=''
+  $expectedPython=''
+  $entryMatch=$false
+  $pythonMatch=$false
   if($ExpectedExecutable){
     # The proxy entry point is a .exe script launched by the venv Python.
     # Win32_Process.ExecutablePath therefore points to python.exe, not
@@ -86,7 +90,10 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
     }
   }
   if(-not $verified){
-    Fail "Порт $Port занят PID $pidToStop, но его принадлежность CosmosAssistant не подтверждена. Процесс не остановлен. Проверь конфликт вручную."
+    if($ExpectedExecutable){
+      Write-Host "  Диагностика Proxy: PID=$pidToStop; Name=$($process.Name); EntryPoint='$expectedEntry'; VenvPython='$expectedPython'; EntryMatch=$entryMatch; PythonMatch=$pythonMatch" -ForegroundColor DarkYellow
+    }
+    Fail "Порт $Port занят PID $pidToStop, но его принадлежность CosmosAssistant не подтверждена. Процесс не остановлен. Проверь диагностические значения выше."
   }
   Write-Host "  Перезапускаю принадлежащий CosmosAssistant компонент $Name (PID $pidToStop, порт $Port)..." -ForegroundColor Yellow
   Stop-Process -Id $pidToStop -Force -ErrorAction Stop
