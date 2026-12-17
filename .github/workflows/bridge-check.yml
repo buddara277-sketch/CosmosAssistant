@@ -47,6 +47,10 @@ jobs:
         run: |
           $files = @('scripts/start-cosmos.ps1', 'scripts/stop-cosmos.ps1')
           foreach ($file in $files) {
+            if ($file -eq 'scripts/start-cosmos.ps1') {
+              $bytes = [System.IO.File]::ReadAllBytes((Join-Path $PWD $file))
+              if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) { throw 'start-cosmos.ps1 must be UTF-8 with BOM for Windows PowerShell 5.1' }
+            }
             $tokens = $null
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $file), [ref]$tokens, [ref]$errors) | Out-Null
