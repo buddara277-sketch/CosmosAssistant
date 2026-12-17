@@ -64,7 +64,7 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
         $expectedEntry=[IO.Path]::GetFullPath($ExpectedExecutable)
         $scriptsDir=[IO.Path]::GetDirectoryName($expectedEntry)
         $expectedPython=[IO.Path]::GetFullPath((Join-Path $scriptsDir 'python.exe'))
-        $commandLine=([string]$process.CommandLine).Replace('/','\\')
+        $commandLine=[string]$process.CommandLine
         $entryMatch=($commandLine.IndexOf($expectedEntry,[StringComparison]::OrdinalIgnoreCase) -ge 0)
         $pythonMatch=($commandLine.IndexOf($expectedPython,[StringComparison]::OrdinalIgnoreCase) -ge 0)
         $verified=($entryMatch -or $pythonMatch)
