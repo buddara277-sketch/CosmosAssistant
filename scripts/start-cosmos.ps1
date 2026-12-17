@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([switch]$NoBrowser)
 $ErrorActionPreference='Stop'
 $Root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -25,7 +25,65 @@ function Get-InstalledGpt2Giga([string]$Python){
   try{$probe="import importlib.metadata as m; print(next((d.version for d in m.distributions() if (d.metadata.get('Name') or '').lower() == 'gpt2giga'),''))";$value=& $Python -c $probe 2>$null;if($LASTEXITCODE -ne 0){return ''};return (($value|Select-Object -Last 1) -as [string]).Trim()}catch{return ''}
 }
 function Wait-Port([int]$Port,[string]$Name){for($i=0;$i -lt 25;$i++){if(Test-Port $Port){Write-Host "  $($Name): порт $Port отвечает" -ForegroundColor Green;return $true};Start-Sleep -Seconds 1};Write-Host "  $($Name): порт $Port не открылся" -ForegroundColor Red;return $false}
-function Start-LocalProcess([string]$Name,[string]$File,[string[]]$Arguments,[string]$WorkingDirectory){$out=Join-Path $LogDir "$Name.out.log";$err=Join-Path $LogDir "$Name.err.log";if($Arguments -and $Arguments.Count -gt 0){$p=Start-Process -FilePath $File -ArgumentList $Arguments -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru}else{$p=Start-Process -FilePath $File -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru};$script:Started += [pscustomobject]@{name=$Name;pid=$p.Id;startedAt=(Get-Date).ToString('o')};$script:Started|ConvertTo-Json|Set-Content -LiteralPath $ProcessFile -Encoding UTF8;Write-Host "  Запущен $Name (PID $($p.Id))"}
+
+function Save-LauncherProcesses {
+  @($script:ManagedProcesses) | ConvertTo-Json | Set-Content -LiteralPath $ProcessFile -Encoding UTF8
+}
+function Get-PortListenerPids([int]$Port) {
+  try {
+    return @((Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop |
+      Select-Object -ExpandProperty OwningProcess -Unique) | ForEach-Object { [int]$_ })
+  } catch {
+    if(Test-Port $Port){ Fail "Порт $Port занят, но Windows не смогла определить PID слушателя. Ничего не остановлено." }
+    return @()
+  }
+}
+function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecutable) {
+  $pids=@(Get-PortListenerPids $Port)
+  if($pids.Count -eq 0){
+    $script:ManagedProcesses=@($script:ManagedProcesses | Where-Object { $_.name -ne $Name })
+    Save-LauncherProcesses
+    return
+  }
+  if($pids.Count -ne 1){ Fail "Порт $Port занят несколькими процессами ($($pids -join ', ')). Автоматическая остановка отменена." }
+  $pidToStop=[int]$pids[0]
+  $process=Get-CimInstance Win32_Process -Filter "ProcessId = $pidToStop" -ErrorAction SilentlyContinue
+  if(-not $process){ Fail "Не удалось проверить процесс PID $pidToStop на порту $Port. Он не будет остановлен." }
+  $verified=$false
+  if($ExpectedExecutable){
+    if($process.ExecutablePath){
+      try{$actual=[IO.Path]::GetFullPath([string]$process.ExecutablePath);$expected=[IO.Path]::GetFullPath($ExpectedExecutable);$verified=($actual -ieq $expected)}catch{$verified=$false}
+    }
+  } else {
+    $record=@($script:ManagedProcesses | Where-Object { $_.name -eq $Name -and [int]$_.pid -eq $pidToStop } | Select-Object -First 1)
+    if($record.Count -eq 1 -and $process.Name -ieq 'node.exe' -and $process.CommandLine){
+      $argsMatch=$false
+      if($Name -eq 'bridge'){$argsMatch=($process.CommandLine -match '(?i)--use-system-ca' -and $process.CommandLine -match '(?i)(^|[\\/\s])server\.js(?:\s|$)')}
+      if($Name -eq 'mastra'){$argsMatch=($process.CommandLine -match '(?i)--env-file[=\s]+\.env' -and $process.CommandLine -match '(?i)scripts[\\/]mastra-http\.mjs')}
+      $created=$process.CreationDate
+      $recorded=[DateTimeOffset]::MinValue
+      $parsed=[DateTimeOffset]::TryParse([string]$record[0].startedAt,[ref]$recorded)
+      if($parsed -and $created -and $argsMatch){
+        $createdOffset=[DateTimeOffset]$created
+        $verified=([Math]::Abs(($createdOffset-$recorded).TotalSeconds) -le 10)
+      }
+    }
+  }
+  if(-not $verified){
+    Fail "Порт $Port занят PID $pidToStop, но его принадлежность CosmosAssistant не подтверждена. Процесс не остановлен. Проверь конфликт вручную."
+  }
+  Write-Host "  Перезапускаю принадлежащий CosmosAssistant компонент $Name (PID $pidToStop, порт $Port)..." -ForegroundColor Yellow
+  Stop-Process -Id $pidToStop -Force -ErrorAction Stop
+  for($i=0;$i -lt 40;$i++){
+    if(-not (Get-PortListenerPids $Port).Count){break}
+    Start-Sleep -Milliseconds 250
+  }
+  if((Get-PortListenerPids $Port).Count){Fail "Процесс $Name остановлен не полностью: порт $Port всё ещё занят."}
+  $script:ManagedProcesses=@($script:ManagedProcesses | Where-Object { $_.name -ne $Name })
+  Save-LauncherProcesses
+}
+
+function Start-LocalProcess([string]$Name,[string]$File,[string[]]$Arguments,[string]$WorkingDirectory){$out=Join-Path $LogDir "$Name.out.log";$err=Join-Path $LogDir "$Name.err.log";if($Arguments -and $Arguments.Count -gt 0){$p=Start-Process -FilePath $File -ArgumentList $Arguments -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru}else{$p=Start-Process -FilePath $File -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru};$entry=[pscustomobject]@{name=$Name;pid=$p.Id;startedAt=(Get-Date).ToString('o')};$script:Started += $entry;$script:ManagedProcesses=@($script:ManagedProcesses | Where-Object { $_.name -ne $Name }) + $entry;Save-LauncherProcesses;Write-Host "  Запущен $Name (PID $($p.Id))"}
 Write-Host '';Write-Host 'COSMOS ASSISTANT — запуск полного стека' -ForegroundColor Cyan
 if(-not(Get-Command node -ErrorAction SilentlyContinue)){Fail 'Node.js не найден в PATH.'}
 if(-not(Get-Command npm -ErrorAction SilentlyContinue)){Fail 'npm не найден в PATH.'}
@@ -52,13 +110,20 @@ if(-not $gc -or $gc -match 'replace-with|your-|placeholder'){Fail "Заполн�
 if(-not $mk -or $mk -match 'replace-with|your-|placeholder'){Fail "Заполни GPT2GIGA_API_KEY в $MastraEnv."}
 if($pk -cne $mk){Fail 'GPT2GIGA_API_KEY в двух .env-файлах не совпадают. Значения не выводятся.'}
 $script:Started=@()
-if(-not(Test-Port 47821)){Start-LocalProcess 'bridge' (Get-Command node).Source @('--use-system-ca','server.js') $BridgeDir}
+$script:ManagedProcesses=@()
+if(Test-Path -LiteralPath $ProcessFile){
+  try{$loaded=Get-Content -Raw -LiteralPath $ProcessFile | ConvertFrom-Json -ErrorAction Stop;$script:ManagedProcesses=@($loaded | Where-Object { $_.name -and $_.pid -and $_.startedAt })}catch{Fail "Файл launcher-processes.json повреждён или имеет неверный формат: $ProcessFile. Он не изменён."}
+}
+Stop-ManagedPortProcess 'bridge' 47821 $null
+Start-LocalProcess 'bridge' (Get-Command node).Source @('--use-system-ca','server.js') $BridgeDir
 if(-not(Wait-Port 47821 'Windows Bridge')){Fail 'Bridge не запустился. См. launcher-logs\bridge.err.log.'}
-if(-not(Test-Port 8090)){Start-LocalProcess 'proxy' $pythonExe @() $ProxyDir}
+Stop-ManagedPortProcess 'proxy' 8090 $pythonExe
+Start-LocalProcess 'proxy' $pythonExe @() $ProxyDir
 if(-not(Wait-Port 8090 'GigaChat Proxy')){Fail 'Proxy не запустился. Проверь credentials и launcher-logs\proxy.err.log.'}
 $tokenPath=Join-Path $env:USERPROFILE '.cosmos-pc-bridge\access-token';for($i=0;$i -lt 10 -and -not(Test-Path $tokenPath);$i++){Start-Sleep -Milliseconds 500}
 if(-not(Test-Path $tokenPath)){Fail "Не найден токен Bridge: $tokenPath"};$token=(Get-Content -Raw -LiteralPath $tokenPath).Trim();if(-not $token){Fail 'Файл токена Bridge пуст.'}
-if(-not(Test-Port 8091)){Start-LocalProcess 'mastra' (Get-Command node).Source @('--env-file=.env','scripts/mastra-http.mjs') $MastraDir}
+Stop-ManagedPortProcess 'mastra' 8091 $null
+Start-LocalProcess 'mastra' (Get-Command node).Source @('--env-file=.env','scripts/mastra-http.mjs') $MastraDir
 if(-not(Wait-Port 8091 'Mastra API')){Fail 'Mastra не запустился. См. launcher-logs\mastra.err.log.'}
 $headers=@{Authorization="Bearer $token"};$health=$null
 for($i=0;$i -lt 15;$i++){try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/health' -Headers $headers -TimeoutSec 4;break}catch{Start-Sleep -Seconds 1}}
@@ -66,7 +131,7 @@ if(-not $health){Fail 'Mastra API не прошёл авторизованную
 $bo=[bool]$health.bridge.online;$po=[bool]$health.proxy.online
 Write-Host '';Write-Host 'Проверка соединений:' -ForegroundColor Cyan
 Write-Host "  Bridge: $(if($bo){'ONLINE'}else{'OFFLINE'})";Write-Host "  Proxy:  $(if($po){'ONLINE'}else{'OFFLINE'})";Write-Host "  Mastra: $(if($health.mastra.online){'ONLINE'}else{'OFFLINE'})"
-if($script:Started.Count){$script:Started|ConvertTo-Json|Set-Content -LiteralPath $ProcessFile -Encoding UTF8}
+Save-LauncherProcesses
 if(-not $bo -or -not $po){Write-Host "Сервисы запущены, но цепочка не готова. Журналы: $LogDir" -ForegroundColor Yellow;exit 2}
 Write-Host 'Все три компонента отвечают. UI: http://127.0.0.1:47821' -ForegroundColor Green
 if(-not $NoBrowser){Start-Process 'http://127.0.0.1:47821'}
