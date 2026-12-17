@@ -21,6 +21,7 @@
 ### 3. Mastra — `cosmos-mastra-bridge-integration/`
 
 - Получает каталог инструментов из `GET /api/agent/tools`.
+- Предоставляет HTTP API на `127.0.0.1:8091` для UI: `/api/chat`, `/api/approval`, `/api/history`, `/api/journal`, `/api/config` и `/health`.
 - Создаёт Mastra tools динамически из JSON Schema Bridge.
 - Вызывает Bridge через локальный HTTP API.
 - Запрашивает подтверждение для действий из списка риска.
@@ -38,7 +39,7 @@ Browser UI (served by Bridge)
 Windows Bridge :47821  <---- Mastra tools / REST calls
         ^
         |
-Mastra Agent (CLI today; HTTP adapter planned)
+Mastra Agent + HTTP API :8091
         |
         v
 GigaChat Proxy :8090
@@ -69,4 +70,4 @@ GigaChat cloud API
 
 ## Текущее ограничение
 
-Существующая веб-страница в `windows-bridge/index.html` пока использует API Bridge. Mastra работает отдельным CLI-процессом. Единый маршрут «UI → Mastra → GigaChat Proxy → Bridge tools» ещё нужно реализовать и протестировать. Не считать текущую CLI-интеграцию подключённой к интерфейсу.
+Диалог веб-страницы подключён к Mastra HTTP API. Поиск документов/папок, открытие локальных файлов и GitHub Monitor пока остаются прямыми вызовами Bridge. Полная runtime-проверка всей цепочки на Windows ещё не выполнена.

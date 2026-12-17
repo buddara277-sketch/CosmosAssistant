@@ -6,10 +6,15 @@ on:
       - cosmos-pc-bridge
     paths:
       - "windows-bridge/**"
+      - "cosmos-mastra-bridge-integration/**"
+      - "scripts/**"
+      - "START-COSMOS.cmd"
+      - "STOP-COSMOS.cmd"
       - ".github/workflows/bridge-check.yml"
   pull_request:
     paths:
       - "windows-bridge/**"
+      - "cosmos-mastra-bridge-integration/**"
       - ".github/workflows/bridge-check.yml"
 
 jobs:
@@ -28,6 +33,22 @@ jobs:
           node --check windows-bridge/github-monitor.js
       - name: Check package.json
         run: node -e "JSON.parse(require('fs').readFileSync('windows-bridge/package.json','utf8')); console.log('package.json OK')"
+      - name: Check Mastra integration
+        run: |
+          node --check cosmos-mastra-bridge-integration/scripts/mastra-http.mjs
+          node --check cosmos-mastra-bridge-integration/scripts/bridge-agent.mjs
+          node -e "JSON.parse(require('fs').readFileSync('cosmos-mastra-bridge-integration/package.json','utf8')); console.log('Mastra package.json OK')"
+      - name: Check PowerShell launchers
+        shell: pwsh
+        run: |
+          $files = @('scripts/start-cosmos.ps1', 'scripts/stop-cosmos.ps1')
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $file), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) { $errors | Format-List | Out-String | Write-Error }
+          }
+          Write-Host 'PowerShell launchers syntax OK'
       - name: Check inline panel scripts
         run: |
           node <<'NODE'
