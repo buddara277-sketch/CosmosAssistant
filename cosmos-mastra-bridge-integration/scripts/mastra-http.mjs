@@ -35,9 +35,12 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
   if(!activeTask)return{ok:false,code:"NO_ACTIVE_TASK",error:"Нет активной задачи."};const args=structuredClone(input||{}),sig=def.name+":"+hash(args);
   if(activeTask.seen.has(sig)){await log("duplicate_blocked",{taskId:activeTask.id,tool:def.name,args});return{ok:false,code:"DUPLICATE_CALL_BLOCKED",error:"Повтор идентичного действия остановлен."}}
   if(activeTask.calls>=MAX_CALLS)return{ok:false,code:"TOOL_BUDGET_EXCEEDED",error:"Достигнут лимит вызовов инструментов."};
-  activeTask.seen.add(sig);activeTask.calls++;if(["send_telegram_message","click_browser_ref","click_browser_element","press_browser_key","create_spreadsheet"].includes(def.name))args.confirmed=needsApproval(def.name,args);
-  const started=Date.now();await log("tool_start",{taskId:activeTask.id,tool:def.name,args,call:activeTask.calls});
-  try{const out=await bridge("/api/agent/tools/execute",{method:"POST",body:JSON.stringify({name:def.name,args})}),result=out.result,failed=result&&typeof result==="object"&&(result.ok===false||result.success===false||Boolean(result.error));
+  activeTask.seen.add(sig);activeTask.calls++;
+  // Mastra's requireToolApproval suspends risky calls before execute(). Once
+  // resumed, forward that approval out-of-band; never pollute tool arguments.
+  const approvedByOrchestrator=needsApproval(def.name,args);
+  const started=Date.now();await log("tool_start",{taskId:activeTask.id,tool:def.name,args,call:activeTask.calls,approvedByOrchestrator});
+  try{const out=await bridge("/api/agent/tools/execute",{method:"POST",body:JSON.stringify({name:def.name,args,approvedByOrchestrator})}),result=out.result,failed=result&&typeof result==="object"&&(result.ok===false||result.success===false||Boolean(result.error));
    await log(failed?"tool_failure":"tool_success",{taskId:activeTask.id,tool:def.name,args,durationMs:Date.now()-started,result});
    if(failed)return{ok:false,code:result.code||"TOOL_FAILED",error:result.error||result.message||"Действие не выполнено.",retryable:Boolean(result.retryable)};return{ok:true,result}
   }catch(e){await log("tool_error",{taskId:activeTask.id,tool:def.name,args,durationMs:Date.now()-started,code:e.code,error:e.message,stack:e.stack});return{ok:false,code:e.code||"TOOL_ERROR",error:e.message||String(e),retryable:Boolean(e.retryable)}}
