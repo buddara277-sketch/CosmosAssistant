@@ -151,7 +151,7 @@ async function handler(req,res){const origin=req.headers.origin||"";if(req.metho
      await log("attachment_task_error",{taskId:task.id,code:e.code,error:e.message,uploaded:uploaded.map(x=>x.name)});
      return send(res,502,{error:"Не удалось обработать вложения: "+e.message},origin);
     }finally{
-     for(const item of uploaded)fetch(MODEL_URL+"/"+ "files/"+encodeURIComponent(item.id)+"/delete",{method:"POST",headers:{Authorization:"Bearer "+API_KEY},signal:AbortSignal.timeout(15000)}).then(r=>{if(!r.ok)log("attachment_cleanup_failed",{fileId:item.id,status:r.status}).catch(()=>{})}).catch(e=>log("attachment_cleanup_failed",{fileId:item.id,error:e.message}).catch(()=>{}));
+     for(const item of uploaded)fetch(MODEL_URL+"/files/"+encodeURIComponent(item.id)+"/delete",{method:"POST",headers:{Authorization:"Bearer "+API_KEY},signal:AbortSignal.timeout(15000)}).then(r=>{if(!r.ok)log("attachment_cleanup_failed",{fileId:item.id,status:r.status}).catch(()=>{})}).catch(e=>log("attachment_cleanup_failed",{fileId:item.id,error:e.message}).catch(()=>{}));
     }
    }
    const a=await ensureAgent(),agentMessages=messages.concat([{role:"user",content:fullPrompt}]);
