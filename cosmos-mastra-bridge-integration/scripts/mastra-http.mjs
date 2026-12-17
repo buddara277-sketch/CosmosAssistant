@@ -16,7 +16,7 @@ const TOKEN_FILE=env.COSMOS_BRIDGE_TOKEN_FILE||path.join(os.homedir(),".cosmos-p
 const WORKSPACE=path.resolve("workspace"), HISTORY_FILE=path.join(WORKSPACE,"cosmos-agent-history.json");
 const JOURNAL_FILE=path.join(WORKSPACE,"cosmos-agent-journal.jsonl"), DEBUG_FILE=path.join(WORKSPACE,"cosmos-agent-debug.jsonl"), CONFIG_FILE=path.join(WORKSPACE,"cosmos-agent-config.json");
 const MAX_STEPS=Number(env.COSMOS_AGENT_MAX_STEPS)||24, MAX_CALLS=Number(env.COSMOS_AGENT_MAX_TOOL_CALLS)||30;
-const TIMEOUT=Number(env.COSMOS_BRIDGE_TIMEOUT_MS)||120000, MAX_BODY=1024*1024, APPROVAL_TTL=10*60*1000;
+const TIMEOUT=Number(env.COSMOS_BRIDGE_TIMEOUT_MS)||120000, MAX_BODY=30*1024*1024, APPROVAL_TTL=10*60*1000;
 const labels={write_project_file:"изменить файл проекта",create_or_edit_document:"создать или изменить документ",create_presentation:"создать презентацию",create_spreadsheet:"создать таблицу Excel",send_telegram_message:"отправить сообщение",upload_browser_file:"загрузить файл",click_browser_ref:"нажать на элемент страницы"};
 const alwaysApprove=new Set(Object.keys(labels).filter(name=>name!=="click_browser_ref")), risky=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|подтверд|принять|соглас|отказ|войти|выход|send|publish|delete|remove|buy|pay|checkout|order|apply|submit|confirm|subscribe|follow|like|save|change|update|add|cart|favorite|activate|enable|disable|join|share|invite|register|login|logout|sign in|sign out|agree|accept|reject)/i;
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
@@ -55,6 +55,37 @@ async function checkProxy(){if(!API_KEY)return{online:false,detail:"Не зад�
 async function checkBridge(){try{await bridge("/api/status");return{online:true,detail:"Bridge отвечает"}}catch(e){return{online:false,detail:e.message}}}
 async function continueResult(result,id,messages,currentAgent,task){if(result.finishReason==="suspended"){const a=approvalInfo(result);pending.set(a.id,{result,conversationId:id,messages,agent:currentAgent,task,expiresAt:Date.now()+APPROVAL_TTL});await log("approval_required",{taskId:task.id,tool:a.toolName,args:a.args});return{status:"approval_required",approval:{id:a.id,toolName:a.toolName,label:a.label,args:a.args},conversationId:id}}
  const answer=String(result.text||"Не удалось получить ответ.");messages.push({role:"assistant",content:answer});await saveHistory(id,messages);await log("task_complete",{taskId:task.id,toolCalls:task.calls});if(activeTask?.id===task.id)activeTask=null;return{status:"complete",text:answer,conversationId:id,toolCalls:task.calls}}
+const uploadMimeByExtension={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",tif:"image/tiff",tiff:"image/tiff",bmp:"image/bmp",pdf:"application/pdf",doc:"application/msword",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",ppt:"application/vnd.ms-powerpoint",pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",epub:"application/epub"};
+function proxyModelId(value){return String(value||"").replace(/^custom\\//,"")}
+async function uploadAttachment(item){
+ const ext=path.extname(item.name).slice(1).toLowerCase(),mime=uploadMimeByExtension[ext];
+ if(!mime)throw Error("Формат файла не поддерживается GigaChat: "+item.name);
+ const match=typeof item.dataUrl==="string"?item.dataUrl.match(/^data:[^;]+;base64,([A-Za-z0-9+/=]+)$/):null;
+ if(!match)throw Error("Не удалось прочитать файл: "+item.name);
+ const bytes=Buffer.from(match[1],"base64");
+ if(!bytes.length||bytes.length>10*1024*1024)throw Error("Файл пуст или превышает 10 МБ: "+item.name);
+ const form=new FormData();
+ form.append("file",new Blob([bytes],{type:mime}),path.basename(item.name));
+ form.append("purpose","general");
+ const response=await fetch(MODEL_URL+"/files",{method:"POST",headers:{Authorization:"Bearer "+API_KEY},body:form,signal:AbortSignal.timeout(90000)});
+ const payload=await response.json().catch(()=>({}));
+ if(!response.ok||!payload.id)throw Object.assign(Error(payload.message||payload.error?.message||("Не удалось загрузить файл в GigaChat (HTTP "+response.status+").")),{code:"GIGACHAT_FILE_UPLOAD_FAILED"});
+ return{id:payload.id,name:item.name,mime,bytes:bytes.length};
+}
+async function requestGigaChatAttachments(prompt,history,files,withDocumentFunction){
+ const messages=history.filter(m=>["user","assistant"].includes(m.role)).slice(-20).map(m=>({role:m.role,content:String(m.content||"")}));
+ if(files.some(x=>x.mime.startsWith("image/"))){
+  for(let i=0;i<files.length;i++)messages.push({role:"user",content:i===0?prompt:"Дополнительное изображение для сравнения с предыдущими изображениями.",attachments:[files[i].id]});
+ }else messages.push({role:"user",content:prompt,attachments:files.map(x=>x.id)});
+ const body={model:proxyModelId(modelId),messages,stream:false};
+ if(withDocumentFunction)body.function_call="auto";
+ const response=await fetch(MODEL_URL+"/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+API_KEY,"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(180000)});
+ const payload=await response.json().catch(()=>({}));
+ if(!response.ok)throw Object.assign(Error(payload.error?.message||payload.message||("GigaChat attachments HTTP "+response.status)),{code:"GIGACHAT_ATTACHMENT_CHAT_FAILED"});
+ const answer=payload.choices?.[0]?.message?.content;
+ if(typeof answer!=="string"||!answer.trim())throw Error("GigaChat не вернул ответ по вложениям.");
+ return answer;
+}
 async function handler(req,res){const origin=req.headers.origin||"";if(req.method==="OPTIONS"){if(["http://127.0.0.1:47821","http://localhost:47821"].includes(origin)){res.writeHead(204,{"access-control-allow-origin":origin,"access-control-allow-methods":"GET,POST,OPTIONS","access-control-allow-headers":"Authorization,Content-Type","access-control-max-age":"600","vary":"Origin"});return res.end()}return send(res,403,{error:"Origin is not allowed."},origin)}
  if(!authorized(req))return send(res,401,{error:"Не удалось авторизовать запрос. Проверь подключение Bridge."},origin);const url=new URL(req.url,"http://"+HOST+":"+PORT);
  try{
@@ -65,7 +96,76 @@ async function handler(req,res){const origin=req.headers.origin||"";if(req.metho
   if(req.method==="GET"&&url.pathname==="/api/history"){const id=conversationId(url.searchParams.get("conversationId"));return send(res,200,{conversationId:id,messages:await readHistory(id)},origin)}
   if(req.method==="GET"&&url.pathname==="/api/journal"){const limit=Math.max(1,Math.min(300,Number(url.searchParams.get("limit"))||100)),raw=await readFile(JOURNAL_FILE,"utf8").catch(()=>"");const events=raw.split("\n").filter(Boolean).slice(-limit).reverse().map(x=>{try{return JSON.parse(x)}catch{return null}}).filter(Boolean);return send(res,200,{events,debug:debugEnabled},origin)}
   if(req.method==="POST"&&url.pathname==="/api/debug"){debugEnabled=(await readJson(req)).enabled===true;await log(debugEnabled?"debug_enabled":"debug_disabled");return send(res,200,{debug:debugEnabled},origin)}
-  if(req.method==="POST"&&url.pathname==="/api/chat"){if(activeTask)return send(res,409,{error:"Предыдущая задача выполняется или ожидает подтверждения."},origin);const d=await readJson(req),id=conversationId(d.conversationId),prompt=String(d.message||"").trim();if(!prompt||prompt.length>30000)return send(res,400,{error:"Команда пуста или превышает допустимую длину."},origin);const a=await ensureAgent(),messages=await readHistory(id);messages.push({role:"user",content:prompt});const task={id:randomUUID(),calls:0,seen:new Set()};activeTask=task;await log("task_start",{taskId:task.id,conversationId:id});try{const result=await a.generate(messages,{maxSteps:MAX_STEPS,requireToolApproval:({toolName,args})=>needsApproval(toolName,args)});return send(res,200,await continueResult(result,id,messages,a,task),origin)}catch(e){await log("task_error",{taskId:task.id,code:e.code,error:e.message,stack:e.stack,details:e.details,originalError:e.details?.originalError?.message,cause:e.cause?.message,toolCalls:task.calls});if(activeTask?.id===task.id)activeTask=null;return send(res,502,{error:"Не удалось завершить задачу. Подробности доступны в журнале."},origin)}}
+  if(req.method==="POST"&&url.pathname==="/api/chat"){
+   if(activeTask)return send(res,409,{error:"Предыдущая задача выполняется или ожидает подтверждения."},origin);
+   const d=await readJson(req),id=conversationId(d.conversationId),prompt=String(d.message||"").trim(),attachments=Array.isArray(d.attachments)?d.attachments:[];
+   if(!prompt&&!attachments.length)return send(res,400,{error:"Добавь команду, файл или фотографию."},origin);
+   if(prompt.length>30000)return send(res,400,{error:"Команда превышает допустимую длину."},origin);
+   if(attachments.length>10)return send(res,400,{error:"Можно передать не более 10 вложений."},origin);
+   let totalBytes=0;const inlineText=[];
+   for(const item of attachments){
+    if(!item||typeof item!=="object"||typeof item.name!=="string"||item.name.length>240)return send(res,400,{error:"Некорректные данные вложения."},origin);
+    if(item.kind==="text"){
+     const text=String(item.text||""),size=Buffer.byteLength(text,"utf8");
+     if(size>2*1024*1024)return send(res,413,{error:"Текстовое вложение превышает 2 МБ."},origin);
+     totalBytes+=size;inlineText.push("\\n\\n--- Файл: "+path.basename(item.name)+" ---\\n"+text);
+    }else if(item.kind==="document"){
+     const match=typeof item.dataUrl==="string"?item.dataUrl.match(/^data:[^;]+;base64,([A-Za-z0-9+/=]+)$/):null;
+     if(!match)return send(res,400,{error:"Некорректное содержимое файла: "+item.name},origin);
+     const size=Buffer.from(match[1],"base64").length;
+     if(!size||size>10*1024*1024)return send(res,413,{error:"Файл пуст или превышает 10 МБ: "+item.name},origin);
+     totalBytes+=size;
+    }else return send(res,400,{error:"Неподдерживаемый тип вложения."},origin);
+   }
+   if(totalBytes>20*1024*1024)return send(res,413,{error:"Общий размер вложений превышает 20 МБ."},origin);
+   const fullPrompt=(prompt||"Проанализируй приложенные материалы.")+inlineText.join("");
+   const messages=await readHistory(id);
+   if(attachments.some(x=>x.kind==="document")){
+    if(!API_KEY)return send(res,503,{error:"Не настроен ключ GigaChat Proxy для обработки вложений."},origin);
+    const task={id:randomUUID(),calls:0,seen:new Set(),images:[]};activeTask=task;
+    const uploaded=[];await log("attachment_task_start",{taskId:task.id,conversationId:id,count:attachments.length});
+    try{
+     for(const item of attachments.filter(x=>x.kind==="document"))uploaded.push(await uploadAttachment(item));
+     const imageFiles=uploaded.filter(x=>x.mime.startsWith("image/")),documentFiles=uploaded.filter(x=>!x.mime.startsWith("image/"));
+     let answer="";
+     if(documentFiles.length)answer+=await requestGigaChatAttachments(fullPrompt,messages,documentFiles,true);
+     if(imageFiles.length){
+      const imagePrompt=answer?fullPrompt+"\\n\\nТакже сопоставь изображения с результатом анализа документов ниже:\\n"+answer:fullPrompt;
+      const imageAnswer=await requestGigaChatAttachments(imagePrompt,messages,imageFiles,false);
+      answer+=(answer?"\\n\\nАнализ изображений:\\n":"")+imageAnswer;
+      if(/(создай.{0,30}(картин|изображен)|сгенерируй.{0,30}(картин|изображен)|сделай.{0,30}(картин|изображен)|объедини.{0,40}(картин|изображен)|перенеси стиль|стилизуй|отредактируй изображени|измени изображени)/i.test(fullPrompt)){
+       const agent=await ensureAgent(),generationTask={id:randomUUID(),calls:0,seen:new Set(),images:[]};activeTask=generationTask;
+       const generationMessages=[...messages,{role:"user",content:fullPrompt+"\\n\\nВизуальный анализ приложенных референсов:\\n"+imageAnswer+"\\n\\nИспользуй этот анализ как описание референсов и создай новое изображение по запросу. Это реконструкция по визуальному анализу, а не пиксельное редактирование исходников."}];
+       await log("reference_image_generation_start",{taskId:generationTask.id,sourceImageCount:imageFiles.length});
+       const generated=await agent.generate(generationMessages,{maxSteps:MAX_STEPS,requireToolApproval:({toolName,args})=>needsApproval(toolName,args)});
+       return send(res,200,await continueResult(generated,id,generationMessages,agent,generationTask),origin);
+      }
+     }
+     messages.push({role:"user",content:fullPrompt+"\\n[Вложения: "+uploaded.map(x=>x.name).join(", ")+"]"});
+     messages.push({role:"assistant",content:answer});await saveHistory(id,messages);
+     await log("attachment_task_complete",{taskId:task.id,uploaded:uploaded.map(x=>({name:x.name,mime:x.mime,bytes:x.bytes})),answerLength:answer.length});
+     if(activeTask?.id===task.id)activeTask=null;
+     return send(res,200,{status:"complete",text:answer,conversationId:id,toolCalls:0,images:[]},origin);
+    }catch(e){
+     if(activeTask?.id===task.id)activeTask=null;
+     await log("attachment_task_error",{taskId:task.id,code:e.code,error:e.message,uploaded:uploaded.map(x=>x.name)});
+     return send(res,502,{error:"Не удалось обработать вложения: "+e.message},origin);
+    }finally{
+     for(const item of uploaded)fetch(MODEL_URL+"/"+ "files/"+encodeURIComponent(item.id)+"/delete",{method:"POST",headers:{Authorization:"Bearer "+API_KEY},signal:AbortSignal.timeout(15000)}).then(r=>{if(!r.ok)log("attachment_cleanup_failed",{fileId:item.id,status:r.status}).catch(()=>{})}).catch(e=>log("attachment_cleanup_failed",{fileId:item.id,error:e.message}).catch(()=>{}));
+    }
+   }
+   const a=await ensureAgent(),agentMessages=messages.concat([{role:"user",content:fullPrompt}]);
+   const task={id:randomUUID(),calls:0,seen:new Set()};activeTask=task;
+   await log("task_start",{taskId:task.id,conversationId:id,attachmentCount:attachments.length});
+   try{
+    const result=await a.generate(agentMessages,{maxSteps:MAX_STEPS,requireToolApproval:({toolName,args})=>needsApproval(toolName,args)});
+    return send(res,200,await continueResult(result,id,agentMessages,a,task),origin);
+   }catch(e){
+    await log("task_error",{taskId:task.id,code:e.code,error:e.message,stack:e.stack,details:e.details,originalError:e.details?.originalError?.message,cause:e.cause?.message,toolCalls:task.calls});
+    if(activeTask?.id===task.id)activeTask=null;
+    return send(res,502,{error:"Не удалось завершить задачу. Подробности доступны в журнале."},origin);
+   }
+  }
   if(req.method==="POST"&&url.pathname==="/api/approval"){const d=await readJson(req),key=String(d.approvalId||""),item=pending.get(key);if(!item||item.expiresAt<Date.now()){if(item){pending.delete(key);if(activeTask?.id===item.task.id)activeTask=null;}return send(res,410,{error:"Запрос подтверждения истёк. Проверь состояние действия и запусти задачу заново."},origin)}pending.delete(key);const{result,conversationId:id,messages,agent:currentAgent,task}=item;const approved=d.approved===true;await log("approval_decision",{taskId:task.id,tool:result.suspendPayload?.toolName,args:result.suspendPayload?.args,approved});try{const resumed=approved?await currentAgent.approveToolCallGenerate({runId:result.runId,toolCallId:result.suspendPayload.toolCallId}):await currentAgent.declineToolCallGenerate({runId:result.runId,toolCallId:result.suspendPayload.toolCallId,reason:"Пользователь отменил действие."});return send(res,200,await continueResult(resumed,id,messages,currentAgent,task),origin)}catch(e){await log("task_error",{taskId:task.id,code:e.code,error:e.message,stack:e.stack,details:e.details,originalError:e.details?.originalError?.message,cause:e.cause?.message,toolCalls:task.calls});if(activeTask?.id===task.id)activeTask=null;return send(res,502,{error:"Не удалось продолжить задачу. Проверь фактическое состояние действия."},origin)}}
   return send(res,404,{error:"Маршрут не найден."},origin)
  }catch(e){await log("api_error",{route:url.pathname,code:e.code,error:e.message});return send(res,400,{error:e.message||"Ошибка запроса."},origin)}
