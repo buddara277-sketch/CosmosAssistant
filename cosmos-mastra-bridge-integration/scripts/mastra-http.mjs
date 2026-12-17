@@ -35,7 +35,7 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
   if(!activeTask)return{ok:false,code:"NO_ACTIVE_TASK",error:"Нет активной задачи."};const args=structuredClone(input||{}),sig=def.name+":"+hash(args);
   if(activeTask.seen.has(sig)){await log("duplicate_blocked",{taskId:activeTask.id,tool:def.name,args});return{ok:false,code:"DUPLICATE_CALL_BLOCKED",error:"Повтор идентичного действия остановлен."}}
   if(activeTask.calls>=MAX_CALLS)return{ok:false,code:"TOOL_BUDGET_EXCEEDED",error:"Достигнут лимит вызовов инструментов."};
-  activeTask.seen.add(sig);activeTask.calls++;if(["send_telegram_message","click_browser_ref","click_browser_element","create_spreadsheet"].includes(def.name))args.confirmed=needsApproval(def.name,args);
+  activeTask.seen.add(sig);activeTask.calls++;if(["send_telegram_message","click_browser_ref","click_browser_element","press_browser_key","create_spreadsheet"].includes(def.name))args.confirmed=needsApproval(def.name,args);
   const started=Date.now();await log("tool_start",{taskId:activeTask.id,tool:def.name,args,call:activeTask.calls});
   try{const out=await bridge("/api/agent/tools/execute",{method:"POST",body:JSON.stringify({name:def.name,args})}),result=out.result,failed=result&&typeof result==="object"&&(result.ok===false||result.success===false||Boolean(result.error));
    await log(failed?"tool_failure":"tool_success",{taskId:activeTask.id,tool:def.name,args,durationMs:Date.now()-started,result});
