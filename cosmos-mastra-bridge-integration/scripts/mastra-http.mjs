@@ -3,7 +3,9 @@ import { Mastra } from "@mastra/core";
 import { createTool } from "@mastra/core/tools";
 import { LibSQLStore } from "@mastra/libsql";
 import { z } from "zod";
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import http from "node:http";
 import { isIP } from "node:net";
 import os from "node:os";
@@ -17,6 +19,21 @@ const TOKEN_FILE=env.COSMOS_BRIDGE_TOKEN_FILE||path.join(os.homedir(),".cosmos-p
 const WORKSPACE=path.resolve("workspace"), HISTORY_FILE=path.join(WORKSPACE,"cosmos-agent-history.json");
 const JOURNAL_FILE=path.join(WORKSPACE,"cosmos-agent-journal.jsonl"), DEBUG_FILE=path.join(WORKSPACE,"cosmos-agent-debug.jsonl"), CONFIG_FILE=path.join(WORKSPACE,"cosmos-agent-config.json");
 const MAX_STEPS=Number(env.COSMOS_AGENT_MAX_STEPS)||24, MAX_CALLS=Number(env.COSMOS_AGENT_MAX_TOOL_CALLS)||30;
+const execFileAsync=promisify(execFile);
+async function convertImageToJpeg(bytes,mimeType){
+ if(mimeType==="image/jpeg")return bytes;
+ const tempDir=await mkdtemp(path.join(os.tmpdir(),"cosmos-image-"));
+ const source=path.join(tempDir,"source-image"),destination=path.join(tempDir,"converted.jpg");
+ try{
+  await writeFile(source,bytes,{flag:"wx"});
+  const script="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing; $img=[System.Drawing.Image]::FromFile($args[0]); try { $codec=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1; if(-not $codec){throw 'JPEG encoder unavailable'}; $img.Save($args[1],$codec,$null) } finally { $img.Dispose() }";
+  await execFileAsync("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",script,source,destination],{windowsHide:true,timeout:60000,maxBuffer:1024*1024});
+  const jpeg=await readFile(destination);
+  if(jpeg.length<4||!jpeg.subarray(0,3).equals(Buffer.from("ffd8ff","hex"))||!jpeg.subarray(jpeg.length-2).equals(Buffer.from("ffd9","hex")))throw Error("Конвертер не создал корректный JPEG.");
+  return jpeg;
+ }finally{await rm(tempDir,{recursive:true,force:true}).catch(()=>{});}
+}
+
 const TIMEOUT=Number(env.COSMOS_BRIDGE_TIMEOUT_MS)||120000, MAX_BODY=32*1024*1024, APPROVAL_TTL=3*60*1000;
 const labels={write_project_file:"изменить файл проекта",create_or_edit_document:"создать или изменить документ",create_presentation:"создать презентацию",create_spreadsheet:"создать таблицу Excel",send_telegram_message:"отправить сообщение в Telegram",upload_browser_file:"прикрепить файл к сайту",click_browser_ref:"нажать элемент страницы",click_browser_element:"нажать элемент страницы",press_browser_key:"нажать Enter",set_browser_control:"изменить настройку на сайте",confirm_bridge_action:"подтвердить действие"};
 const browserMutationTools=new Set(["open_website","open_browser_url","click_browser_ref","type_browser_ref","press_browser_key","click_browser_element","type_browser_text","set_browser_control","scroll_browser_page","wait_browser_page","upload_browser_file","control_browser_media"]);
@@ -107,7 +124,7 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
     const message=upstreamMessage||("GigaChat image HTTP "+response.status);
     const error=Object.assign(new Error(parameter?message+" (параметр: "+parameter+")":message),{
      code:"GIGACHAT_IMAGE_HTTP_"+response.status,
-     details:{httpStatus:response.status,endpoint,requestModel,expectedProxyVersion:"0.3.3a1",requestBodyKeys:["model","prompt","n","response_format"],parameter,upstreamMessage,upstreamCode:upstream.code||payload.code||null,errorType:upstream.type||null}
+     details:{httpStatus:response.status,endpoint,requestModel,expectedProxyVersion:"0.3.3a1",requestBodyKeys:["model","prompt","n","response_format"],parameter,upstreamMessage,upstreamCode:upstream.code||payload.code||null,errorType:upstream.type||null,requestId:response.headers.get("x-request-id")||response.headers.get("x-correlation-id")||response.headers.get("request-id")||null}
     });
     throw error;
    }
@@ -115,18 +132,20 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
    if(typeof encoded!=="string"||!encoded.length)throw Object.assign(Error("GigaChat не вернул изображение в b64_json."),{code:"GIGACHAT_IMAGE_EMPTY",details:{endpoint,requestModel,responseKeys:Object.keys(payload||{}),expectedProxyVersion:"0.3.3a1"}});
    const bytes=Buffer.from(encoded,"base64");
    if(!bytes.length||bytes.length>20*1024*1024)throw Object.assign(Error("Размер изображения пуст или превышает 20 МБ."),{code:"GIGACHAT_IMAGE_SIZE"});
-   let mimeType,extension;
-   if(bytes.subarray(0,8).equals(Buffer.from("89504e470d0a1a0a","hex"))){mimeType="image/png";extension="png"}
-   else if(bytes.subarray(0,3).equals(Buffer.from("ffd8ff","hex"))){mimeType="image/jpeg";extension="jpg"}
-   else if(bytes.length>=12&&bytes.toString("ascii",0,4)==="RIFF"&&bytes.toString("ascii",8,12)==="WEBP"){mimeType="image/webp";extension="webp"}
+   let sourceMimeType;
+   if(bytes.subarray(0,8).equals(Buffer.from("89504e470d0a1a0a","hex")))sourceMimeType="image/png";
+   else if(bytes.subarray(0,3).equals(Buffer.from("ffd8ff","hex")))sourceMimeType="image/jpeg";
+   else if(bytes.length>=12&&bytes.toString("ascii",0,4)==="RIFF"&&bytes.toString("ascii",8,12)==="WEBP")sourceMimeType="image/webp";
    else throw Object.assign(Error("Формат изображения GigaChat не распознан."),{code:"GIGACHAT_IMAGE_FORMAT"});
-   const dir=path.join(WORKSPACE,"gigachat-images");await mkdir(dir,{recursive:true});
-   const fileName="gigachat-"+randomUUID()+"."+extension,filePath=path.join(dir,fileName);
-   await writeFile(filePath,bytes,{flag:"wx"});
-   const image={id:randomUUID(),fileName,filePath,mimeType,dataUrl:"data:"+mimeType+";base64,"+encoded};
+   const jpeg=await convertImageToJpeg(bytes,sourceMimeType);
+   const dir=path.join(os.homedir(),"Downloads");await mkdir(dir,{recursive:true});
+   const fileName="cosmos-image-"+new Date().toISOString().replace(/[:.]/g,"-")+"-"+randomUUID().slice(0,8)+".jpg",filePath=path.join(dir,fileName);
+   await writeFile(filePath,jpeg,{flag:"wx"});
+   const jpegBase64=jpeg.toString("base64"),mimeType="image/jpeg";
+   const image={id:randomUUID(),fileName,filePath,mimeType,dataUrl:"data:image/jpeg;base64,"+jpegBase64};
    activeTask.images.push(image);
-   await log("gigachat_image_success",{taskId:activeTask.id,fileName,bytes:bytes.length,durationMs:Date.now()-started});
-   return{ok:true,result:{saved:true,fileName,path:filePath,bytes:bytes.length,mimeType}};
+   await log("gigachat_image_success",{taskId:activeTask.id,fileName,bytes:jpeg.length,sourceMimeType,durationMs:Date.now()-started});
+   return{ok:true,result:{saved:true,fileName,path:filePath,bytes:jpeg.length,mimeType}};
   }catch(e){
    await log("gigachat_image_failure",{taskId:activeTask.id,code:e.code,error:e.message,details:e.details||null,durationMs:Date.now()-started});
    const parameter=e.details?.parameter;
