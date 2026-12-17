@@ -41,6 +41,7 @@ function Get-PortListenerPids([int]$Port) {
   }
 }
 function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecutable) {
+  $script:OwnershipDiagnostic=$null
   $pids=@(Get-PortListenerPids $Port)
   if($pids.Count -eq 0){
     $script:ManagedProcesses=@($script:ManagedProcesses | Where-Object { $_.name -ne $Name })
