@@ -12,9 +12,11 @@ function Stop-LocalGpt2Giga([string]$Executable){
   $expected=[IO.Path]::GetFullPath($Executable)
   $processes=@(Get-CimInstance Win32_Process -Filter "Name = 'gpt2giga.exe'" -ErrorAction SilentlyContinue)
   foreach($process in $processes){
-    if(-not $process.ExecutablePath){continue}
-    try{$actual=[IO.Path]::GetFullPath([string]$process.ExecutablePath)}catch{continue}
-    if($actual -ine $expected){continue}
+    # gpt2giga.exe is launched through the venv's python.exe. Windows reports
+    # the global Python executable in ExecutablePath, so identify the process
+    # by the exact venv entry-point path present in its command line.
+    if(-not $process.CommandLine){continue}
+    if(([string]$process.CommandLine).IndexOf($expected,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
     Write-Host "Останавливаю старый Cosmos GigaChat Proxy (PID $($process.ProcessId)) для обновления..." -ForegroundColor Yellow
     Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
     for($i=0;$i -lt 20;$i++){if(-not(Get-Process -Id ([int]$process.ProcessId) -ErrorAction SilentlyContinue)){break};Start-Sleep -Milliseconds 250}
@@ -51,8 +53,15 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
   if(-not $process){ Fail "Не удалось проверить процесс PID $pidToStop на порту $Port. Он не будет остановлен." }
   $verified=$false
   if($ExpectedExecutable){
-    if($process.ExecutablePath){
-      try{$actual=[IO.Path]::GetFullPath([string]$process.ExecutablePath);$expected=[IO.Path]::GetFullPath($ExpectedExecutable);$verified=($actual -ieq $expected)}catch{$verified=$false}
+    # The proxy entry point is a .exe script launched by the venv Python.
+    # Win32_Process.ExecutablePath therefore points to python.exe, not
+    # gpt2giga.exe; require the exact project entry-point path in CommandLine.
+    if($process.Name -ieq 'python.exe' -and $process.CommandLine){
+      try{
+        $expected=[IO.Path]::GetFullPath($ExpectedExecutable)
+        $commandLine=[string]$process.CommandLine
+        $verified=($commandLine.IndexOf($expected,[StringComparison]::OrdinalIgnoreCase) -ge 0)
+      }catch{$verified=$false}
     }
   } else {
     $record=@($script:ManagedProcesses | Where-Object { $_.name -eq $Name -and [int]$_.pid -eq $pidToStop } | Select-Object -First 1)
