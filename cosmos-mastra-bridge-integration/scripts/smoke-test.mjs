@@ -68,7 +68,7 @@ const success = (journal.events || []).find(event =>
 );
 assert.ok(success, "В журнале нет подтверждённого успешного результата search_pc_files от этого теста.");
 assert.ok(success.result && typeof success.result === "object", "Bridge не вернул структурированный результат инструмента.");
-assert.equal(success.result.ok, false, "Bridge сообщил об ошибке выполнения инструмента.");
+assert.ok(Array.isArray(success.result.results), "Bridge вернул неожиданный формат результата search_pc_files.");
 console.log("   Найден tool_success с результатом Windows Bridge.");
 
 console.log("4/4 Контрольный цикл подтверждён.");
