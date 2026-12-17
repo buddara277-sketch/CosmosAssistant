@@ -18,10 +18,11 @@ This document is a guardrail for the agent-runtime refactor. The existing connec
 
 Mastra's `requireToolApproval` is the approval authority for calls made by the Mastra agent. Once a user approves a suspended call, Mastra forwards an out-of-band `approvedByOrchestrator: true` flag to the existing Bridge execute route.
 
-- The flag is not part of a tool's JSON schema and is never added to model-generated tool arguments.
-- The Bridge accepts the flag only for an explicit protected-tool allowlist.
-- If the flag is absent, the Bridge keeps its legacy confirmation behavior unchanged.
-- Unapproved calls continue to be blocked by Bridge-side checks.
+- Mastra marks its requests with the out-of-band `orchestrated: true` field; after approval it additionally sends `approvedByOrchestrator: true`.
+- Neither field is part of a tool's JSON schema or model-generated tool arguments.
+- The Bridge accepts the approval flag only for an explicit protected-tool allowlist.
+- For orchestrated calls, a stricter Bridge-side confirmation check is returned as a structured error to Mastra instead of creating a second Bridge confirmation. The agent must stop and ask the user; it must not retry the action.
+- Calls without `orchestrated: true` retain the legacy Bridge confirmation behavior unchanged.
 - Browser-control changes are conservatively routed through Mastra approval to avoid an unhandled second Bridge confirmation.
 
 This removes the split approval path for Mastra-originated calls without changing the catalog or the public route shape. The optional field is backward-compatible.
@@ -29,7 +30,7 @@ This removes the split approval path for Mastra-originated calls without changin
 ## Migration sequence
 
 1. Stabilize the existing Mastra ↔ Bridge contract and single-approval hand-off.
-2. Add contract checks for catalog shape, required tool names, argument schemas, and execution response envelopes.
+2. Add and run contract checks for required catalog names, approval hand-off metadata, and the legacy non-Mastra confirmation path; extend these checks to full parameter-schema and response-envelope snapshots.
 3. Improve task lifecycle, idempotency, timeout classification, and recovery without changing tool interfaces.
 4. Add direct HTTP search/fetch as preferred read-only web tools; keep browser execution as fallback for JavaScript, authenticated, and interactive sites.
 5. Evaluate Playwright as a separate browser executor behind the existing tool adapter. Do not replace CDP until parity tests pass.
