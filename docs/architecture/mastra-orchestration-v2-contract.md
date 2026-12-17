@@ -45,3 +45,22 @@ This removes the split approval path for Mastra-originated calls without changin
 - Rejected or expired approvals do not execute.
 - A failed or timed-out browser operation is not reported as successful without checking the actual page state.
 - No changes are made to `main` as part of this branch.
+
+
+## Cutover acceptance test
+
+The migration is not considered complete based on installation, startup, or syntax checks alone. The acceptance criterion is one successful real tool round-trip on the target local stack:
+
+- Mastra API: `http://127.0.0.1:8091`
+- Windows Bridge: `http://127.0.0.1:47821`
+- GigaChat Proxy: `http://127.0.0.1:8090`
+
+After replacing the files and starting the stack, run from `cosmos-mastra-bridge-integration`:
+
+```powershell
+npm run smoke-test
+```
+
+The test authenticates with the existing local Bridge access token, checks `GET /health` (Mastra, Bridge, Proxy), then sends a unique `POST /api/chat` request instructing the agent to call the read-only `search_pc_files` tool exactly once. It then verifies the Mastra journal contains a successful `tool_success` event with the expected tool and arguments, and that the Bridge returned the structured search result.
+
+A PASS proves the live path `Mastra API → Mastra Agent → Windows Bridge → Mastra result`. A health response, a process starting, a syntax check, or a tool catalog response alone does not satisfy this acceptance criterion. The test performs no file writes, browser clicks, uploads, or external sends.
