@@ -56,7 +56,7 @@ async function checkBridge(){try{await bridge("/api/status");return{online:true,
 async function continueResult(result,id,messages,currentAgent,task){if(result.finishReason==="suspended"){const a=approvalInfo(result);pending.set(a.id,{result,conversationId:id,messages,agent:currentAgent,task,expiresAt:Date.now()+APPROVAL_TTL});await log("approval_required",{taskId:task.id,tool:a.toolName,args:a.args});return{status:"approval_required",approval:{id:a.id,toolName:a.toolName,label:a.label,args:a.args},conversationId:id}}
  const answer=String(result.text||"Не удалось получить ответ.");messages.push({role:"assistant",content:answer});await saveHistory(id,messages);await log("task_complete",{taskId:task.id,toolCalls:task.calls});if(activeTask?.id===task.id)activeTask=null;return{status:"complete",text:answer,conversationId:id,toolCalls:task.calls}}
 const uploadMimeByExtension={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",tif:"image/tiff",tiff:"image/tiff",bmp:"image/bmp",pdf:"application/pdf",doc:"application/msword",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",ppt:"application/vnd.ms-powerpoint",pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",epub:"application/epub"};
-function proxyModelId(value){return String(value||"").replace(/^custom\\//,"")}
+function proxyModelId(value){const id=String(value||"");return id.startsWith("custom/")?id.slice(7):id}
 async function uploadAttachment(item){
  const ext=path.extname(item.name).slice(1).toLowerCase(),mime=uploadMimeByExtension[ext];
  if(!mime)throw Error("Формат файла не поддерживается GigaChat: "+item.name);
@@ -108,7 +108,7 @@ async function handler(req,res){const origin=req.headers.origin||"";if(req.metho
     if(item.kind==="text"){
      const text=String(item.text||""),size=Buffer.byteLength(text,"utf8");
      if(size>2*1024*1024)return send(res,413,{error:"Текстовое вложение превышает 2 МБ."},origin);
-     totalBytes+=size;inlineText.push("\\n\\n--- Файл: "+path.basename(item.name)+" ---\\n"+text);
+     totalBytes+=size;inlineText.push("\n\n--- Файл: "+path.basename(item.name)+" ---\n"+text);
     }else if(item.kind==="document"){
      const match=typeof item.dataUrl==="string"?item.dataUrl.match(/^data:[^;]+;base64,([A-Za-z0-9+/=]+)$/):null;
      if(!match)return send(res,400,{error:"Некорректное содержимое файла: "+item.name},origin);
@@ -130,18 +130,18 @@ async function handler(req,res){const origin=req.headers.origin||"";if(req.metho
      let answer="";
      if(documentFiles.length)answer+=await requestGigaChatAttachments(fullPrompt,messages,documentFiles,true);
      if(imageFiles.length){
-      const imagePrompt=answer?fullPrompt+"\\n\\nТакже сопоставь изображения с результатом анализа документов ниже:\\n"+answer:fullPrompt;
+      const imagePrompt=answer?fullPrompt+"\n\nТакже сопоставь изображения с результатом анализа документов ниже:\n"+answer:fullPrompt;
       const imageAnswer=await requestGigaChatAttachments(imagePrompt,messages,imageFiles,false);
-      answer+=(answer?"\\n\\nАнализ изображений:\\n":"")+imageAnswer;
+      answer+=(answer?"\n\nАнализ изображений:\n":"")+imageAnswer;
       if(/(создай.{0,30}(картин|изображен)|сгенерируй.{0,30}(картин|изображен)|сделай.{0,30}(картин|изображен)|объедини.{0,40}(картин|изображен)|перенеси стиль|стилизуй|отредактируй изображени|измени изображени)/i.test(fullPrompt)){
        const agent=await ensureAgent(),generationTask={id:randomUUID(),calls:0,seen:new Set(),images:[]};activeTask=generationTask;
-       const generationMessages=[...messages,{role:"user",content:fullPrompt+"\\n\\nВизуальный анализ приложенных референсов:\\n"+imageAnswer+"\\n\\nИспользуй этот анализ как описание референсов и создай новое изображение по запросу. Это реконструкция по визуальному анализу, а не пиксельное редактирование исходников."}];
+       const generationMessages=[...messages,{role:"user",content:fullPrompt+"\n\nВизуальный анализ приложенных референсов:\n"+imageAnswer+"\n\nИспользуй этот анализ как описание референсов и создай новое изображение по запросу. Это реконструкция по визуальному анализу, а не пиксельное редактирование исходников."}];
        await log("reference_image_generation_start",{taskId:generationTask.id,sourceImageCount:imageFiles.length});
        const generated=await agent.generate(generationMessages,{maxSteps:MAX_STEPS,requireToolApproval:({toolName,args})=>needsApproval(toolName,args)});
        return send(res,200,await continueResult(generated,id,generationMessages,agent,generationTask),origin);
       }
      }
-     messages.push({role:"user",content:fullPrompt+"\\n[Вложения: "+uploaded.map(x=>x.name).join(", ")+"]"});
+     messages.push({role:"user",content:fullPrompt+"\n[Вложения: "+uploaded.map(x=>x.name).join(", ")+"]"});
      messages.push({role:"assistant",content:answer});await saveHistory(id,messages);
      await log("attachment_task_complete",{taskId:task.id,uploaded:uploaded.map(x=>({name:x.name,mime:x.mime,bytes:x.bytes})),answerLength:answer.length});
      if(activeTask?.id===task.id)activeTask=null;
