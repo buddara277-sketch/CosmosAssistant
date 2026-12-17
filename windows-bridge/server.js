@@ -585,8 +585,8 @@ async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Управление Edge Default доступно только в Windows.");
   const targetUrl = await assertPublicBrowserUrl(input);
 
-  // The supported way to expose CDP for the real Default profile is Edge's
-  // edge://inspect > Remote debugging > Allow remote debugging for this browser instance.
+  // Reuse the signed-in Default profile. Edge requires the user to enable
+  // remote debugging for this running instance from edge://inspect.
   let existing = [];
   let cdpError = null;
   try { existing = await edgeTargets(); } catch (error) { cdpError = error; }
@@ -601,7 +601,7 @@ async function openBrowserSite(input) {
     return {
       success: true, tabId: target.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
       reusedTab: true, profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
-      message: "Переход выполнен в авторизованной вкладке обычного Edge (Default). Новое окно и новый профиль не создавались."
+      message: "Переход выполнен в авторизованной вкладке Edge Default."
     };
   }
 
@@ -612,27 +612,56 @@ async function openBrowserSite(input) {
     throw error;
   }
   const owners = findEdgeProcessesUsingDefaultProfile(running);
-  if (!owners.length) {
-    // Open the built-in setup page without command-line debugging switches.
-    // The user explicitly enables remote debugging for this Edge instance.
-    const edge = findEdgeExecutable();
-    await launchDetached(edge, ["edge://inspect"]);
+
+  // Always bring the setup page to the foreground, including when Edge is
+  // already running. Launching the edge:// URL reuses the existing profile.
+  const edge = findEdgeExecutable();
+  try { await launchDetached(edge, ["edge://inspect"]); }
+  catch (error) {
+    error.details = { ...(error.details || {}), edgeRunning: owners.length > 0 };
+    throw error;
   }
+
+  // Give the user time to enable the documented checkbox. As soon as Edge
+  // publishes DevToolsActivePort, reconnect and continue this same request.
+  const deadline = Date.now() + 35000;
+  let lastConnectError = cdpError;
+  while (Date.now() < deadline) {
+    try {
+      const targets = await edgeTargets();
+      if (targets.length) {
+        const target = targets.find(item => item.id === activeBrowserTargetId) ||
+          targets.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || targets[0];
+        activeBrowserTargetId = target.id;
+        const previousUrl = target.url || "about:blank";
+        await edgeEvaluate(target, "location.assign(" + JSON.stringify(targetUrl) + ")");
+        const loaded = await waitForBrowserNavigation(target.id, targetUrl, previousUrl, 20000);
+        browserSnapshots.clear();
+        return {
+          success: true, tabId: target.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
+          reusedTab: true, profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
+          remoteDebuggingEnabledDuringRequest: true,
+          message: "Удалённая отладка Edge включена; переход выполнен в авторизованном профиле."
+        };
+      }
+    } catch (error) { lastConnectError = error; }
+    await new Promise(resolve => setTimeout(resolve, 750));
+  }
+
   const error = new Error(
-    "Для подключения к авторизованному профилю Edge Default включи удалённую отладку в самом браузере: открой edge://inspect, слева выбери Remote debugging и отметь Allow remote debugging for this browser instance. После появления DevToolsActivePort повтори команду. Bridge не закрывает Edge, не запускает второй профиль и не использует отдельный EdgeProfile."
+    "Edge открыл edge://inspect в существующем профиле. Чтобы разрешить подключение, один раз включи Remote debugging → Allow remote debugging for this browser instance. Bridge уже ожидает DevToolsActivePort 35 секунд; после включения повтори команду. Браузер не закрывался, профиль не копировался и новый профиль не создавался."
   );
   error.code = "EDGE_REMOTE_DEBUGGING_SETUP_REQUIRED";
   error.details = {
     profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
-    edgeRunning: owners.length > 0,
-    cdpError: String(cdpError && cdpError.message || cdpError || "").slice(0, 300),
-    setupUrl: "edge://inspect",
-    setupSteps: ["Open edge://inspect", "Select Remote debugging", "Enable Allow remote debugging for this browser instance"],
-    duplicateLaunchPrevented: owners.length > 0
+    edgeRunning: owners.length > 0, setupUrl: "edge://inspect",
+    setupSteps: ["На открытой странице выбрать Remote debugging", "Включить Allow remote debugging for this browser instance"],
+    waitMs: 35000, devToolsActivePort: EDGE_DEVTOOLS_ACTIVE_PORT,
+    cdpError: String(lastConnectError && lastConnectError.message || lastConnectError || "").slice(0, 300),
+    duplicateLaunchPrevented: true
   };
   throw error;
 }
-
 
 async function readEdgeDevToolsPort() {
   let raw;
