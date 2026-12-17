@@ -481,7 +481,7 @@ async function assertPublicBrowserUrl(input) {
 
 async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = null, timeoutMs = 20000) {
   const expected = new URL(expectedUrl);
-  const expectedHost = expected.hostname.toLowerCase().replace(/^www\\./, "");
+  const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
   const previous = String(previousUrl || "");
   const deadline = Date.now() + timeoutMs;
   let lastUrl = null;
@@ -491,7 +491,7 @@ async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = nul
   function belongsToExpectedSite(value) {
     try {
       const actual = new URL(value);
-      const host = actual.hostname.toLowerCase().replace(/^www\\./, "");
+      const host = actual.hostname.toLowerCase().replace(/^www\./, "");
       return host === expectedHost || host.endsWith("." + expectedHost);
     } catch { return false; }
   }
