@@ -56,6 +56,7 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
   $expectedPython=''
   $entryMatch=$false
   $pythonMatch=$false
+  $verificationError=''
   if($ExpectedExecutable){
     # The proxy entry point is a .exe script launched by the venv Python.
     # Win32_Process.ExecutablePath therefore points to python.exe, not
@@ -72,7 +73,10 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
         $entryMatch=($commandLine.IndexOf($expectedEntry,[StringComparison]::OrdinalIgnoreCase) -ge 0)
         $pythonMatch=($commandLine.IndexOf($expectedPython,[StringComparison]::OrdinalIgnoreCase) -ge 0)
         $verified=($entryMatch -or $pythonMatch)
-      }catch{$verified=$false}
+      }catch{
+        $verified=$false
+        $verificationError=$_.Exception.Message
+      }
     }
   } else {
     $record=@($script:ManagedProcesses | Where-Object { $_.name -eq $Name -and [int]$_.pid -eq $pidToStop } | Select-Object -First 1)
@@ -91,7 +95,7 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
   }
   if(-not $verified){
     if($ExpectedExecutable){
-      Write-Host "  Диагностика Proxy: PID=$pidToStop; Name=$($process.Name); EntryPoint='$expectedEntry'; VenvPython='$expectedPython'; EntryMatch=$entryMatch; PythonMatch=$pythonMatch" -ForegroundColor DarkYellow
+      Write-Host "  Диагностика Proxy: PID=$pidToStop; Name=$($process.Name); ExpectedExecutable='$ExpectedExecutable'; EntryPoint='$expectedEntry'; VenvPython='$expectedPython'; EntryMatch=$entryMatch; PythonMatch=$pythonMatch; Exception='$verificationError'" -ForegroundColor DarkYellow
     }
     Fail "Порт $Port занят PID $pidToStop, но его принадлежность CosmosAssistant не подтверждена. Процесс не остановлен. Проверь диагностические значения выше."
   }
