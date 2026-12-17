@@ -318,8 +318,8 @@ const LOCAL_FUNCTIONS = [
   { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "create_spreadsheet", description: "Создать XLSX-книгу с листом, заголовками и строками данных. Проверить файл после создания. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheetName: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } }, required: ["path", "headers", "rows"] } },
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
-  { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
-  { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, переиспользуй активную вкладку; не создавай новые окна или вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
+  { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в авторизованном Microsoft Edge Default. При первом подключении автоматически открыть edge://inspect и дождаться разрешения Remote debugging; затем использовать текущую вкладку. Не создавать второй профиль.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
+  { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в авторизованном Microsoft Edge Default. При первом подключении автоматически открыть edge://inspect и дождаться разрешения Remote debugging; затем переиспользовать активную вкладку. Не создавать второй профиль или новые вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
 
@@ -624,7 +624,7 @@ async function openBrowserSite(input) {
 
   // Give the user time to enable the documented checkbox. As soon as Edge
   // publishes DevToolsActivePort, reconnect and continue this same request.
-  const deadline = Date.now() + 35000;
+  const deadline = Date.now() + 90000;
   let lastConnectError = cdpError;
   while (Date.now() < deadline) {
     try {
@@ -649,14 +649,14 @@ async function openBrowserSite(input) {
   }
 
   const error = new Error(
-    "Edge открыл edge://inspect в существующем профиле. Чтобы разрешить подключение, один раз включи Remote debugging → Allow remote debugging for this browser instance. Bridge уже ожидает DevToolsActivePort 35 секунд; после включения повтори команду. Браузер не закрывался, профиль не копировался и новый профиль не создавался."
+    "Edge открыл edge://inspect в существующем авторизованном профиле Default. На странице Remote debugging включи Allow remote debugging for this browser instance. Если Edge показал отдельный диалог подтверждения удалённой отладки, подтверди его. Bridge ожидает появления DevToolsActivePort и доступности вкладок до 90 секунд; после истечения времени повтори команду. Браузер не закрывался, профиль не копировался и второй профиль не создавался."
   );
   error.code = "EDGE_REMOTE_DEBUGGING_SETUP_REQUIRED";
   error.details = {
     profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
     edgeRunning: owners.length > 0, setupUrl: "edge://inspect",
     setupSteps: ["На открытой странице выбрать Remote debugging", "Включить Allow remote debugging for this browser instance"],
-    waitMs: 35000, devToolsActivePort: EDGE_DEVTOOLS_ACTIVE_PORT,
+    waitMs: 90000, devToolsActivePort: EDGE_DEVTOOLS_ACTIVE_PORT,
     cdpError: String(lastConnectError && lastConnectError.message || lastConnectError || "").slice(0, 300),
     duplicateLaunchPrevented: true
   };
@@ -1503,7 +1503,7 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
   if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value, context.confirmed === true);
   if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
-  if (name === "open_browser_url") return await openBrowserUrl(args.url);
+  if (name === "open_browser_url") return await openBrowserSite(args.url);
   if (name === "open_website") return await openBrowserSite(args.url);
   if (name === "show_text_in_notepad") {
     if (process.platform !== "win32") throw new Error("Блокнот доступен только в Windows.");
