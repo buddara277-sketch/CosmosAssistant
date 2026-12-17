@@ -933,7 +933,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
     const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(label)||/^(ок|готово)$/i.test(label);
-    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|воспроизвести|проиграть|пауза|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
+    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|воспроизвести|проиграть|пауза|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|открыть|перейти|просмотреть|читать|open|go|view|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
     const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(el.href||"");
     const navigationLink=el.tagName==="A"&&!!el.href&&!el.closest("form")&&!riskyLabel&&!riskyHref;
     const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
@@ -979,13 +979,15 @@ async function typeBrowserRef(site,snapshotId,ref,value){
   browserSnapshots.delete(snapshotId);
   return result;
 }
-async function pressBrowserKey(site,key,confirmed){
+async function pressBrowserKey(site,key,confirmed,purpose){
   const target=await activeSiteTarget(site||"current"),value=String(key||"").trim();
   const keys={"Enter":{key:"Enter",code:"Enter",keyCode:13},"Tab":{key:"Tab",code:"Tab",keyCode:9},"Escape":{key:"Escape",code:"Escape",keyCode:27},"ArrowUp":{key:"ArrowUp",code:"ArrowUp",keyCode:38},"ArrowDown":{key:"ArrowDown",code:"ArrowDown",keyCode:40},"ArrowLeft":{key:"ArrowLeft",code:"ArrowLeft",keyCode:37},"ArrowRight":{key:"ArrowRight",code:"ArrowRight",keyCode:39},"Space":{key:" ",code:"Space",keyCode:32},"Ctrl+A":{key:"a",code:"KeyA",keyCode:65,modifiers:2}};
   const spec=keys[value];if(!spec)throw new Error("Клавиша не разрешена. Используй Enter, Tab, Escape, стрелки, Space или Ctrl+A.");
   if(value==="Enter"&&confirmed!==true){
-    const mutatingForm=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return false;const visible=x=>{const r=x.getBoundingClientRect(),s=getComputedStyle(x);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'};const form=el.form||(el.closest&&el.closest('form'));if(form&&[...form.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].some(visible))return true;if(el.matches('textarea,[contenteditable=true]')){const root=el.closest('form,[role=group],[class*=composer],[class*=message],[class*=editor]')||el.parentElement?.parentElement;if(root&&[...root.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].some(visible))return true;return [...document.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].filter(visible).length>0;}return false;})()");
-    if(mutatingForm)throw requireConfirmationError("Enter заблокирован: активное поле связано с кнопками действия. Требуется отдельное подтверждение.");
+    const state=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return {search:false,submittable:false};const norm=x=>String(x||'').toLowerCase();const form=el.form||(el.closest&&el.closest('form'));const hints=[el.type,el.getAttribute('role'),el.getAttribute('aria-label'),el.getAttribute('placeholder'),el.getAttribute('name'),form&&form.getAttribute('role'),form&&form.getAttribute('action'),form&&form.getAttribute('aria-label')].map(norm).join(' ');const search=el.matches('input[type=search],[role=searchbox]')||/(search|поиск)/i.test(hints);const editor=el.matches('textarea,[contenteditable=true]');return {search,submittable:Boolean(form||editor)};})()");
+    const searchIntent=String(purpose||"").toLowerCase()==="search";
+    if(searchIntent&&!state.search)throw requireConfirmationError("Enter не отправлен: активное поле не распознано как поисковое.");
+    if(!searchIntent&&state.submittable)throw requireConfirmationError("Enter заблокирован: активное поле может отправить форму. Требуется отдельное подтверждение.");
   }
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyUp"},spec));
@@ -1571,7 +1573,7 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
   if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,context.confirmed === true);
   if (name === "type_browser_ref") return await typeBrowserRef(args.site,args.snapshotId,args.ref,args.text);
-  if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key,context.confirmed === true);
+  if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key,context.confirmed === true,args.purpose);
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
   if (name === "scroll_browser_page") return await scrollBrowserPage(args.site || "current", args.direction, args.pixels);
   if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
