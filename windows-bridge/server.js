@@ -300,9 +300,9 @@ const LOCAL_FUNCTIONS = [
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
-  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Изменяющие состояние действия возвращают confirmationId; затем вызови confirm_bridge_action. Bridge выполнит сохранённую операцию только после одобрения пользователя.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
+  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Передавай label — точную подпись элемента из снапшота. Обычные ссылки и безопасная навигация выполняются без подтверждения; действия отправки, публикации, удаления, оплаты, отклика и изменения данных требуют подтверждения.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, label: { type: "string" } }, required: ["site", "snapshotId", "ref", "label"] } },
   { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего снапшота и проверить значение чтением обратно.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
-  { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Enter в форме или редакторе может потребовать confirmationId; разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" } }, required: ["site", "key"] } },
+  { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Для Enter в поисковом поле передавай purpose=search — это обычный поиск без подтверждения. Для отправки формы/сообщения подтверждение обязательно. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" }, purpose: { type: "string", enum: ["search", "submit", "other"] } }, required: ["site", "key"] } },
   { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на любом открытом публичном сайте.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
   { name: "scroll_browser_page", description: "Прокрутить любую открытую страницу вверх или вниз для загрузки дополнительного динамического содержимого.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
   { name: "wait_browser_page", description: "Подождать загрузку динамического содержимого страницы и затем повторно прочитать её.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
@@ -479,43 +479,83 @@ async function assertPublicBrowserUrl(input) {
   return parsed.href;
 }
 
-async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = null, timeoutMs = 15000) {
+async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = null, timeoutMs = 20000) {
   const expected = new URL(expectedUrl);
-  const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
+  const expectedHost = expected.hostname.toLowerCase().replace(/^www\\./, "");
+  const previous = String(previousUrl || "");
   const deadline = Date.now() + timeoutMs;
   let lastUrl = null;
   let lastError = null;
-  while (Date.now() < deadline) {
-    let target = null;
+  let selectedId = targetId;
+
+  function belongsToExpectedSite(value) {
     try {
-      target = (await edgeTargets()).find(item => item.id === targetId) || null;
-    } catch (error) {
-      lastError = error;
+      const actual = new URL(value);
+      const host = actual.hostname.toLowerCase().replace(/^www\\./, "");
+      return host === expectedHost || host.endsWith("." + expectedHost);
+    } catch { return false; }
+  }
+
+  while (Date.now() < deadline) {
+    let targets = [];
+    try { targets = await edgeTargets(); }
+    catch (error) { lastError = error; }
+
+    let target = targets.find(item => item.id === selectedId) || null;
+    if (!target) {
+      // Edge may replace a target during cross-process navigation. Recover the
+      // page by its destination host instead of treating the old target ID as fatal.
+      target = targets.find(item => belongsToExpectedSite(item.url)) || null;
+      if (target) selectedId = target.id;
     }
+
     if (target) {
-      lastUrl = target.url || null;
+      lastUrl = target.url || lastUrl;
       try {
         const state = await edgeEvaluate(target, "({url:location.href,title:document.title,readyState:document.readyState})");
-        const actual = new URL(state && state.url || target.url);
-        const actualHost = actual.hostname.toLowerCase().replace(/^www\./, "");
-        const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
-        if (sameHost && ["interactive", "complete"].includes(state.readyState) && (actual.href === expected.href || actual.href !== String(previousUrl || ""))) {
-          activeBrowserTargetId = targetId;
-          return { id: targetId, url: actual.href, title: String(state.title || ""), readyState: state.readyState };
+        const actualUrl = String(state && state.url || target.url || "");
+        const actual = new URL(actualUrl);
+        const changed = actual.href !== previous;
+        const exactDestination = actual.href === expected.href;
+        const sameSite = belongsToExpectedSite(actual.href);
+        const ready = ["interactive", "complete"].includes(String(state && state.readyState || ""));
+        // Accept an exact destination even when it was already open; for
+        // redirects, accept a changed URL only within the requested site.
+        if (ready && sameSite && (exactDestination || changed)) {
+          activeBrowserTargetId = selectedId;
+          return { id: selectedId, url: actual.href, title: String(state.title || ""), readyState: state.readyState };
         }
         lastUrl = actual.href;
-      } catch (error) {
-        lastError = error;
-      }
+      } catch (error) { lastError = error; }
     }
-    await new Promise(resolve => setTimeout(resolve, 250));
+
+    await new Promise(resolve => setTimeout(resolve, 400));
   }
-  const error = new Error("Edge не подтвердил переход за " + timeoutMs + " мс. Последний адрес: " + String(lastUrl || "не получен") + (lastError ? ". " + String(lastError.message || lastError).slice(0, 240) : ""));
+
+  // One final observation avoids reporting a timeout when navigation completed
+  // just as the polling deadline expired.
+  try {
+    const targets = await edgeTargets();
+    const target = targets.find(item => item.id === selectedId) ||
+      targets.find(item => belongsToExpectedSite(item.url));
+    if (target) {
+      const state = await edgeEvaluate(target, "({url:location.href,title:document.title,readyState:document.readyState})");
+      if (state && belongsToExpectedSite(state.url) &&
+          ["interactive", "complete"].includes(String(state.readyState || "")) &&
+          (state.url === expected.href || state.url !== previous)) {
+        activeBrowserTargetId = target.id;
+        return { id: target.id, url: state.url, title: String(state.title || ""), readyState: state.readyState };
+      }
+      lastUrl = state && state.url || target.url || lastUrl;
+    }
+  } catch (error) { lastError = error; }
+
+  const error = new Error("Edge не подтвердил переход за " + timeoutMs + " мс. Последний адрес: " +
+    String(lastUrl || "не получен") + (lastError ? ". " + String(lastError.message || lastError).slice(0, 240) : ""));
   error.code = "EDGE_NAVIGATION_TIMEOUT";
-  error.details = { targetId, expectedUrl, lastUrl, timeoutMs };
+  error.details = { targetId, selectedTargetId: selectedId, expectedUrl, previousUrl: previous, lastUrl, timeoutMs };
   throw error;
 }
-
 async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 20000) {
   const expected = new URL(expectedUrl);
   const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
@@ -595,7 +635,8 @@ async function openBrowserSite(input) {
       existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
     activeBrowserTargetId = target.id;
     const previousUrl = target.url || "about:blank";
-    await edgeEvaluate(target, "location.assign(" + JSON.stringify(targetUrl) + ")");
+    const navigation = await edgeCommand(target, "Page.navigate", { url: targetUrl });
+    if (navigation && navigation.errorText) throw new Error("Edge отклонил переход: " + navigation.errorText);
     const loaded = await waitForBrowserNavigation(target.id, targetUrl, previousUrl, 20000);
     browserSnapshots.clear();
     return {
@@ -634,7 +675,8 @@ async function openBrowserSite(input) {
           targets.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || targets[0];
         activeBrowserTargetId = target.id;
         const previousUrl = target.url || "about:blank";
-        await edgeEvaluate(target, "location.assign(" + JSON.stringify(targetUrl) + ")");
+        const navigation = await edgeCommand(target, "Page.navigate", { url: targetUrl });
+    if (navigation && navigation.errorText) throw new Error("Edge отклонил переход: " + navigation.errorText);
         const loaded = await waitForBrowserNavigation(target.id, targetUrl, previousUrl, 20000);
         browserSnapshots.clear();
         return {
