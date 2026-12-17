@@ -89,22 +89,43 @@ function Stop-ManagedPortProcess([string]$Name,[int]$Port,[string]$ExpectedExecu
     }
   } else {
     $record=@($script:ManagedProcesses | Where-Object { $_.name -eq $Name -and [int]$_.pid -eq $pidToStop } | Select-Object -First 1)
-    if($record.Count -eq 1 -and $process.Name -ieq 'node.exe' -and $process.CommandLine){
-      $argsMatch=$false
-      if($Name -eq 'bridge'){$argsMatch=($process.CommandLine -match '(?i)--use-system-ca' -and $process.CommandLine -match '(?i)(^|[\\/\s])server\.js(?:\s|$)')}
-      if($Name -eq 'mastra'){$argsMatch=($process.CommandLine -match '(?i)--env-file[=\s]+\.env' -and $process.CommandLine -match '(?i)scripts[\\/]mastra-http\.mjs')}
-      $created=$process.CreationDate
-      $recorded=[DateTimeOffset]::MinValue
-      $parsed=[DateTimeOffset]::TryParse([string]$record[0].startedAt,[ref]$recorded)
-      if($parsed -and $created -and $argsMatch){
-        $createdOffset=[DateTimeOffset]$created
-        $verified=([Math]::Abs(($createdOffset-$recorded).TotalSeconds) -le 10)
+    $processCommandLine=[string]$process.PSObject.Properties['CommandLine'].Value
+    $processCreated=$process.PSObject.Properties['CreationDate'].Value
+    if([string]::IsNullOrWhiteSpace($processCommandLine) -or -not $processCreated){
+      # Explicit WQL projection avoids partial default CIM property sets on some Windows installations.
+      $process=Get-CimInstance -Query "SELECT ProcessId, Name, CommandLine, CreationDate FROM Win32_Process WHERE ProcessId = $pidToStop" -ErrorAction SilentlyContinue
+      if($process){
+        $processCommandLine=[string]$process.PSObject.Properties['CommandLine'].Value
+        $processCreated=$process.PSObject.Properties['CreationDate'].Value
       }
+    }
+    $argsMatch=$false
+    if($process.Name -ieq 'node.exe' -and -not [string]::IsNullOrWhiteSpace($processCommandLine)){
+      if($Name -eq 'bridge'){$argsMatch=($processCommandLine -match '(?i)--use-system-ca' -and $processCommandLine -match '(?i)(^|[\\/\s])server\.js(?:\s|$)')}
+      if($Name -eq 'mastra'){$argsMatch=($processCommandLine -match '(?i)--env-file[=\s]+\.env' -and $processCommandLine -match '(?i)scripts[\\/]mastra-http\.mjs')}
+    }
+    $recorded=[DateTimeOffset]::MinValue
+    $parsed=$false
+    if($record.Count -eq 1){$parsed=[DateTimeOffset]::TryParse([string]$record[0].startedAt,[ref]$recorded)}
+    $timeDeltaSeconds=$null
+    if($parsed -and $processCreated){
+      $createdOffset=[DateTimeOffset]$processCreated
+      $timeDeltaSeconds=[Math]::Abs(($createdOffset-$recorded).TotalSeconds)
+      $verified=($argsMatch -and $timeDeltaSeconds -le 10)
+    }
+    $script:OwnershipDiagnostic=[pscustomobject]@{
+      Name=$Name; Pid=$pidToStop; ProcessName=$process.Name
+      RecordFound=($record.Count -eq 1); CommandLinePresent=(-not [string]::IsNullOrWhiteSpace($processCommandLine))
+      CreationDatePresent=([bool]$processCreated); StartedAt=if($record.Count -eq 1){[string]$record[0].startedAt}else{''}
+      ArgumentsMatch=$argsMatch; TimeDeltaSeconds=$timeDeltaSeconds; CommandLine=$processCommandLine
     }
   }
   if(-not $verified){
     if($ExpectedExecutable){
       Write-Host "  Диагностика Proxy: PID=$pidToStop; Name=$($process.Name); CommandLinePresent=$(-not [string]::IsNullOrWhiteSpace($processCommandLine)); CommandLineLength=$($processCommandLine.Length); ExpectedExecutable='$ExpectedExecutable'; EntryPoint='$expectedEntry'; VenvPython='$expectedPython'; EntryMatch=$entryMatch; PythonMatch=$pythonMatch; Exception='$verificationError'" -ForegroundColor DarkYellow
+    } elseif($script:OwnershipDiagnostic) {
+      $d=$script:OwnershipDiagnostic
+      Write-Host ("  Диагностика " + $Name + ": PID=" + $d.Pid + "; ProcessName=" + $d.ProcessName + "; RecordFound=" + $d.RecordFound + "; CommandLinePresent=" + $d.CommandLinePresent + "; CreationDatePresent=" + $d.CreationDatePresent + "; ArgumentsMatch=" + $d.ArgumentsMatch + "; TimeDeltaSeconds=" + $d.TimeDeltaSeconds + "; StartedAt=" + $d.StartedAt + "; CommandLine=" + $d.CommandLine) -ForegroundColor DarkYellow
     }
     Fail "Порт $Port занят PID $pidToStop, но его принадлежность CosmosAssistant не подтверждена. Процесс не остановлен. Проверь диагностические значения выше."
   }
