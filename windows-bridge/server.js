@@ -1463,13 +1463,23 @@ const ORCHESTRATOR_APPROVAL_TOOLS = new Set([
 ]);
 
 async function executeAgentTool(name, args, options = {}) {
-  // Mastra is the approval authority for its own agent calls. Keep the legacy
-  // Bridge confirmation flow unchanged for callers that do not send this flag.
+  // Mastra is the sole approval authority for orchestrated calls. The optional
+  // metadata is out-of-band and does not alter any tool name or argument schema.
+  // Non-Mastra callers retain the legacy Bridge confirmation flow unchanged.
   if (options.approvedByOrchestrator === true) {
     if (!ORCHESTRATOR_APPROVAL_TOOLS.has(name)) {
       throw new Error("Подтверждение Mastra не разрешено для этого инструмента.");
     }
     return await executeLocalFunction(name, args, { confirmed: true });
+  }
+  if (options.orchestrated === true) {
+    if (name === "send_telegram_message" || name === "upload_browser_file") {
+      throw requireConfirmationError("Внешняя отправка или передача файла требует одобрения пользователя через Mastra.");
+    }
+    // A Bridge-side safety check may be stricter than Mastra's preflight
+    // classifier (for example, a risky link destination hidden behind a ref).
+    // Surface that mismatch to Mastra; never create a second pending approval.
+    return await executeLocalFunction(name, args, { confirmed: false });
   }
   if (name === "send_telegram_message" || name === "upload_browser_file") {
     return registerPendingConfirmation(name, args, "Внешняя отправка или передача файла требует одобрения пользователя.");
@@ -1783,6 +1793,7 @@ const server = http.createServer(async (req, res) => {
       const definition = LOCAL_FUNCTIONS.find(tool => tool.name === name);
       if (!definition) return send(res, 400, { error: "Инструмент не разрешён." });
       const result = await executeAgentTool(name, body.args || {}, {
+        orchestrated: body.orchestrated === true,
         approvedByOrchestrator: body.approvedByOrchestrator === true
       });
       return send(res, 200, { result });
