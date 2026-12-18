@@ -933,6 +933,12 @@ async function typeBrowserRef(site,snapshotId,ref,value){
     const r=el.getBoundingClientRect();
     const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|");
     if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура поля изменилась. Создай новый снапшот."};
+    const style=getComputedStyle(el);
+    if(style.display==="none"||style.visibility==="hidden"||r.width<=0||r.height<=0)return {ok:false,error:"Поле скрыто или недоступно."};
+    const inputType=el.tagName==="INPUT"?String(el.type||"text").toLowerCase():"";
+    const allowedInputTypes=["text","search","email","url","tel","number","date","time","month","week"];
+    const editable=el.isContentEditable||el.tagName==="TEXTAREA"||(el.tagName==="INPUT"&&allowedInputTypes.includes(inputType));
+    if(!editable)return {ok:false,error:"Этот тип элемента не разрешён для ввода текста."};
     if(el.disabled||el.readOnly||el.getAttribute("aria-disabled")==="true")return {ok:false,error:"Поле недоступно для ввода."};
     el.focus();
     if(el.isContentEditable){el.textContent=text;el.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:text}));}
@@ -1156,7 +1162,7 @@ async function typeBrowserText(site,field,value) {
   const action=function(wanted,text) {
     const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
-    const fields=[...document.querySelectorAll("input:not([type='password']):not([type='hidden']):not([type='file']):not([type='checkbox']):not([type='radio']),textarea,[contenteditable='true']")].filter(visible);
+    const fields=[...document.querySelectorAll("input:not([type='password']):not([type='hidden']):not([type='file']):not([type='checkbox']):not([type='radio']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']),textarea,[contenteditable='true']")].filter(visible);
     const describe=el=>{
       const labels=el.labels?[...el.labels].map(x=>x.innerText).join(" "):"";
       const labelledBy=(el.getAttribute("aria-labelledby")||"").split(/\\s+/).map(id=>document.getElementById(id)?.innerText||"").join(" ");
