@@ -1,0 +1,46 @@
+name: Build audited CosmosAssistant ZIP
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-audited-zip.yml'
+      - 'windows-bridge/**'
+      - 'cosmos-mastra-bridge-integration/**'
+      - 'cosmos-mastra-slice/**'
+      - 'docs/**'
+      - 'scripts/**'
+      - 'README.md'
+      - 'README_RU.md'
+      - 'START-COSMOS.cmd'
+      - 'STOP-COSMOS.cmd'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Create and verify source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive='CosmosAssistant-main.zip'
+          git archive --format=zip --prefix=CosmosAssistant/ --output="$archive" HEAD
+          unzip -t "$archive"
+          sha256sum "$archive" | tee SHA256SUMS.txt
+          test -s "$archive"
+      - name: Upload source ZIP and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: CosmosAssistant-main
+          path: |
+            CosmosAssistant-main.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30

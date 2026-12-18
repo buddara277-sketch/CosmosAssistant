@@ -1,3 +1,0 @@
-[submodule "libs/llama.kt"]
-	path = libs/llama.kt
-	url = https://github.com/tensai-app/llama.kt.git
