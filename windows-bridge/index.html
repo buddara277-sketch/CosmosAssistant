@@ -165,9 +165,38 @@ async function loadRoots(){
 async function connectBridge(){
  accessToken=$("token").value.trim();if(!accessToken){setStatus("Нужен токен Bridge","bad");$("token").focus();return}
  const b=$("connect");b.disabled=true;b.textContent="Проверка…";
- try{const d=await api("/api/status");setStatus("Bridge подключён · "+d.platform+" · "+d.node,"good");setSession("Bridge активен · ожидает снапшот","wait");const health=await mastraApi("/health");const c=await mastraApi("/api/config");$("provider").value="gigachat";$("provider").disabled=true;$("apiKey").closest(".field").hidden=true;$("model").value=c.model;$("modelStatus").textContent="Mastra подключён · Proxy "+(health.proxy.online?"доступен":"недоступен");setSession("Bridge "+(health.bridge.online?"online":"offline")+" · Mastra "+(health.mastra.online?"online":"offline")+" · Proxy "+(health.proxy.online?"online":"offline"),health.bridge.online&&health.mastra.online&&health.proxy.online?"good":"wait");await restoreHistory();await loadRoots();await refreshGitHubMonitor()}
- catch(e){setStatus("Ошибка подключения: "+e.message,"bad");setSession("Ошибка DOM / Bridge","bad")}
- finally{b.disabled=false;b.textContent="Подключить Bridge"}
+ // Stage 1: Bridge authentication is the only condition that can mean Bridge is disconnected.
+ try{
+  const d=await api("/api/status");
+  setStatus("Bridge подключён · "+d.platform+" · "+d.node,"good");
+  setSession("Bridge подключён · проверяю Mastra","wait");
+ }catch(e){
+  setStatus("Bridge недоступен: "+e.message,"bad");
+  setSession("Bridge: ошибка подключения","bad");
+  b.disabled=false;b.textContent="Подключить Bridge";
+  return;
+ }
+ // Stage 2: Mastra and optional UI services must never overwrite a successful Bridge state.
+ let mastraReady=false;
+ try{
+  const health=await mastraApi("/health");
+  const c=await mastraApi("/api/config");
+  $("provider").value="gigachat";$("provider").disabled=true;
+  $("apiKey").closest(".field").hidden=true;$("model").value=c.model;
+  $("modelStatus").textContent="Mastra подключён · Proxy "+(health.proxy.online?"доступен":"недоступен");
+  mastraReady=!!health.mastra.online;
+  setSession("Bridge online · Mastra "+(health.mastra.online?"online":"offline")+" · Proxy "+(health.proxy.online?"online":"offline"),mastraReady?"good":"wait");
+ }catch(e){
+  $("modelStatus").textContent="Mastra пока недоступен: "+e.message;
+  setSession("Bridge online · Mastra: ошибка подключения","wait");
+ }
+ // Stage 3: history, workspace roots and GitHub monitor are optional. Their failures are local to each panel.
+ try{await restoreHistory()}catch(e){setSession("Bridge online · история недоступна","wait")}
+ try{await loadRoots()}catch(e){const host=$("workspaceRoots");if(host)host.textContent="Рабочие папки пока недоступны: "+e.message}
+ try{await refreshGitHubMonitor()}catch(e){const host=$("githubMonitorStatus");if(host)host.textContent="GitHub-мониторинг недоступен: "+e.message}
+ try{await refreshJournal()}catch(e){const host=$("journalEvents");if(host)host.textContent="Журнал пока недоступен: "+e.message}
+ if(mastraReady)setSession("Bridge и Mastra подключены · ожидание команды","good");
+ b.disabled=false;b.textContent="Подключить Bridge";
 }
 $("connect").onclick=connectBridge;
 document.querySelectorAll("[data-site]").forEach(button=>{
