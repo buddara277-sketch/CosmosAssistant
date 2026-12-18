@@ -777,7 +777,7 @@ async function edgeCommand(target,method,params={}) {
 async function getBrowserSnapshot(site) {
   const target=await activeSiteTarget(site||"current");
   const collect=function(){
-    function normalizeText(value){return String(value||"").replace(/\\s+/g," ").trim().slice(0,180);}
+    function normalizeText(value){return String(value||"").replace(/\s+/g," ").trim().slice(0,180);}
     function isVisible(element){
       const style=getComputedStyle(element);
       const bounds=element.getBoundingClientRect();
