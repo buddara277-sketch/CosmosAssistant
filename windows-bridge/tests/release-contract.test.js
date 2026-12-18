@@ -193,5 +193,5 @@ test("Mastra reserves the active task before reading history or uploading attach
 test("browser ref safe-label allowlist permits navigation and read-only actions only",()=>{
   assert.match(bridge,/const safeLabel=\/\^\(назад\|далее\|впер\[её\]д[\s\S]{0,600}открыть\|перейти\|просмотреть\|читать\|open\|go\|view/);
   assert.match(bridge,/const safeReadOnly=!riskyLabel&&\(safeLabel\|navigationLink/);
-  assert.match(bridge,/if\(\(submit\|\\!safeReadOnly\)&&!approved\)/);
+  assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
 });
