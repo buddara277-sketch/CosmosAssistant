@@ -1,0 +1,89 @@
+name: Windows Bridge checks
+
+on:
+  push:
+    branches: [main, 'integration/**']
+    paths:
+      - 'windows-bridge/**'
+      - 'cosmos-mastra-bridge-integration/**'
+      - 'cosmos-mastra-slice/**'
+      - 'docs/**'
+      - 'scripts/**'
+      - 'START-COSMOS.cmd'
+      - 'STOP-COSMOS.cmd'
+      - '.github/workflows/bridge-check.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'windows-bridge/**'
+      - 'cosmos-mastra-bridge-integration/**'
+      - 'cosmos-mastra-slice/**'
+      - 'docs/**'
+      - 'scripts/**'
+      - 'START-COSMOS.cmd'
+      - 'STOP-COSMOS.cmd'
+      - '.github/workflows/bridge-check.yml'
+
+jobs:
+  bridge-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check JavaScript and manifests
+        run: |
+          node --check windows-bridge/server.js
+          node --check windows-bridge/github-monitor.js
+          node --check cosmos-mastra-bridge-integration/scripts/mastra-http.mjs
+          node --check cosmos-mastra-bridge-integration/scripts/bridge-agent.mjs
+          node -e "JSON.parse(require('fs').readFileSync('windows-bridge/package.json','utf8')); JSON.parse(require('fs').readFileSync('cosmos-mastra-bridge-integration/package.json','utf8'))"
+      - name: Run Bridge regression tests
+        run: npm test --prefix windows-bridge
+      - name: Exercise Bridge confirmation security boundary
+        run: node windows-bridge/tests/confirmation-runtime-smoke.mjs
+      - name: Check PowerShell syntax
+        shell: pwsh
+        run: |
+          $files = @('scripts/start-cosmos.ps1', 'scripts/stop-cosmos.ps1', 'scripts/test-cosmos-stack.ps1')
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $file), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) { $errors | Format-List | Out-String | Write-Error }
+          }
+      - name: Check inline UI scripts
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const { spawnSync } = require('node:child_process');
+          const html = fs.readFileSync('windows-bridge/index.html', 'utf8');
+          const scripts = [...html.matchAll(/<script\\b[^>]*>([\\s\\S]*?)<\\/script>/gi)].map(m => m[1]).filter(x => x.trim());
+          if (!scripts.length) throw new Error('No inline scripts found');
+          for (let i = 0; i < scripts.length; i++) {
+            const file = '.bridge-inline-' + i + '.js';
+            fs.writeFileSync(file, scripts[i]);
+            const result = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
+            fs.rmSync(file, { force: true });
+            if (result.status !== 0) throw new Error(result.stderr || result.stdout || 'Inline script syntax error');
+          }
+          NODE
+
+  mastra-runtime-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned Mastra dependencies
+        working-directory: cosmos-mastra-bridge-integration
+        run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+      - name: Check Mastra integration
+        working-directory: cosmos-mastra-bridge-integration
+        run: npm run check
+      - name: Exercise Mastra runtime and PDF attachment chain with local test doubles
+        working-directory: cosmos-mastra-bridge-integration
+        run: npm run smoke-test

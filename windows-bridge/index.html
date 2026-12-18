@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cosmos Assistant</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,"Segoe UI",Arial,sans-serif;background:#181b2b;color:#e5e7f2;--panel:rgba(38,42,63,.72);--panel-strong:rgba(43,48,72,.92);--line:rgba(190,198,230,.16);--muted:#aab2cc;--blue:#a5b4fc;--green:#86d6a5;--yellow:#f3ce83;--red:#f18a9a;--shadow:0 12px 32px rgba(5,8,22,.24)}
+*{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden}body{background:radial-gradient(ellipse at 15% 0%,#343954 0%,transparent 42%),radial-gradient(ellipse at 90% 100%,#2b354d 0%,transparent 40%),#191c2b}
+button,input,select,textarea{font:inherit}.shell{height:100dvh;max-width:1700px;margin:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);backdrop-filter:blur(14px);min-height:64px}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}.brandmark{width:36px;height:36px;display:grid;place-items:center;border-radius:12px;background:linear-gradient(145deg,#8796dc,#56658f);color:#fff;font-size:19px;box-shadow:0 5px 16px #0b102b66}.brandname{font-size:17px;font-weight:750;letter-spacing:.2px}.domain{font-size:12px;color:#d7defa;background:#6573a333;border:1px solid #8796d455;border-radius:20px;padding:5px 9px;max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topright{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:flex-end}.status{display:flex;align-items:center;gap:7px;padding:6px 10px;background:#283b36aa;color:#b8f0cd;font-size:12px;font-weight:650;border:1px solid #5ba77a55;border-radius:20px}.status.wait{background:#55472aaa;color:#f5d99c;border-color:#d6ad5b66}.status.bad{background:#512f3aaa;color:#ffbdc7;border-color:#e8798b77}.status span:last-child{display:inline}.dot{width:8px;height:8px;border-radius:50%;background:#7d879e}.status.good .dot{background:var(--green);box-shadow:0 0 0 3px #86d6a522}.status.bad .dot{background:var(--red);box-shadow:0 0 0 3px #f18a9a22}.snapmeta{font-size:11px;color:var(--muted);font-family:ui-monospace,monospace;cursor:pointer}.mode-toggle{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}.mode-toggle input{accent-color:#91a0e8}
+.layout{flex:1;min-height:0;position:relative}.workspace{height:100%;position:relative;display:grid;grid-template-columns:minmax(0,1fr) 310px;grid-template-rows:minmax(0,1fr) auto;grid-template-areas:"chat tools" "compose tools";gap:12px;min-height:0;background:transparent;border:0;border-radius:0;padding:0;box-shadow:none}
+.chat{grid-area:chat;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);backdrop-filter:blur(14px)}
+.msg{max-width:94%;padding:11px 14px;border:1px solid var(--line);border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;font-size:14px;font-weight:450;box-shadow:0 5px 15px #080b1b20}.msg.user{align-self:flex-end;background:linear-gradient(145deg,#53618c,#414d73);color:#f7f8ff;border-color:#8997c955;border-bottom-right-radius:5px}.msg.ai{align-self:flex-start;background:rgba(241,243,250,.94);color:#262b40;border-color:#fff;border-bottom-left-radius:5px}.msg.resultMsg{width:min(100%,1000px);max-width:100%;white-space:normal}.resultTitle{font-weight:750;margin-bottom:8px}.resultItem{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid #cdd2e1;font-size:13px}.resultPath{min-width:0;overflow-wrap:anywhere;color:#343a52}.resultItem button{font-size:12px;padding:6px 9px;flex:none}
+.compose{grid-area:compose;display:flex;flex-direction:row;gap:12px;align-items:flex-end;align-self:stretch;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);backdrop-filter:blur(14px);min-width:0}
+.compose-entry{display:flex;flex:1;min-width:0;flex-direction:column;gap:6px}
+.attach-btn{background:#343b59;color:#e5e9ff;border:1px solid #65729e}.attachment-strip{display:flex;gap:7px;flex-wrap:wrap;max-height:112px;overflow:auto}.attachment-chip{display:flex;align-items:center;gap:7px;max-width:220px;padding:5px 7px;border:1px solid #8995bd66;border-radius:9px;background:#303752;color:#eef1ff;font-size:11px}.attachment-chip img{width:34px;height:34px;object-fit:cover;border-radius:5px}.attachment-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.attachment-chip button{height:24px;min-width:24px;padding:0 5px;background:#59404e;color:#fff;border:1px solid #9a6d7f}.attachment-hint{font-size:10px;color:var(--muted)}
+.compose-label{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);font-weight:700}.compose textarea{resize:none;height:42px;min-height:42px;max-height:160px;overflow-y:hidden;flex:none;width:100%;color:#252a40;border:1px solid #d5d9e8;background:rgba(250,251,255,.96);border-radius:11px;padding:10px 12px;font-size:14px;line-height:20px;font-weight:500;outline:none;box-shadow:inset 0 1px 3px #18203a0d}.compose textarea::placeholder,.toolrow input::placeholder,.field input::placeholder{color:#858da5;font-weight:450}.compose textarea:focus,.toolrow input:focus,.field input:focus,.field select:focus{outline:2px solid #9aa8ee66;outline-offset:1px}.compose-actions{display:flex;gap:7px;flex:none;align-items:center}.compose button{height:42px;min-width:42px;padding:0 12px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:13px;flex:none}.compose .sendbtn{background:linear-gradient(145deg,#7f90d1,#6677b7);color:white;border-color:#9aa8e8}.compose .voice,.compose .tts{background:#343b59;color:#e5e9ff;border:1px solid #65729e}.compose .voice.listening{background:#7b4759;color:#fff;animation:pulse 1.2s infinite}.compose .tts.off{background:#30354a;color:#c4c9d9}@keyframes pulse{50%{box-shadow:0 0 0 4px #f18a9a33}}
+.tools{grid-area:tools;align-self:stretch;margin-top:0;min-height:0;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px;box-shadow:var(--shadow);backdrop-filter:blur(14px)}
+.tools-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.tools-head h2{font-size:13px;margin:0;color:#e5e9fb;font-weight:700}.hint{font-size:11px;color:var(--muted);font-weight:500}.gear{padding:5px 9px;background:#3a4263;color:#edf0ff;border:1px solid #6977a8;font-size:13px}
+.rootrow,.toolrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:9px}.rootrow button,.toolrow button,.monitorrow button{font-size:12px;padding:7px 9px;background:rgba(125,139,194,.17);color:#e6eaff;border:1px solid #8390bd55;font-weight:550;border-radius:9px;transition:all .2s ease}.rootrow button:hover,.toolrow button:hover,.monitorrow button:hover{background:#6575b055;box-shadow:0 5px 14px #090e2440;transform:translateY(-1px)}
+.toolrow input{width:100%;min-width:0;padding:8px 9px;font-size:12px;color:#28304a;border:1px solid #d5d9e8;background:#f7f8fc;border-radius:9px;font-weight:500}.tools-head .hint{display:none}.monitorrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}.monitorrow .hint{flex:1;min-width:100%}.monitorrow button{font-size:11px}.modelstatus,.note{font-size:12px;color:#343a52;margin-top:8px;font-weight:500}
+.action-card{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid #d9deeb;border-left:3px solid #76bd91;border-radius:11px;background:#f4f6fb;color:#2d3349;box-shadow:0 4px 12px #080b1b12;transition:transform .2s ease,box-shadow .2s ease}.action-card:hover{transform:scale(1.005);box-shadow:0 7px 18px #080b1b20}.action-card.error{border-left-color:#e47789}.action-card.pending{border-left-color:#dfb85e}.action-icon{width:27px;height:27px;flex:none;display:grid;place-items:center;border-radius:8px;background:#e4e9f5;color:#52618e}.action-body{min-width:0;flex:1}.action-summary{font-size:13px;line-height:1.4;font-weight:600;overflow-wrap:anywhere}.action-details{margin-top:7px;font:11px/1.45 ui-monospace,monospace;color:#59627d;white-space:pre-wrap;overflow-wrap:anywhere}.action-meta{display:flex;flex-direction:column;align-items:flex-end;gap:5px}.action-badge{font-size:10px;font-weight:750;letter-spacing:.4px;padding:4px 7px;border-radius:20px;background:#d9f0e2;color:#276b43}.action-card.error .action-badge{background:#f9dfe4;color:#9d3549}.action-card.pending .action-badge{background:#f8edcf;color:#80601b}.detail-toggle{border:0!important;background:transparent!important;color:#596aab!important;padding:2px!important;font-size:10px!important}
+.settings{display:none;position:absolute;z-index:5;right:4px;top:3px;width:min(390px,calc(100vw - 28px));max-height:calc(100% - 8px);overflow:auto;background:rgba(245,247,252,.97);color:#252a40;border:1px solid #d8deec;border-radius:14px;padding:13px;box-shadow:0 16px 50px #080b1b66;backdrop-filter:blur(18px)}.settings.open{display:block}.journal-panel{display:none;position:absolute;z-index:6;right:4px;top:3px;bottom:3px;width:min(520px,calc(100vw - 28px));overflow:hidden;background:rgba(245,247,252,.98);color:#252a40;border:1px solid #d8deec;border-radius:14px;padding:13px;box-shadow:0 16px 50px #080b1b66;flex-direction:column}.journal-panel.open{display:flex}.journal-head,.journal-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.journal-panel button{background:#e8ebf4;color:#333b59;border:1px solid #c7cee0;border-radius:8px;padding:6px 9px}.journal-actions label{font-size:12px}.journal-events{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:7px}.journal-event{background:#fff;border:1px solid #dce1ed;border-radius:8px;padding:8px;font:11px/1.45 ui-monospace,monospace;overflow-wrap:anywhere}.approval-card{margin:8px 0;padding:12px;border:1px solid #d9b866;border-left:4px solid #d9b866;border-radius:12px;background:#fff8e6;color:#352f20}.approval-card pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;max-height:160px;overflow:auto}.approval-actions{display:flex;gap:8px}.approval-actions button{padding:7px 12px;border-radius:8px}.approval-actions .approve{background:#356e4d;color:white}.approval-actions .decline{background:#f0e2e4;color:#803848}.settings h2{font-size:16px;margin:0 0 9px;font-weight:750}.field{margin:9px 0}.field label{display:block;color:#4f5873;font-size:12px;margin-bottom:5px;font-weight:650}.field input,.field select{width:100%;padding:9px;color:#252a40;border:1px solid #d1d7e6;background:#fff;border-radius:8px;font-size:13px;font-weight:500}.actions{display:flex;gap:7px}.actions button{flex:1}.settings button{background:#e8ebf4;color:#333b59;border:1px solid #c7cee0}.status{position:static;z-index:auto}.chathead{display:none}
+@media(max-width:850px){.shell{padding:8px;gap:8px}.workspace{grid-template-columns:minmax(0,1fr) 260px;gap:8px}.top{padding:9px 11px}.brandname{font-size:15px}.snapmeta{display:none}.compose{gap:8px;padding:10px}.compose button{padding:0 9px}}
+@media(max-width:650px){html,body{overflow:auto}.shell{height:auto;min-height:100dvh;overflow:visible}.top{align-items:flex-start}.topright{gap:5px}.workspace{display:flex;flex-direction:column;height:auto}.chat{height:48vh;min-height:260px;order:1}.compose{order:2;width:100%;align-items:flex-end}.tools{order:3;margin:0;max-height:none}.compose textarea{height:42px}.domain{max-width:28vw}.status{font-size:10px;padding:5px 7px}.compose button{height:42px;min-width:40px;padding:0 8px}.compose-actions{gap:5px}}
+</style>
+</head>
+<body>
+<main class="shell">
+<header class="top"><div class="brand"><div class="brandmark">✦</div><div><div class="brandname">Cosmos Agent</div><div id="domainStatus" class="domain">Ожидание страницы</div></div></div><div class="topright"><span id="sessionStatus" class="status wait"><span class="dot"></span><span id="sessionText">Ожидание снапшота</span></span><span id="snapMeta" class="snapmeta" title="Нажми, чтобы показать полный ID">Snap ID: не создан</span><label class="mode-toggle"><input id="agentMode" type="checkbox" checked> Авто</label><button id="settingsToggle" class="gear" title="Настройки подключения">⚙</button></div></header>
+<div class="layout">
+ <aside id="settings" class="settings">
+  <h2>Подключение Cosmos Assistant</h2>
+  <div class="field"><label for="token">Локальный токен Bridge</label><input id="token" type="password" autocomplete="off" placeholder="Вставь токен из окна Bridge"></div>
+  <button id="connect" class="secondary" type="button" style="width:100%">Подключить Bridge</button>
+  <div class="field"><label for="provider">Провайдер</label><select id="provider" disabled><option value="gigachat">GigaChat через локальный Proxy</option></select></div>
+  <div class="field" hidden><label for="apiKey">Ключ авторизации</label><input id="apiKey" type="password" autocomplete="off" placeholder="Ключ хранится в локальном .env"></div>
+  <div class="field"><label for="model">Модель</label><input id="model" value="GigaChat-3-Ultra" placeholder="ID модели"><select id="modelChoices" style="margin-top:5px"><option value="">Список моделей</option></select></div>
+  <div class="actions"><button id="save">Подключить модель</button><button id="loadModels" class="secondary">Загрузить модели</button></div>
+  <div id="modelStatus" class="modelstatus">Ключ хранится только в памяти Bridge.</div>
+  <div class="note">Ключ GigaChat Proxy хранится в локальном .env Mastra и не передаётся браузеру. Здесь можно выбрать модель. Не добавляй секреты в GitHub.</div>
+ </aside>
+ <section class="workspace">
+  <div id="bridgeStatus" class="status" style="display:none"><span class="dot"></span><span id="statusText">Проверка Bridge…</span></div>
+  <div id="chat" class="chat"><div class="msg ai">Привет! Я Cosmos. Работаю с файлами и приложениями Windows, документами и презентациями, интернетом и активной вкладкой Edge: могу искать информацию, заполнять формы, управлять VK и Telegram и выполнять многошаговые задачи с подтверждением важных отправок.</div></div>
+  <div class="compose"><div class="compose-entry"><div class="compose-label">Команда агенту</div><div id="attachmentPreview" class="attachment-strip" aria-live="polite"></div><div class="attachment-hint">До 10 файлов · фото, PDF, Office, TXT/MD/CSV/JSON · до 10 МБ на файл, 20 МБ всего</div><textarea id="prompt" rows="1" placeholder="Напиши команду или добавь файлы…"></textarea></div><div class="compose-actions"><input id="fileInput" type="file" multiple accept="image/png,image/jpeg,image/tiff,image/bmp,.txt,.md,.csv,.json,.pdf,.doc,.docx,.ppt,.pptx,.xlsx,.epub" hidden><button id="attach" class="attach-btn" title="Добавить файлы и фотографии" aria-label="Добавить файлы и фотографии">📎</button><button id="voice" class="voice" title="Голосовой ввод" aria-label="Голосовой ввод">🎙</button><button id="ttsToggle" class="tts" title="Отключить озвучивание ответов" aria-label="Озвучивание ответов включено">🔊</button><button id="send" class="sendbtn" title="Отправить" aria-label="Отправить">➤</button></div></div>
+  <section class="tools">
+   <div class="tools-head"><h2>Быстрый доступ</h2><span class="hint">Папки · сайты · инструменты</span></div>
+   <div id="workspaceRoots" class="rootrow"><span class="hint">Подключи Bridge, чтобы загрузить рабочие папки.</span></div>
+   <div class="rootrow" aria-label="Разрешённые сайты">
+    <span class="hint">Сайты:</span>
+    <button class="secondary" data-site="hh">hh.ru</button>
+    <button class="secondary" data-site="avito">Авито</button>
+    <button class="secondary" data-site="telegram">Telegram</button>
+    <button class="secondary" data-site="vk">VK</button>
+    <button class="secondary" data-site="github">GitHub</button>
+   </div>
+   <div class="monitorrow" aria-label="Мониторинг GitHub Actions">
+    <span id="githubMonitorStatus" class="hint">GitHub Actions: подключи Bridge</span>
+    <button id="githubCheck" class="secondary" type="button">Проверить</button>
+    <button id="githubToggle" class="secondary" type="button">Мониторинг: вкл.</button>
+   </div>
+   <div class="toolrow">
+    <button id="findFolder" class="secondary">Найти папку «Ai»</button>
+    <input id="fileQuery" placeholder="Название документа или часть имени…">
+    <button id="searchFiles" class="secondary">Найти документ</button><button id="journalToggle" class="secondary" type="button">Журнал</button>
+   </div>
+  </section>
+  <aside id="journalPanel" class="journal-panel" aria-label="Журнал Cosmos"><div class="journal-head"><strong>Журнал событий</strong><button id="journalClose" type="button">Закрыть</button></div><div class="journal-actions"><label><input id="debugToggle" type="checkbox"> Отладка</label><button id="journalRefresh" type="button">Обновить</button></div><div id="journalEvents" class="journal-events">Журнал пока пуст.</div></aside>
+ </section>
+</div>
+</main>
+<script>
+let accessToken="",busy=false,awaitingApproval=false,voiceMode=false,recognition=null,listening=false,ttsEnabled=localStorage.getItem("cosmos-tts")!=="off";
+let pendingAttachments=[];const ATTACHMENT_MAX_COUNT=10,ATTACHMENT_MAX_FILE=10*1024*1024,ATTACHMENT_MAX_TOTAL=20*1024*1024,ATTACHMENT_TEXT_TYPES=new Set(["text/plain","text/markdown","text/csv","application/json"]);
+const MASTRA_BASE="http://127.0.0.1:8091";
+let conversationId=localStorage.getItem("cosmos-conversation-id")||("c_"+crypto.randomUUID().replace(/-/g,""));localStorage.setItem("cosmos-conversation-id",conversationId);
+const $=id=>document.getElementById(id);
+
+let currentSnapshotId="";
+function setSession(text,state){$("sessionText").textContent=text;$("sessionStatus").className="status "+(state||"wait");}
+$("snapMeta").onclick=()=>{$("snapMeta").textContent=currentSnapshotId?("Snap ID: "+currentSnapshotId):"Snap ID: не создан";};
+$("agentMode").onchange=()=>{setSession($("agentMode").checked?"Автоматический режим":"Ручной режим","wait");};
+
+function addActionCard(action){
+ const card=document.createElement("div");
+ const ok=!!action.ok,summary=String(action.summary||action.message||"Действие выполнено");
+ card.className="action-card "+(ok?"":"error");
+ const icon=document.createElement("div");icon.className="action-icon";icon.textContent=/snapshot|снапшот|каталог/i.test(summary)?"◎":/type|ввод|текст/i.test(summary)?"⌨":/click|клик|нажат/i.test(summary)?"↗":"◇";
+ const body=document.createElement("div");body.className="action-body";
+ const label=document.createElement("div");label.className="action-summary";label.textContent=summary;body.appendChild(label);
+ const details=action.details||action.data||action.error;
+ if(details){const pre=document.createElement("pre");pre.className="action-details";pre.textContent=typeof details==="string"?details:JSON.stringify(details,null,2);pre.hidden=true;body.appendChild(pre);const toggle=document.createElement("button");toggle.className="detail-toggle";toggle.textContent="Детали";toggle.onclick=()=>{pre.hidden=!pre.hidden;toggle.textContent=pre.hidden?"Детали":"Скрыть"};body.appendChild(toggle)}
+ const meta=document.createElement("div");meta.className="action-meta";const badge=document.createElement("span");badge.className="action-badge";badge.textContent=ok?"OK":(/AMBIGUOUS|нескольк|неоднознач/i.test(summary)?"AMBIGUOUS":"ERROR");meta.appendChild(badge);
+ card.append(icon,body,meta);$("chat").appendChild(card);
+}
+function auth(){return {Authorization:"Bearer "+accessToken}}
+async function mastraApi(route,options={}){if(!accessToken)throw Error("Сначала подключи Bridge.");const r=await fetch(MASTRA_BASE+route,{...options,headers:{...auth(),...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||("Mastra HTTP "+r.status));return d}
+async function api(url,options={}){if(!accessToken)throw Error("Сначала подключи Bridge в настройках.");const r=await fetch(url,{...options,headers:{...auth(),...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||("HTTP "+r.status));return d}
+function setStatus(text,state=""){ $("statusText").textContent=text;$("bridgeStatus").title=text;$("bridgeStatus").className="status "+state}
+function addMessage(role,text){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("chat").appendChild(el);$("chat").scrollTop=$("chat").scrollHeight;return el}
+function appendGeneratedImages(host,images){for(const item of Array.isArray(images)?images:[]){if(!item||typeof item.dataUrl!=="string"||!/^data:image\/(png|jpeg|webp);base64,/.test(item.dataUrl))continue;const figure=document.createElement("figure");figure.style.cssText="margin:12px 0 0;max-width:100%";const img=document.createElement("img");img.src=item.dataUrl;img.alt="Изображение, созданное GigaChat";img.loading="lazy";img.style.cssText="display:block;max-width:min(100%,760px);max-height:520px;object-fit:contain;border-radius:12px;border:1px solid #cdd2e1";figure.appendChild(img);const caption=document.createElement("figcaption");caption.textContent=(item.fileName||"Изображение GigaChat")+" · сохранено на компьютере";caption.style.cssText="font-size:11px;color:#667085;margin-top:5px";figure.appendChild(caption);host.appendChild(figure)}$("chat").scrollTop=$("chat").scrollHeight}
+function updateTtsButton(){const b=$("ttsToggle");b.textContent=ttsEnabled?"🔊":"🔇";b.classList.toggle("off",!ttsEnabled);b.title=ttsEnabled?"Отключить озвучивание ответов":"Включить озвучивание ответов";b.setAttribute("aria-label",ttsEnabled?"Озвучивание ответов включено":"Озвучивание ответов выключено")}
+function speakText(text){if(!ttsEnabled||!("speechSynthesis" in window)||!text)return;window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang="ru-RU";window.speechSynthesis.speak(u)}
+$("ttsToggle").onclick=()=>{ttsEnabled=!ttsEnabled;localStorage.setItem("cosmos-tts",ttsEnabled?"on":"off");if(!ttsEnabled&&"speechSynthesis" in window)window.speechSynthesis.cancel();updateTtsButton()};
+updateTtsButton();
+function addResults(title,items){
+ const box=document.createElement("div");box.className="msg ai resultMsg";
+ const heading=document.createElement("div");heading.className="resultTitle";heading.textContent=title+" · "+items.length;box.appendChild(heading);
+ if(!items.length){const empty=document.createElement("div");empty.textContent="Совпадений не найдено.";box.appendChild(empty)}
+ for(const item of items.slice(0,40)){
+  const row=document.createElement("div");row.className="resultItem";
+  const name=document.createElement("div");name.className="resultPath";name.textContent=item.path;row.appendChild(name);
+  const action=document.createElement("button");action.className="secondary";action.textContent=item.type==="directory"?"Открыть папку":"Открыть документ";
+  action.onclick=async()=>{action.disabled=true;try{const endpoint=item.type==="directory"?"/api/open-folder":"/api/open-file";await api(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:item.path})});addMessage("ai",(item.type==="directory"?"Папка открыта: ":"Документ открыт: ")+item.path)}catch(e){addMessage("ai","Не удалось открыть: "+e.message)}finally{action.disabled=false}};
+  row.appendChild(action);box.appendChild(row);
+ }
+ if(items.length>40){const tail=document.createElement("div");tail.className="hint";tail.textContent="Показаны первые 40 результатов.";box.appendChild(tail)}
+ $("chat").appendChild(box);$("chat").scrollTop=$("chat").scrollHeight;
+}
+async function refreshGitHubMonitor(){
+ if(!accessToken)return;
+ try{
+  const d=await api("/api/github-monitor/status");
+  const status=$("githubMonitorStatus");
+  status.textContent="GitHub Actions · "+d.repositoryCount+" репозиториев · "+d.activeRuns+" активных";
+  status.title=d.lastError||("Интервал автоматической проверки: "+d.intervalMinutes+" минут");
+  $("githubToggle").textContent="Мониторинг: "+(d.enabled?"вкл.":"выкл.");
+  $("githubToggle").title=d.enabled?"Остановить автоматические проверки":"Включить автоматические проверки";
+ }catch(e){$("githubMonitorStatus").textContent="GitHub Actions · "+e.message;$("githubMonitorStatus").title=e.message}
+}
+function showGitHubCheck(d){
+ const runs=d.recentActivity||[], active=runs.filter(run=>run.status!=="completed"), completed=runs.filter(run=>run.status==="completed");
+ const lines=["Проверка GitHub завершена.","Время: "+(d.lastCheckAt?new Date(d.lastCheckAt).toLocaleString("ru-RU"):"неизвестно"),"Проверено репозиториев: "+(d.repositoryCount||0),""];
+ if(d.lastError)lines.push("Ошибка GitHub: "+d.lastError);
+ if(!active.length&&!completed.length)lines.push("За последние 15 минут новых завершённых сборок нет.","Активных загрузок нет.");
+ else{
+  if(active.length){lines.push("АКТИВНЫЕ ЗАГРУЗКИ: "+active.length);for(const run of active)lines.push("","Проект: "+run.repository,"Сборка: "+run.name,"Ветка: "+run.branch,"Статус: "+run.status,"Запущена: "+(run.createdAt?new Date(run.createdAt).toLocaleString("ru-RU"):"—"),"GitHub: "+run.url)}
+  else lines.push("Активных загрузок нет.");
+  if(completed.length){lines.push("","ЗАВЕРШЁННЫЕ СБОРКИ ЗА ПОСЛЕДНИЕ 15 МИНУТ: "+completed.length);for(const run of completed){
+   lines.push("","Проект: "+run.repository,"Сборка: "+run.name,"Ветка: "+run.branch,"Результат: "+(run.conclusion==="success"?"УСПЕШНО":run.conclusion==="failure"?"ОШИБКА":String(run.conclusion||"завершено").toUpperCase()),"Завершена: "+(run.updatedAt?new Date(run.updatedAt).toLocaleString("ru-RU"):"—"),"GitHub: "+run.url);
+   if(run.artifacts&&run.artifacts.length)lines.push("Артефакты: "+run.artifacts.map(a=>a.name+" ("+Math.round((a.size_in_bytes||0)/1024)+" КБ)").join(", "));
+   if(run.logPath)lines.push("Лог сохранён: "+run.logPath);
+   if(run.detailsError)lines.push("Дополнительные данные: "+run.detailsError);
+  }}
+ }
+ addMessage("ai",lines.join("\\n"));
+ speakText(active.length?"В GitHub найдены активные сборки: "+active.length+".":completed.length?"В GitHub найдены завершённые сборки: "+completed.length+".":"Активных загрузок нет.");
+}
+$("githubCheck").onclick=async()=>{
+ const b=$("githubCheck");b.disabled=true;b.textContent="Проверка…";
+ try{const d=await api("/api/github-monitor/check",{method:"POST"});await refreshGitHubMonitor();showGitHubCheck(d)}
+ catch(e){$("githubMonitorStatus").textContent="Ошибка: "+e.message;addMessage("ai","Не удалось проверить GitHub: "+e.message)}
+ finally{b.disabled=false;b.textContent="Проверить"}
+};
+setInterval(()=>{if(accessToken)refreshGitHubMonitor()},60000);
+async function loadRoots(){
+ const d=await api("/api/drives"),host=$("workspaceRoots");host.innerHTML="";
+ const labels=["Ai","проекты","ЛИЗА","Ai проекты (D:)"];
+ (d.searchRoots||[]).forEach((p,i)=>{const b=document.createElement("button");b.className="secondary";b.textContent="Открыть "+(labels[i]||p);b.title=p;b.onclick=async()=>{try{await api("/api/open-folder",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:p})});addMessage("ai","Открыта рабочая папка: "+p)}catch(e){addMessage("ai","Не удалось открыть папку: "+e.message)}};host.appendChild(b)});
+ if(!host.children.length){host.textContent="Рабочие папки не найдены. Проверь их расположение."}
+}
+async function connectBridge(){
+ accessToken=$("token").value.trim();if(!accessToken){setStatus("Нужен токен Bridge","bad");$("token").focus();return}
+ const b=$("connect");b.disabled=true;b.textContent="Проверка…";
+ try{const d=await api("/api/status");setStatus("Bridge подключён · "+d.platform+" · "+d.node,"good");setSession("Bridge активен · ожидает снапшот","wait");const health=await mastraApi("/health");const c=await mastraApi("/api/config");$("provider").value="gigachat";$("provider").disabled=true;$("apiKey").closest(".field").hidden=true;$("model").value=c.model;$("modelStatus").textContent="Mastra подключён · Proxy "+(health.proxy.online?"доступен":"недоступен");setSession("Bridge "+(health.bridge.online?"online":"offline")+" · Mastra "+(health.mastra.online?"online":"offline")+" · Proxy "+(health.proxy.online?"online":"offline"),health.bridge.online&&health.mastra.online&&health.proxy.online?"good":"wait");await restoreHistory();await loadRoots();await refreshGitHubMonitor()}
+ catch(e){setStatus("Ошибка подключения: "+e.message,"bad");setSession("Ошибка DOM / Bridge","bad")}
+ finally{b.disabled=false;b.textContent="Подключить Bridge"}
+}
+$("connect").onclick=connectBridge;
+document.querySelectorAll("[data-site]").forEach(button=>{
+ button.onclick=async()=>{
+  if(!accessToken){addMessage("ai","Сначала подключи Bridge.");return}
+  button.disabled=true;
+  try{const d=await api("/api/browser/open",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({site:button.dataset.site})});addMessage("ai",d.message+"\\n"+d.url)}
+  catch(e){addMessage("ai","Не удалось открыть сайт: "+e.message)}
+  finally{button.disabled=false}
+ };
+});
+$("settingsToggle").onclick=()=>$("settings").classList.toggle("open");
+$("token").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();connectBridge()}});
+async function checkBridge(){try{const r=await fetch("/api/ping",{cache:"no-store"});const d=await r.json();setStatus(d.ok?"Bridge отвечает":"Bridge не отвечает",d.ok?"good":"bad")}catch(e){setStatus("Bridge не отвечает","bad")}}
+$("save").onclick=async()=>{try{const d=await mastraApi("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:$("model").value.trim()})});$("modelStatus").textContent="Mastra использует модель: "+d.model;addMessage("ai","Модель Mastra обновлена.");$("settings").classList.remove("open");}catch(e){$("modelStatus").textContent=e.message}};
+$("loadModels").onclick=async()=>{try{const d=await mastraApi("/api/models"),sel=$("modelChoices");sel.innerHTML="";const first=document.createElement("option");first.value="";first.textContent="Выбери модель";sel.appendChild(first);for(const m of d.models){const o=document.createElement("option");o.value=m.id;o.textContent=m.id+(m.name&&m.name!==m.id?" — "+m.name:"");sel.appendChild(o)}sel.onchange=()=>{if(sel.value)$("model").value=sel.value};$("modelStatus").textContent="Загружено моделей: "+d.models.length}catch(e){$("modelStatus").textContent=e.message}};
+function resizePrompt(){const p=$("prompt");p.style.height="42px";const next=Math.min(p.scrollHeight,160);p.style.height=next+"px";p.style.overflowY=p.scrollHeight>160?"auto":"hidden";}
+$("send").onclick=()=>send();$("prompt").addEventListener("input",resizePrompt);$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}});resizePrompt();
+async function renderApproval(approval,pendingMessage){
+ awaitingApproval=true;
+ const card=document.createElement("div");card.className="approval-card";
+ const title=document.createElement("strong");title.textContent="Требуется подтверждение: "+approval.label;card.appendChild(title);
+ const pre=document.createElement("pre");pre.textContent=JSON.stringify(approval.args||{},null,2);card.appendChild(pre);
+ const actions=document.createElement("div");actions.className="approval-actions";
+ const yes=document.createElement("button");yes.className="approve";yes.textContent="Подтвердить";
+ const no=document.createElement("button");no.className="decline";no.textContent="Отмена";
+ const decide=async approved=>{yes.disabled=true;no.disabled=true;try{const result=await mastraApi("/api/approval",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({approvalId:approval.id,approved})});if(result.status==="approval_required"){card.remove();await renderApproval(result.approval,pendingMessage);return}card.remove();awaitingApproval=false;pendingMessage.dataset.context=result.text||"Задача завершена.";pendingMessage.textContent=pendingMessage.dataset.context;appendGeneratedImages(pendingMessage,result.images);speakText(pendingMessage.textContent);await refreshJournal()}catch(e){awaitingApproval=false;pendingMessage.dataset.context="Не удалось продолжить задачу: "+e.message;pendingMessage.textContent=pendingMessage.dataset.context}finally{if(!awaitingApproval){busy=false;$("send").disabled=false;$("attach").disabled=false;$("prompt").focus()}}};
+ yes.onclick=()=>decide(true);no.onclick=()=>decide(false);actions.append(yes,no);card.appendChild(actions);$("chat").appendChild(card);$("chat").scrollTop=$("chat").scrollHeight;
+}
+function renderAttachmentPreview(){const host=$("attachmentPreview");host.innerHTML="";for(const item of pendingAttachments){const chip=document.createElement("div");chip.className="attachment-chip";if(item.mimeType&&item.mimeType.startsWith("image/")){const img=document.createElement("img");img.src=item.dataUrl;img.alt=item.name;chip.appendChild(img)}else{const mark=document.createElement("span");mark.textContent="📄";chip.appendChild(mark)}const name=document.createElement("span");name.textContent=item.name;name.title=item.name;chip.appendChild(name);const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.title="Удалить вложение";remove.onclick=()=>{pendingAttachments=pendingAttachments.filter(x=>x.id!==item.id);renderAttachmentPreview()};chip.appendChild(remove);host.appendChild(chip)}}
+function readAsDataUrl(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error("Не удалось прочитать файл: "+file.name));reader.readAsDataURL(file)})}
+async function addSelectedFiles(files){const incoming=Array.from(files||[]);if(!incoming.length)return;try{if(pendingAttachments.length+incoming.length>ATTACHMENT_MAX_COUNT)throw Error("Можно прикрепить не более 10 файлов.");let total=pendingAttachments.reduce((n,x)=>n+x.size,0);const added=[];const imageTypes=new Set(["image/png","image/jpeg","image/tiff","image/bmp"]);const docExt=/\.(pdf|doc|docx|ppt|pptx|xlsx|epub)$/i;for(const file of incoming){if(file.size>ATTACHMENT_MAX_FILE)throw Error("Файл больше 10 МБ: "+file.name);total+=file.size;if(total>ATTACHMENT_MAX_TOTAL)throw Error("Общий размер вложений превышает 20 МБ.");const type=file.type.toLowerCase(),imageExt=/\.(jpg|jpeg|png|tif|tiff|bmp)$/i,extensionMime={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",tif:"image/tiff",tiff:"image/tiff",bmp:"image/bmp"},detectedMime=type||extensionMime[file.name.split(".").pop().toLowerCase()]||"application/octet-stream";if(imageTypes.has(type)||imageExt.test(file.name)||docExt.test(file.name)){added.push({id:crypto.randomUUID(),name:file.name,mimeType:detectedMime,size:file.size,kind:"document",dataUrl:await readAsDataUrl(file)})}else if(ATTACHMENT_TEXT_TYPES.has(type)||/\.(txt|md|csv|json)$/i.test(file.name)){if(file.size>2*1024*1024)throw Error("Текстовый файл больше 2 МБ: "+file.name);added.push({id:crypto.randomUUID(),name:file.name,mimeType:type||"text/plain",size:file.size,kind:"text",text:await file.text()})}else throw Error("Формат пока не поддерживается: "+file.name)}pendingAttachments.push(...added);renderAttachmentPreview()}catch(e){addMessage("ai","Не удалось добавить вложения: "+e.message)}finally{$("fileInput").value=""}}
+$("attach").onclick=()=>$("fileInput").click();$("fileInput").addEventListener("change",e=>addSelectedFiles(e.target.files));
+function appendAttachmentPreviews(host,items){for(const item of items){const fig=document.createElement("div");fig.style.cssText="display:inline-flex;align-items:center;gap:7px;margin:8px 8px 0 0;padding:5px 8px;border-radius:9px;background:#303752;color:#eef1ff;font-size:11px";if(item.mimeType&&item.mimeType.startsWith("image/")){const img=document.createElement("img");img.src=item.dataUrl;img.alt=item.name;img.style.cssText="width:54px;height:54px;object-fit:cover;border-radius:6px";fig.appendChild(img)}const label=document.createElement("span");label.textContent=item.name;fig.appendChild(label);host.appendChild(fig)}}
+async function send(){
+ const prompt=$("prompt").value.trim();if((!prompt&&!pendingAttachments.length)||busy)return;
+ const attachments=pendingAttachments.map(x=>({...x}));const message=prompt||(attachments.length>1?"Проанализируй и сравни приложенные материалы.":attachments[0].mimeType&&attachments[0].mimeType.startsWith("image/")?"Проанализируй приложенное изображение.":"Прочитай и проанализируй приложенный файл.");
+ busy=true;$("send").disabled=true;$("attach").disabled=true;$("prompt").value="";resizePrompt();const userMessage=addMessage("user",message);appendAttachmentPreviews(userMessage,attachments);const pendingMessage=addMessage("ai","Выполняю запрос через Mastra…");
+ try{const result=await mastraApi("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({conversationId,message,attachments})});pendingAttachments=[];renderAttachmentPreview();
+  if(result.status==="approval_required"){pendingMessage.textContent="Ожидает подтверждения действия.";await renderApproval(result.approval,pendingMessage);return}
+  pendingMessage.dataset.context=result.text||"(Пустой ответ)";pendingMessage.textContent=pendingMessage.dataset.context;appendGeneratedImages(pendingMessage,result.images);
+  const match=String(result.text||"").match(/https?:\/\/[^\s"<>]+/i);if(match){try{$("domainStatus").textContent=new URL(match[0]).hostname}catch{}}
+  $("modelStatus").textContent="Mastra готов к следующей команде";speakText(pendingMessage.textContent);await refreshJournal();
+ }catch(e){pendingMessage.dataset.context="Не удалось выполнить задачу: "+e.message;pendingMessage.textContent=pendingMessage.dataset.context;speakText(pendingMessage.textContent)}
+ finally{if(!awaitingApproval){busy=false;$("send").disabled=false;$("attach").disabled=false;$("prompt").focus()}if(voiceMode){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙";$("voice").title="Начать голосовой вызов"}}
+}
+$("findFolder").onclick=async()=>{try{const d=await api("/api/search-folders?name=Ai");addResults("Папки «Ai»",d.results||[])}catch(e){addMessage("ai","Ошибка поиска папок: "+e.message)}};
+$("searchFiles").onclick=async()=>{try{const q=$("fileQuery").value.trim();if(!q)throw Error("Введи название документа.");const d=await api("/api/search-files?q="+encodeURIComponent(q));addResults("Найденные документы: "+q,d.results||[])}catch(e){addMessage("ai","Ошибка поиска документов: "+e.message)}};
+
+async function restoreHistory(){try{const d=await mastraApi("/api/history?conversationId="+encodeURIComponent(conversationId));$("chat").innerHTML="";if(!d.messages.length){addMessage("ai","Привет! Я Cosmos. Диалог работает через Mastra, а локальные инструменты доступны через Windows Bridge.");return}for(const m of d.messages)addMessage(m.role==="user"?"user":"ai",m.content)}catch(e){setSession("История недоступна","wait")}}
+async function refreshJournal(){if(!accessToken)return;try{const d=await mastraApi("/api/journal?limit=150");$("debugToggle").checked=!!d.debug;const host=$("journalEvents");host.innerHTML="";if(!d.events.length){host.textContent="Журнал пока пуст.";return}for(const event of d.events){const item=document.createElement("div");item.className="journal-event";const time=event.at?new Date(event.at).toLocaleString("ru-RU"):"";const details={...event};delete details.at;item.textContent=time+" · "+event.event+"\n"+JSON.stringify(details,null,2);host.appendChild(item)}}catch(e){$("journalEvents").textContent="Не удалось загрузить журнал: "+e.message}}
+$("journalToggle").onclick=async()=>{$("settings").classList.remove("open");$("journalPanel").classList.add("open");await refreshJournal()};
+$("journalClose").onclick=()=>$("journalPanel").classList.remove("open");
+$("journalRefresh").onclick=refreshJournal;
+$("debugToggle").onchange=async()=>{try{await mastraApi("/api/debug",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:$("debugToggle").checked})});await refreshJournal()}catch(e){$("journalEvents").textContent=e.message}};
+
+const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(SpeechRecognition){recognition=new SpeechRecognition();recognition.lang="ru-RU";recognition.interimResults=false;recognition.continuous=false;
+ recognition.onstart=()=>{listening=true;$("voice").classList.add("listening");$("voice").textContent="⏹";$("voice").title="Остановить запись"};
+ recognition.onend=()=>{listening=false;if(!busy){voiceMode=false;$("voice").classList.remove("listening");$("voice").textContent="🎙";$("voice").title="Начать голосовой вызов"}};
+ recognition.onresult=e=>{$("prompt").value=e.results[0][0].transcript;voiceMode=true;send()};
+ recognition.onerror=e=>{addMessage("ai","Ошибка микрофона: "+e.error);voiceMode=false};
+ $("voice").onclick=()=>{if(listening){recognition.stop();return}try{voiceMode=true;recognition.start()}catch(e){addMessage("ai","Не удалось запустить микрофон. Проверь разрешение браузера.")}};
+}else{$("voice").disabled=true;$("voice").textContent="×";$("voice").title="Микрофон недоступен"}
+checkBridge();
+</script>
+</body></html>

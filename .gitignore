@@ -1,2 +1,24 @@
+# Dependencies and local environments
+node_modules/
+.venv*/
+venv/
+.env
+.env.*
+!.env.example
 
+# Runtime databases, logs and conversation state
+*.db
+*.db-shm
+*.db-wal
+*.log
+workspace/
+cosmos-mastra-bridge-integration/workspace/
+
+# Local Bridge/browser state and generated artifacts
+backups/
+EdgeProfile/
+.DS_Store
+Thumbs.db
+
+# Existing model outputs
 models/*.pt
