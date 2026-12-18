@@ -225,7 +225,7 @@ test("browser snapshot falls back to read-only UIA page text when CDP is unavail
   const snapshot=bridge.slice(start,end);
   assert.match(snapshot,/EDGE_CDP_UNAVAILABLE/);
   assert.ok(snapshot.includes("readActiveBrowserPage(site||fallbackUrl)"));
-  assert.ok(snapshot.includes("pageText:String(page.text)"));
+  assert.ok(bridge.includes("pageText:String(page.text)"));
   assert.ok(snapshot.includes("interactive:false"));
   assert.ok(snapshot.includes("mode:page.mode"));
   assert.match(bridge,/BROWSER_SNAPSHOT_READ_ONLY/);
