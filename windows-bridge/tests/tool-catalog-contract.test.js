@@ -54,4 +54,5 @@ test("ordinary Edge URL opening does not require CDP or Remote Debugging", () =>
   const openTool = catalog.match(/\{ name: "open_website", description: "([^"]+)"/);
   assert.ok(openTool, "open_website must remain registered");
   assert.match(openTool[1], /не требует CDP, Remote debugging, edge:\/\/inspect/i);
+  assert.doesNotMatch(bridge, /debuggingSetupUrl:\s*"edge:\/\/inspect"/);
 });
