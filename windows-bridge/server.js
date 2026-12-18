@@ -1688,7 +1688,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/browser/status") {
       let profileExists = false;
       try { profileExists = (await fs.promises.stat(path.join(EDGE_USER_DATA_DIR, EDGE_PROFILE_DIRECTORY))).isDirectory(); } catch {}
-      return send(res, 200, { profileExists, profilePath: path.join(EDGE_USER_DATA_DIR, EDGE_PROFILE_DIRECTORY), quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https", debuggingSetupUrl: "edge://inspect" });
+      return send(res, 200, { profileExists, profilePath: path.join(EDGE_USER_DATA_DIR, EDGE_PROFILE_DIRECTORY), quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https" });
     }
     if (req.method === "POST" && url.pathname === "/api/browser/open") {
       const body = await readJson(req, 4000);
