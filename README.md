@@ -98,10 +98,12 @@ npm run start
 - Не выполнять автоматический повтор неизвестных операций записи.
 - Секреты из ранее переданных токенов необходимо ротировать.
 
-## Статус интеграции
+## Актуальное состояние интеграции
 
-- Базовая интеграционная ветка: `integration/cosmos-full-stack-clean` (PR #6, draft).
-- Подключение UI к Mastra: `feature/mastra-http-ui-integration` (PR #7, draft).
-- Синтаксические проверки Windows Bridge, inline UI и Mastra API выполняются GitHub Actions.
-- Windows runtime test ещё не выполнен: требуется проверить запуск трёх компонентов, соединение UI→Mastra→Proxy/Bridge и сценарии подтверждения на ПК.
-- PR #7 не объединять до завершения runtime-проверки. Основные ветки `main` и `cosmos-pc-bridge` не изменяются.
+- Текущая интеграционная ветка: `fix/mastra-version-sync-2026-12-17`.
+- Консолидированный PR #33 объединён 18.12.2026; PR #30 закрыт как заменённый PR #33.
+- Зафиксированные версии: Windows Bridge `0.7.13`, Mastra HTTP API `0.1.5`, GigaChat Proxy `gpt2giga==0.3.3a1`.
+- GitHub Actions для PR #33: 2/2 jobs passed (Bridge/UI/PowerShell regression checks и Mastra runtime smoke с локальными test doubles).
+- Диагностический сценарий Windows: `scripts/test-cosmos-stack.ps1`.
+- **Windows E2E ещё не подтверждён**: Edge Default/CDP, личные credentials GigaChat, реальные загрузки файлов и жизненный цикл процессов необходимо проверить на целевом ПК.
+- Это интеграционная сборка для проверки, а не заявление о production-ready релизе. Android-каркас и его llama.kt submodule остаются отдельным компонентом репозитория.
