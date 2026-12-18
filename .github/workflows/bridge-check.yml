@@ -51,7 +51,7 @@ jobs:
       - name: Check PowerShell launchers
         shell: pwsh
         run: |
-          $files = @('scripts/start-cosmos.ps1', 'scripts/stop-cosmos.ps1')
+          $files = @('scripts/start-cosmos.ps1', 'scripts/stop-cosmos.ps1', 'scripts/test-cosmos-stack.ps1')
           foreach ($file in $files) {
             $tokens = $null
             $errors = $null
