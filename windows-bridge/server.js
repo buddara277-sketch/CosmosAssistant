@@ -393,8 +393,9 @@ async function requestPublicPage(input, redirects = 0) {
     const request = transport.request(parsed, {
       method: "GET",
       headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; CosmosAssistant/0.7.6)",
-        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
         "Accept-Encoding": "identity"
       },
       lookup: (_hostname, options, callback) => options?.all ? callback(null, [{ address: selected.address, family: selected.family }]) : callback(null, selected.address, selected.family),
@@ -457,7 +458,31 @@ async function fetchWebPage(input) {
     .replace(/<(script|style|noscript|svg|nav|header|footer|form|aside)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, " ");
   const text = stripSearchMarkup(visible).slice(0, 15000);
-  if (!text.trim()) throw new Error("Не удалось извлечь текст. Возможно, страница формируется JavaScript или требует авторизации.");
+  const host = new URL(fetched.url).hostname.toLowerCase();
+  const stubSignatures = [
+    /браузер.{0,40}устарел/i,
+    /обновите.{0,40}браузер/i,
+    /browser.{0,40}outdated/i,
+    /проверка.{0,40}браузер/i,
+    /доступ.{0,30}ограничен/i,
+    /just a moment/i,
+    /attention required/i,
+    /enable javascript/i
+  ];
+  const javascriptPrompt = /javascript/i.test(fetched.body) &&
+    /(включ.{0,15}(поддержку|javascript)|enable.{0,20}javascript)/i.test(fetched.body);
+  const knownJsPlatform = /(^|\.)(vk\.com|vk\.ru|hh\.ru|ozon\.ru|web\.telegram\.org)$/.test(host);
+  const shortAppShell = knownJsPlatform && text.trim().length > 0 && text.trim().length < 400 &&
+    /<script\b/i.test(fetched.body) && !/<(main|article)\b/i.test(fetched.body);
+  const blocked = stubSignatures.some(re => re.test(fetched.body)) || javascriptPrompt || shortAppShell;
+  if (blocked) {
+    return {
+      url: fetched.url, status: fetched.status, contentType: fetched.contentType,
+      title, text: "", blocked: true, truncated: false,
+      message: "Сайт вернул антибот-заглушку или короткий JavaScript-каркас вместо содержимого. HTTP 200 подтверждает только ответ сервера. НЕ делай выводов об авторизации, входе в аккаунт или содержимом страницы. Чтение этой страницы по HTTP не удалось; используй содержимое уже открытой вкладки Edge через CDP/UIA, если оно доступно, иначе сообщи пользователю об ограничении."
+    };
+  }
+  if (!text.trim()) throw new Error("Сайт не предоставил извлекаемого HTML-текста. Это не позволяет определить состояние авторизации или содержимое аккаунта.");
   return {
     url: fetched.url,
     status: fetched.status,
@@ -465,10 +490,10 @@ async function fetchWebPage(input) {
     title,
     text,
     truncated: text.length >= 15000,
-    message: "Текст публичной страницы извлечён без запуска JavaScript."
+    blocked: false,
+    message: "Текст публичной страницы извлечён из HTTP-ответа без запуска JavaScript и без доступа к сессии Edge."
   };
 }
-
 function normalizeAllowedUrl(input){return validatePublicUrl(input).href;}
 async function assertPublicBrowserUrl(input) {
   const parsed = validatePublicUrl(input);
