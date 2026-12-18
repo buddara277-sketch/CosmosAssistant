@@ -319,8 +319,8 @@ const LOCAL_FUNCTIONS = [
   { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "create_spreadsheet", description: "Создать XLSX-книгу с листом, заголовками и строками данных. Проверить файл после создания. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheetName: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } }, required: ["path", "headers", "rows"] } },
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
-  { name: "open_browser_url", description: "Передать публичную HTTP/HTTPS ссылку обычному Microsoft Edge через Windows в стандартный профиль. Не требует CDP, Remote debugging или edge://inspect; не подтверждает загрузку страницы.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
-  { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в обычном Microsoft Edge через Windows, используя стандартный профиль Default и существующую авторизованную сессию. Не требует CDP, Remote debugging, edge://inspect или второго профиля. Запуск браузера не подтверждает загрузку страницы; для чтения используй fetch_web_page. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
+  { name: "open_browser_url", description: "Передать публичную HTTP/HTTPS ссылку обычному Microsoft Edge через Windows в стандартный профиль. Не требует CDP или Remote debugging; запуск не подтверждает загрузку страницы. Для чтения содержимого используй read_browser_page (автоматический HTTP fallback) или fetch_web_page.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
+  { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в обычном Microsoft Edge через Windows, используя стандартный профиль Default и существующую авторизованную сессию. Не требует CDP, Remote debugging или второго профиля. Запуск не подтверждает загрузку страницы; для чтения содержимого используй read_browser_page (автоматический HTTP fallback) или fetch_web_page. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
 
@@ -646,38 +646,52 @@ async function openBrowserSite(input) {
   };
 }
 
+function cdpUnavailableError(cause) {
+  const error = new Error(
+    "CDP-канал к Edge недоступен: Edge запущен без рабочего отладочного порта " +
+    "(DevToolsActivePort отсутствует, некорректен или устарел). Включение edge://inspect не решает задачу. " +
+    "Для чтения публичного содержимого используй read_browser_page или fetch_web_page по адресу страницы. " +
+    "Клики, ввод, снапшоты и прокрутка доступны только при уже работающем CDP-канале; менять настройки Edge не требуется."
+  );
+  error.code = "EDGE_CDP_UNAVAILABLE";
+  error.details = {
+    filePath: EDGE_DEVTOOLS_ACTIVE_PORT,
+    cause: String(cause && cause.message || cause || "unknown").slice(0, 240)
+  };
+  return error;
+}
+
 async function readEdgeDevToolsPort() {
   let raw;
-  try { raw = await fs.promises.readFile(EDGE_DEVTOOLS_ACTIVE_PORT, "utf8"); }
-  catch (cause) {
-    const error = new Error("CDP для интерактивного управления вкладкой Edge недоступен. Обычное открытие сайтов и чтение публичных страниц по HTTP продолжают работать; для чтения используй read_browser_page. Интерактивные клики и ввод сейчас недоступны.");
-    error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
-    error.details = { filePath: EDGE_DEVTOOLS_ACTIVE_PORT, cause: String(cause && cause.message || cause).slice(0, 240) };
-    throw error;
+  try {
+    raw = await fs.promises.readFile(EDGE_DEVTOOLS_ACTIVE_PORT, "utf8");
+  } catch (cause) {
+    throw cdpUnavailableError(cause);
   }
   const port = Number(String(raw).trim().split(/\r?\n/)[0]);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    const error = new Error("Файл DevToolsActivePort профиля Edge Default содержит некорректный порт.");
-    error.code = "EDGE_DEVTOOLS_ENDPOINT_INVALID";
-    error.details = { filePath: EDGE_DEVTOOLS_ACTIVE_PORT };
-    throw error;
+    throw cdpUnavailableError(new Error("DevToolsActivePort содержит некорректный порт."));
   }
   return port;
 }
 
 async function edgeTargets() {
   const port = await readEdgeDevToolsPort();
-  const response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(3000) });
-  if (!response.ok) {
-    const error = new Error("CDP Edge Default недоступен на порту из DevToolsActivePort.");
-    error.code = "EDGE_CDP_UNAVAILABLE";
-    error.details = { port };
-    throw error;
+  let response;
+  try {
+    response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(3000) });
+  } catch (cause) {
+    throw cdpUnavailableError(cause);
   }
-  const targets = await response.json();
+  if (!response.ok) throw cdpUnavailableError(new Error("DevTools endpoint вернул HTTP " + response.status));
+  let targets;
+  try {
+    targets = await response.json();
+  } catch (cause) {
+    throw cdpUnavailableError(cause);
+  }
   return targets.filter(t => t.type === "page" && t.webSocketDebuggerUrl);
 }
-
 async function edgeEvaluate(target, expression) {
   const guardedExpression = "(async()=>{try{return {__cosmosEvalOk:true,value:await (" + expression + ")}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||\"Error\",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
   return await new Promise((resolve, reject) => {
