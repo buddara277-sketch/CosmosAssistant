@@ -881,7 +881,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
   const target=await activeSiteTarget(site||"current"),entry=getSnapshotEntry(snapshotId,ref,target);
   const inspectLink=function(selector,signature){
     const el=document.querySelector(selector);if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
-    const norm=function(v){return String(v||"").replace(/\\s+/g," ").trim().slice(0,180);};
+    const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
     const r=el.getBoundingClientRect();
     const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|");
     if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура элемента изменилась. Создай новый снапшот."};
