@@ -153,17 +153,17 @@ test("risky browser clicks remain Bridge-confirmed while public navigation stays
 });
 
 
-test("Edge Default first connection waits for Remote debugging and both open tools share one path",()=>{
-  assert.match(bridge,/async function openBrowserSite\(input\)/);
-  assert.match(bridge,/await launchDetached\(edge, \["edge:\/\/inspect"\]\)/);
-  assert.match(bridge,/const deadline = Date\.now\(\) \+ 90000/);
-  assert.match(bridge,/while \(Date\.now\(\) < deadline\)/);
-  assert.match(bridge,/await new Promise\(resolve => setTimeout\(resolve, 750\)\)/);
-  assert.match(bridge,/waitMs: 90000/);
+test("Edge Default URL opening does not require CDP; interactive DOM access stays separate",()=>{
+  const start=bridge.indexOf("async function openBrowserSite(input) {");
+  const end=bridge.indexOf("\n\nasync function readEdgeDevToolsPort()",start);
+  assert.ok(start>=0&&end>start,"ordinary Edge URL opener must be present");
+  const opener=bridge.slice(start,end);
+  assert.match(opener,/launchDetached\(edge, \[targetUrl\]\)/);
+  assert.match(opener,/usesRemoteDebugging: false/);
+  assert.doesNotMatch(opener,/edgeTargets\(|DevToolsActivePort|launchDetached\(edge, \["edge:\/\/inspect"\]\)/);
   assert.match(bridge,/async function openBrowserUrl\(input\) \{ return await openBrowserSite\(input\); \}/);
-  assert.match(bridge,/remoteDebuggingEnabledDuringRequest/);
-  assert.match(bridge,/duplicateLaunchPrevented: true/);
-  assert.doesNotMatch(bridge,/--remote-debugging-port=/);
+  assert.match(bridge,/async function readEdgeDevToolsPort\(\)/);
+  assert.doesNotMatch(bridge,/debuggingSetupUrl:\s*"edge:\/\/inspect"/);
 });
 test("chat UI restores file and photo attachments with bounded size and retry-safe state",()=>{
   assert.match(html,/id="fileInput" type="file" multiple/);
