@@ -1123,7 +1123,7 @@ async function activeSiteTarget(site) {
           openedMatch=lastTabs.find(x=>{try{const u=new URL(x.url);return u.hostname.toLowerCase()===opened.hostname.toLowerCase()&&u.pathname===opened.pathname;}catch{return false;}});
         } catch {}
       }
-      const target=tracked||openedMatch||lastTabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});
+      const target=openedMatch||tracked||lastTabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});
       if(target){validatePublicUrl(target.url);activeBrowserTargetId=target.id;return target;}
     }else{
       const matches=lastTabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
