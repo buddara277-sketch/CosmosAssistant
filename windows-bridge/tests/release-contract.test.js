@@ -178,3 +178,14 @@ test("Mastra attachment backend accepts bounded JSON payloads and uploads binary
   assert.match(mastra,/MODEL_URL\+"\/files"/);
   assert.match(mastra,/async function requestGigaChatAttachments/);
 });
+
+test("Mastra reserves the active task before reading history or uploading attachments",()=>{
+  const reservation=mastra.indexOf("const task={id:randomUUID(),calls:0,duplicateCalls:0,seen:new Set(),browserEpoch:0,images:[]};");
+  const activation=mastra.indexOf("activeTask=task;",reservation);
+  const history=mastra.indexOf("messages=await readHistory(id);",activation);
+  const upload=mastra.indexOf("uploadAttachment(item)",history);
+  assert.ok(reservation>=0&&activation>reservation&&history>activation&&upload>history,
+    "Task lock must be active before any awaited history read or remote file upload");
+  assert.match(mastra,/if\(activeTask\)return send\(res,409/);
+  assert.match(mastra,/finally\{\s*await Promise\.all\(uploaded\.map/);
+});
