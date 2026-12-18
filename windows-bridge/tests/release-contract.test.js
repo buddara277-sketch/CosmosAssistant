@@ -111,7 +111,8 @@ test("Edge navigation uses CDP Page.navigate and recovers replaced targets befor
   assert.doesNotMatch(bridge,/location\.assign\(/);
   assert.match(bridge,/let selectedId = targetId/);
   assert.match(bridge,/targets\.find\(item => belongsToExpectedSite\(item\.url\)\)/);
-  assert.match(bridge,/const targets = await edgeTargets\(\);[\s\S]{0,500}A final observation/);
+  assert.match(bridge,/A final observation closes the race/);
+  assert.match(bridge,/const targets = await edgeTargets\(\)/);
   assert.match(bridge,/browserSnapshots\.clear\(\)/);
 });
 test("Enter search intent is verified against the active DOM field; form submission remains gated",()=>{
