@@ -982,7 +982,7 @@ function readEdgePageViaUIA(expectedUrl) {
   ];
   const page = pages.find(item => {
     try {
-      const actualHost = new URL(item.url).hostname.toLowerCase().replace(/^www\\./, "");
+      const actualHost = new URL(item.url).hostname.toLowerCase().replace(/^www\./, "");
       const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
       const knownAlias = hostAliases.some(group => group.has(actualHost) && group.has(expectedHost));
       return sameHost || knownAlias;
