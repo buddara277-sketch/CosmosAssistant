@@ -71,6 +71,11 @@ test("ref clicks validate anchor URLs before treating navigation as read-only",(
   assert.match(bridge,/if\(el\.tagName==="A"&&\(!expectedHref\|\|el\.href!==expectedHref\)\)/);
   assert.match(bridge,/const safeAnchor=el\.tagName!=="A"\|\|\(!el\.closest\("form"\)&&!!expectedHref\)/);
 });
+test("browser typing excludes password and non-text input controls",()=>{
+  assert.match(bridge,/const allowedInputTypes=\["text","search","email","url","tel","number","date","time","month","week"\]/);
+  assert.match(bridge,/if\(!editable\)return \{ok:false,error:"Этот тип элемента не разрешён для ввода текста\."/);
+  assert.match(bridge,/not\(\[type='password'\]\).*not\(\[type='submit'\]\).*not\(\[type='button'\]\)/);
+});
 test("site controls require confirmation unless their label is explicitly read-only",()=>{
   assert.match(bridge,/async function setBrowserControl\(site,field,value,confirmed\)/);
   assert.match(bridge,/if\(!approved&&!\(allowSafeFilter&&el\.tagName==="SELECT"\)\)return \{ok:false,code:"CONFIRMATION_REQUIRED"/);
