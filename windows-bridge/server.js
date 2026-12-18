@@ -618,6 +618,21 @@ function findEdgeProcessesUsingDefaultProfile(processes) {
   });
 }
 
+function cdpUnavailableError(cause) {
+  const error = new Error(
+    "CDP-канал к Edge недоступен: Edge запущен без рабочего отладочного порта " +
+    "(DevToolsActivePort отсутствует, некорректен или устарел). Включение edge://inspect не решает задачу. " +
+    "Для чтения публичного содержимого используй read_browser_page или fetch_web_page по адресу страницы. " +
+    "Клики, ввод, снапшоты и прокрутка доступны только при уже работающем CDP-канале; менять настройки Edge не требуется."
+  );
+  error.code = "EDGE_CDP_UNAVAILABLE";
+  error.details = {
+    filePath: EDGE_DEVTOOLS_ACTIVE_PORT,
+    cause: String(cause && cause.message || cause || "unknown").slice(0, 240)
+  };
+  return error;
+}
+
 async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Открытие сайтов через Edge доступно только в Windows.");
   const targetUrl = await assertPublicBrowserUrl(input);
@@ -646,20 +661,6 @@ async function openBrowserSite(input) {
   };
 }
 
-function cdpUnavailableError(cause) {
-  const error = new Error(
-    "CDP-канал к Edge недоступен: Edge запущен без рабочего отладочного порта " +
-    "(DevToolsActivePort отсутствует, некорректен или устарел). Включение edge://inspect не решает задачу. " +
-    "Для чтения публичного содержимого используй read_browser_page или fetch_web_page по адресу страницы. " +
-    "Клики, ввод, снапшоты и прокрутка доступны только при уже работающем CDP-канале; менять настройки Edge не требуется."
-  );
-  error.code = "EDGE_CDP_UNAVAILABLE";
-  error.details = {
-    filePath: EDGE_DEVTOOLS_ACTIVE_PORT,
-    cause: String(cause && cause.message || cause || "unknown").slice(0, 240)
-  };
-  return error;
-}
 
 async function readEdgeDevToolsPort() {
   let raw;
