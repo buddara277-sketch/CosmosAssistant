@@ -90,5 +90,9 @@ jobs:
       - name: Install pinned Mastra dependencies
         working-directory: cosmos-mastra-bridge-integration
         run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
-      - name: Exercise Mastra runtime against local OpenAI-compatible test doubles
-        run: node cosmos-mastra-bridge-integration/tests/model-router-smoke.mjs
+      - name: Check Mastra integration scripts
+        working-directory: cosmos-mastra-bridge-integration
+        run: npm run check
+      - name: Exercise full Mastra runtime and PDF attachment chain against local test doubles
+        working-directory: cosmos-mastra-bridge-integration
+        run: npm run smoke-test
