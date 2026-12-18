@@ -64,6 +64,12 @@ test("browser clicks fail closed except explicit read-only allowlist",()=>{
   assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
   assert.match(bridge,/registerPendingConfirmation\(name, args, error\.message\)/);
 });
+test("ref clicks validate anchor URLs before treating navigation as read-only",()=>{
+  assert.match(bridge,/const inspectLink=function\(selector,signature\)/);
+  assert.match(bridge,/const safeHref=inspected\.href\?await assertPublicBrowserUrl\(inspected\.href\):null/);
+  assert.match(bridge,/if\(el\.tagName==="A"&&\(!expectedHref\|\|el\.href!==expectedHref\)\)/);
+  assert.match(bridge,/const safeAnchor=el\.tagName!=="A"\|\|\(!el\.closest\("form"\)&&!!expectedHref\)/);
+});
 test("site controls require confirmation unless their label is explicitly read-only",()=>{
   assert.match(bridge,/async function setBrowserControl\(site,field,value,confirmed\)/);
   assert.match(bridge,/if\(!approved&&!\(allowSafeFilter&&el\.tagName==="SELECT"\)\)return \{ok:false,code:"CONFIRMATION_REQUIRED"/);
@@ -134,7 +140,7 @@ test("browser refs are bound to the exact tab URL and expire after two minutes",
 });
 test("risky browser clicks remain Bridge-confirmed while public navigation stays guarded",()=>{
   assert.match(bridge,/const riskyLabel=/);
-  assert.match(bridge,/const navigationLink=el\.tagName===\"A\"&&!!el\.href/);
+  assert.match(bridge,/const navigationLink=el\.tagName===\"A\"&&!!expectedHref/);
   assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
   assert.match(bridge,/assertPublicBrowserUrl\(input\)/);
   assert.match(bridge,/registerPendingConfirmation\(name, args, error\.message\)/);
