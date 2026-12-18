@@ -57,7 +57,7 @@ test("ordinary Edge URL opening does not require CDP or Remote Debugging", () =>
 });
 
 
-test("public page reading falls back to HTTP when Edge CDP is unavailable", () => {
+test("Edge page reader uses CDP, then live-window UIA, then public HTTP", () => {
   assert.match(bridge, /let lastOpenedBrowserUrl = null/);
   assert.match(bridge, /lastOpenedBrowserUrl = targetUrl/);
   const start = bridge.indexOf("async function readActiveBrowserPage(site) {");
@@ -68,9 +68,12 @@ test("public page reading falls back to HTTP when Edge CDP is unavailable", () =
   assert.match(reader, /EDGE_DEVTOOLS_ENDPOINT_INVALID/);
   assert.match(reader, /EDGE_CDP_UNAVAILABLE/);
   assert.match(reader, /fallbackUrl=lastOpenedBrowserUrl/);
+  assert.ok(reader.indexOf("readEdgePageViaUIA(fallbackUrl)") < reader.indexOf("fetchWebPage(fallbackUrl)"),
+    "UIA must read the live Edge tab before attempting an independent HTTP request");
   assert.match(reader, /fetchWebPage\(fallbackUrl\)/);
   assert.match(reader, /EDGE_PAGE_READ_NEEDS_URL/);
-  assert.match(reader, /EDGE_HTTP_FALLBACK_FAILED/);
+  assert.match(reader, /EDGE_PAGE_READ_FAILED/);
+  assert.doesNotMatch(reader, /EDGE_HTTP_FALLBACK_FAILED/);
   assert.doesNotMatch(bridge, /Для управления обычным профилем Edge должен быть запущен с удалённой отладкой/);
   assert.match(mastra, /Никогда не предлагай edge:\/\/inspect, Remote debugging/);
 });
@@ -84,4 +87,26 @@ test("browser tool descriptions distinguish HTTP reading from CDP-only interacti
   assert.ok(readTool && /HTTP/.test(readTool[1]) && /CDP/.test(readTool[1]));
   assert.ok(clickTool && /CDP/.test(clickTool[1]));
   assert.match(bridge, /async function waitBrowserPage\(site,seconds\)[\s\S]*?return await readActiveBrowserPage/);
+});
+
+
+test("Edge UI Automation reader is read-only and bound to the requested active-tab host", () => {
+  assert.match(bridge, /function readEdgePageViaUIA\(expectedUrl\)/);
+  assert.match(bridge, /UIAutomationClient/);
+  assert.match(bridge, /addressEditBox/);
+  assert.match(bridge, /spawnSync\("powershell\.exe"/);
+  assert.match(bridge, /new URL\(item\.url\)/);
+  assert.match(bridge, /actualHost === expectedHost/);
+  assert.match(bridge, /mode: "uia"/);
+  assert.match(bridge, /Текст уже открытой вкладки Edge прочитан через Windows UI Automation/);
+});
+
+test("public HTTP reader sends browser-like headers and rejects anti-bot stubs as page content", () => {
+  assert.match(bridge, /Edg\/143\.0\.0\.0/);
+  assert.match(bridge, /Accept-Language": "ru-RU,ru;q=0\.9,en;q=0\.8/);
+  assert.match(bridge, /браузер\.\{0,40\}устарел/);
+  assert.match(bridge, /const javascriptPrompt = \/javascript\/i\.test\(fetched\.body\)/);
+  assert.match(bridge, /blocked: true/);
+  assert.match(bridge, /НЕ делай выводов об авторизации/);
+  assert.match(bridge, /if\(page\.blocked===true\)/);
 });

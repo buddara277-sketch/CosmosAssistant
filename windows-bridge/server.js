@@ -304,7 +304,7 @@ const LOCAL_FUNCTIONS = [
   { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего CDP-снапшота. Требует доступного CDP; при его отсутствии интерактивное управление недоступно, но публичное чтение через read_browser_page работает по HTTP. Изменяющие состояние действия возвращают confirmationId; затем вызови confirm_bridge_action.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
   { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего CDP-снапшота. Требует доступного CDP; HTTP fallback поддерживает только чтение публичной страницы.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
   { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через CDP (требует доступного CDP). Если CDP недоступен, не предлагай Remote debugging; публичную страницу можно читать через read_browser_page по HTTP. Для Enter в поисковом поле передавай purpose=search; для отправки формы — purpose=submit и отдельное подтверждение. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" }, purpose: { type: "string", enum: ["search", "submit", "other"] } }, required: ["site", "key"] } },
-  { name: "read_browser_page", description: "Прочитать публичную страницу. Сначала использует DOM активной вкладки через CDP, если он доступен; если CDP недоступен, автоматически извлекает страницу по последнему URL, открытому Cosmos, или по указанному домену через HTTP. Не требует Remote debugging для HTTP-чтения.", parameters: { type: "object", properties: { site: { type: "string", description: "current, короткое имя сайта (vk/hh/avito), публичный домен или полный публичный URL" } }, required: ["site"] } },
+  { name: "read_browser_page", description: "Прочитать уже открытую страницу: CDP → Windows UI Automation (UIA) активного окна Edge → HTTP для публичного HTML. UIA читает доступное содержимое окна Edge без Remote debugging и без второго профиля. Если UIA не предоставляет текст, а HTTP возвращает антибот-заглушку или JS-каркас, сообщи, что прочитать страницу не удалось; не делай выводов об авторизации или содержимом.", parameters: { type: "object", properties: { site: { type: "string", description: "current, короткое имя сайта (vk/hh/avito), публичный домен или полный публичный URL" } }, required: ["site"] } },
   { name: "scroll_browser_page", description: "Прокрутить открытую страницу через CDP (требует доступного CDP); при отсутствии CDP используй HTTP-чтение read_browser_page, но не обещай динамический контент.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
   { name: "wait_browser_page", description: "Подождать и повторно прочитать страницу. При отсутствии CDP выполняет HTTP-чтение через read_browser_page; динамический контент в этом режиме не гарантируется.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
   { name: "click_browser_element", description: "Нажать один видимый элемент через CDP по точной подписи, aria-label или title (требует доступного CDP). Если CDP недоступен, не проси включать Remote debugging; чтение публичной страницы остаётся доступно через read_browser_page. Неизвестные/изменяющие состояние действия требуют confirmationId и отдельного одобрения через confirm_bridge_action.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
@@ -393,8 +393,9 @@ async function requestPublicPage(input, redirects = 0) {
     const request = transport.request(parsed, {
       method: "GET",
       headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; CosmosAssistant/0.7.6)",
-        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
         "Accept-Encoding": "identity"
       },
       lookup: (_hostname, options, callback) => options?.all ? callback(null, [{ address: selected.address, family: selected.family }]) : callback(null, selected.address, selected.family),
@@ -457,7 +458,31 @@ async function fetchWebPage(input) {
     .replace(/<(script|style|noscript|svg|nav|header|footer|form|aside)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, " ");
   const text = stripSearchMarkup(visible).slice(0, 15000);
-  if (!text.trim()) throw new Error("Не удалось извлечь текст. Возможно, страница формируется JavaScript или требует авторизации.");
+  const host = new URL(fetched.url).hostname.toLowerCase();
+  const stubSignatures = [
+    /браузер.{0,40}устарел/i,
+    /обновите.{0,40}браузер/i,
+    /browser.{0,40}outdated/i,
+    /проверка.{0,40}браузер/i,
+    /доступ.{0,30}ограничен/i,
+    /just a moment/i,
+    /attention required/i,
+    /enable javascript/i
+  ];
+  const javascriptPrompt = /javascript/i.test(fetched.body) &&
+    /(включ.{0,15}(поддержку|javascript)|enable.{0,20}javascript)/i.test(fetched.body);
+  const knownJsPlatform = /(^|\.)(vk\.com|vk\.ru|hh\.ru|ozon\.ru|web\.telegram\.org)$/.test(host);
+  const shortAppShell = knownJsPlatform && text.trim().length > 0 && text.trim().length < 400 &&
+    /<script\b/i.test(fetched.body) && !/<(main|article)\b/i.test(fetched.body);
+  const blocked = stubSignatures.some(re => re.test(fetched.body)) || javascriptPrompt || shortAppShell;
+  if (blocked) {
+    return {
+      url: fetched.url, status: fetched.status, contentType: fetched.contentType,
+      title, text: "", blocked: true, truncated: false,
+      message: "Сайт вернул антибот-заглушку или короткий JavaScript-каркас вместо содержимого. HTTP 200 подтверждает только ответ сервера. НЕ делай выводов об авторизации, входе в аккаунт или содержимом страницы. Чтение этой страницы по HTTP не удалось; используй содержимое уже открытой вкладки Edge через CDP/UIA, если оно доступно, иначе сообщи пользователю об ограничении."
+    };
+  }
+  if (!text.trim()) throw new Error("Сайт не предоставил извлекаемого HTML-текста. Это не позволяет определить состояние авторизации или содержимое аккаунта.");
   return {
     url: fetched.url,
     status: fetched.status,
@@ -465,10 +490,10 @@ async function fetchWebPage(input) {
     title,
     text,
     truncated: text.length >= 15000,
-    message: "Текст публичной страницы извлечён без запуска JavaScript."
+    blocked: false,
+    message: "Текст публичной страницы извлечён из HTTP-ответа без запуска JavaScript и без доступа к сессии Edge."
   };
 }
-
 function normalizeAllowedUrl(input){return validatePublicUrl(input).href;}
 async function assertPublicBrowserUrl(input) {
   const parsed = validatePublicUrl(input);
@@ -937,6 +962,33 @@ async function pressBrowserKey(site,key,confirmed,purpose){
   return {success:true,key:value,message:"Клавиша "+value+" отправлена активному элементу страницы через DevTools."};
 }
 
+function readEdgePageViaUIA(expectedUrl) {
+  if (process.platform !== "win32") return null;
+  const script = "$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\ntry {\n  Add-Type -AssemblyName UIAutomationClient\n  Add-Type -AssemblyName UIAutomationTypes\n  $edgeIds = New-Object 'System.Collections.Generic.HashSet[int]'\n  Get-Process -Name msedge -ErrorAction SilentlyContinue | ForEach-Object { [void]$edgeIds.Add([int]$_.Id) }\n  $root = [System.Windows.Automation.AutomationElement]::RootElement\n  $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)\n  $results = New-Object System.Collections.Generic.List[object]\n  foreach ($window in $windows) {\n    try {\n      $processId = [int]$window.Current.ProcessId\n      if (-not $edgeIds.Contains($processId)) { continue }\n      if ($window.Current.IsOffscreen) { continue }\n      $windowTitle = [string]$window.Current.Name\n      $descendants = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)\n      $pageUrl = ''\n      foreach ($element in $descendants) {\n        try {\n          if ($element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and $element.Current.AutomationId -eq 'addressEditBox') {\n            $pattern = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)\n            $pageUrl = [string]$pattern.Current.Value\n            break\n          }\n        } catch {}\n      }\n      if ($pageUrl -notmatch '^https?://') { continue }\n      $documents = @($descendants | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Document })\n      $bestText = ''\n      $bestTitle = $windowTitle\n      foreach ($document in $documents) {\n        try {\n          $parts = New-Object System.Collections.Generic.List[string]\n          $seen = New-Object 'System.Collections.Generic.HashSet[string]'\n          $docName = [string]$document.Current.Name\n          if ($docName) { $bestTitle = $docName }\n          try {\n            $textPattern = $document.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)\n            $rangeText = [string]$textPattern.DocumentRange.GetText(15000)\n            if ($rangeText.Length -gt $bestText.Length) { $bestText = $rangeText }\n          } catch {}\n          $nodes = $document.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)\n          $limit = [Math]::Min($nodes.Count, 1200)\n          for ($i = 0; $i -lt $limit; $i++) {\n            try {\n              $node = $nodes.Item($i)\n              if ($node.Current.IsOffscreen) { continue }\n              $name = ([string]$node.Current.Name -replace '\\s+', ' ').Trim()\n              if ($name.Length -lt 2 -or $name.Length -gt 1000) { continue }\n              if ($seen.Add($name)) { $parts.Add($name) }\n              if (($parts -join [Environment]::NewLine).Length -ge 15000) { break }\n            } catch {}\n          }\n          $candidate = (($parts -join [Environment]::NewLine).Trim())\n          if ($candidate.Length -gt $bestText.Length) { $bestText = $candidate }\n        } catch {}\n      }\n      if ($bestText.Length -gt 15000) { $bestText = $bestText.Substring(0,15000) }\n      if ($bestText.Length -gt 30) {\n        $results.Add([pscustomobject]@{ url=$pageUrl; title=$bestTitle; windowTitle=$windowTitle; text=$bestText; processId=$processId })\n      }\n    } catch {}\n  }\n  @{ ok=$true; pages=@($results.ToArray()) } | ConvertTo-Json -Depth 5 -Compress\n} catch {\n  @{ ok=$false; error=$_.Exception.Message } | ConvertTo-Json -Compress\n}";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-STA", "-Command", script], {
+    encoding: "utf8", timeout: 15000, windowsHide: true, maxBuffer: 2 * 1024 * 1024
+  });
+  if (result.error || result.status !== 0 || !String(result.stdout || "").trim()) return null;
+  let payload;
+  try { payload = JSON.parse(String(result.stdout).trim().split(/\r?\n/).filter(Boolean).pop()); } catch { return null; }
+  if (!payload || payload.ok !== true) return null;
+  let expectedHost;
+  try { expectedHost = new URL(expectedUrl).hostname.toLowerCase().replace(/^www\./, ""); } catch { return null; }
+  const pages = Array.isArray(payload.pages) ? payload.pages : payload.pages ? [payload.pages] : [];
+  const page = pages.find(item => {
+    try {
+      const actualHost = new URL(item.url).hostname.toLowerCase().replace(/^www\./, "");
+      return actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
+    } catch { return false; }
+  });
+  if (!page || String(page.text || "").trim().length <= 30) return null;
+  return {
+    url: String(page.url), title: String(page.title || page.windowTitle || "").slice(0, 300),
+    text: String(page.text).slice(0, 20000), links: [], mode: "uia",
+    message: "Текст уже открытой вкладки Edge прочитан через Windows UI Automation. Использована текущая сессия браузера; HTTP-запрос вместо вкладки не выполнялся."
+  };
+}
+
 async function readActiveBrowserPage(site) {
   const requestedSite=site||"current";
   try {
@@ -944,31 +996,33 @@ async function readActiveBrowserPage(site) {
     const expression="({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title&&/^https?:/.test(a.url)).slice(0,100)})";
     let page=null;
     for(let i=0;i<10;i++){page=await edgeEvaluate(target,expression);if(page&&page.text&&page.text.trim().length>30)break;await new Promise(r=>setTimeout(r,1000));}
-    if(!page||!page.text||page.text.trim().length<=30)throw new Error("Текст страницы не появился за 10 секунд. Возможно, сайт загружается или требует авторизацию.");
+    if(!page||!page.text||page.text.trim().length<=30)throw new Error("Текст страницы не появился за 10 секунд.");
     return {...page,text:page.text.slice(0,20000),links:(page.links||[]).slice(0,100),mode:"cdp",message:"Прочитаны заголовок, текст и ссылки активной страницы через CDP."};
   } catch(error) {
     const unavailable=["EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE","EDGE_DEVTOOLS_ENDPOINT_INVALID","EDGE_CDP_UNAVAILABLE"].includes(String(error&&error.code||""));
     if(!unavailable)throw error;
     let fallbackUrl=null;
-    if(requestedSite==="current") {
-      fallbackUrl=lastOpenedBrowserUrl;
-    } else if(/^https?:\/\//i.test(String(requestedSite))) {
-      fallbackUrl=String(requestedSite).trim();
-    } else {
+    if(requestedSite==="current") fallbackUrl=lastOpenedBrowserUrl;
+    else if(/^https?:\/\//i.test(String(requestedSite))) fallbackUrl=String(requestedSite).trim();
+    else {
       const domains=siteDomains(requestedSite);
       if(domains&&domains.length)fallbackUrl="https://"+domains[0]+"/";
     }
     if(!fallbackUrl) {
-      const missing=new Error("CDP для интерактивного доступа недоступен, а URL текущей вкладки неизвестен. Передай публичный URL страницы — Cosmos прочитает её по HTTP. Включать Remote debugging не нужно.");
+      const missing=new Error("Не удалось определить адрес страницы. Укажи сайт или полный URL.");
       missing.code="EDGE_PAGE_READ_NEEDS_URL";
       throw missing;
     }
+    // Read the already-open Edge tab first. UIA needs no CDP, second profile, or new Edge launch.
+    const uiaPage=readEdgePageViaUIA(fallbackUrl);
+    if(uiaPage) return uiaPage;
     try {
       const page=await fetchWebPage(fallbackUrl);
-      return {...page,links:[],mode:"http",message:"CDP недоступен; публичная страница прочитана по HTTP без управления вкладкой. Для JavaScript-контента, авторизованных разделов и интерактивных действий может потребоваться другой способ доступа."};
+      if(page.blocked===true) return {...page,links:[],mode:"http",message:page.message};
+      return {...page,links:[],mode:"http",message:"Содержимое получено отдельным публичным HTTP-запросом; это не чтение авторизованной вкладки Edge."};
     } catch(fetchError) {
-      const fallbackError=new Error("CDP недоступен; автоматическое HTTP-чтение страницы "+fallbackUrl+" также не удалось: "+String(fetchError&&fetchError.message||fetchError).slice(0,500)+". Если страница публичная, проверь URL; Remote debugging включать не нужно.");
-      fallbackError.code="EDGE_HTTP_FALLBACK_FAILED";
+      const fallbackError=new Error("Не удалось прочитать открытую вкладку Edge через UI Automation, а публичное HTTP-чтение "+fallbackUrl+" также не удалось: "+String(fetchError&&fetchError.message||fetchError).slice(0,500));
+      fallbackError.code="EDGE_PAGE_READ_FAILED";
       fallbackError.details={url:fallbackUrl,cause:fetchError&&fetchError.code||null};
       throw fallbackError;
     }
