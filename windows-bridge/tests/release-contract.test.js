@@ -6,6 +6,7 @@ const bridgePkg=JSON.parse(readFileSync(new URL("../package.json",import.meta.ur
 const mastra=readFileSync(new URL("../../cosmos-mastra-bridge-integration/scripts/mastra-http.mjs",import.meta.url),"utf8");
 const mastraPkg=JSON.parse(readFileSync(new URL("../../cosmos-mastra-bridge-integration/package.json",import.meta.url),"utf8"));
 const launcher=readFileSync(new URL("../../scripts/start-cosmos.ps1",import.meta.url),"utf8");
+const html=readFileSync(new URL("../index.html",import.meta.url),"utf8");
 
 test("filesystem guard resolves symlinks and junctions",()=>{
   assert.match(bridge,/function canonicalPathForContainment\(target\)/);
@@ -137,4 +138,43 @@ test("risky browser clicks remain Bridge-confirmed while public navigation stays
   assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
   assert.match(bridge,/assertPublicBrowserUrl\(input\)/);
   assert.match(bridge,/registerPendingConfirmation\(name, args, error\.message\)/);
+});
+
+
+test("Edge Default first connection waits for Remote debugging and both open tools share one path",()=>{
+  assert.match(bridge,/async function openBrowserSite\(input\)/);
+  assert.match(bridge,/await launchDetached\(edge, \["edge:\/\/inspect"\]\)/);
+  assert.match(bridge,/const deadline = Date\.now\(\) \+ 90000/);
+  assert.match(bridge,/while \(Date\.now\(\) < deadline\)/);
+  assert.match(bridge,/await new Promise\(resolve => setTimeout\(resolve, 750\)\)/);
+  assert.match(bridge,/waitMs: 90000/);
+  assert.match(bridge,/async function openBrowserUrl\(input\) \{ return await openBrowserSite\(input\); \}/);
+  assert.match(bridge,/remoteDebuggingEnabledDuringRequest/);
+  assert.match(bridge,/duplicateLaunchPrevented: true/);
+  assert.doesNotMatch(bridge,/--remote-debugging-port=/);
+});
+test("chat UI restores file and photo attachments with bounded size and retry-safe state",()=>{
+  assert.match(html,/id="fileInput" type="file" multiple/);
+  assert.match(html,/id="attach" class="attach-btn"/);
+  assert.match(html,/ATTACHMENT_MAX_COUNT=10/);
+  assert.match(html,/ATTACHMENT_MAX_FILE=10\*1024\*1024/);
+  assert.match(html,/ATTACHMENT_MAX_TOTAL=20\*1024\*1024/);
+  assert.match(html,/async function addSelectedFiles\(files\)/);
+  assert.match(html,/reader\.readAsDataURL\(file\)/);
+  assert.match(html,/kind:"document",dataUrl:await readAsDataUrl\(file\)/);
+  assert.match(html,/kind:"text",text:await file\.text\(\)/);
+  assert.match(html,/remove\.onclick=\(\)=>\{pendingAttachments=pendingAttachments\.filter/);
+  assert.match(html,/JSON\.stringify\(\{conversationId,message,attachments\}\)/);
+  assert.match(html,/pendingAttachments=\[\];renderAttachmentPreview\(\)/);
+  assert.match(html,/finally\{if\(!awaitingApproval\)\{busy=false;\$\("send"\)\.disabled=false;\$\("attach"\)\.disabled=false/);
+});
+test("Mastra attachment backend accepts bounded JSON payloads and uploads binary files to GigaChat",()=>{
+  assert.match(mastra,/MAX_BODY=32\*1024\*1024/);
+  assert.match(mastra,/if\(attachments\.length>10\)/);
+  assert.match(mastra,/size>10\*1024\*1024/);
+  assert.match(mastra,/totalBytes>20\*1024\*1024/);
+  assert.match(mastra,/async function uploadAttachment\(item\)/);
+  assert.match(mastra,/form\.append\("purpose","general"\)/);
+  assert.match(mastra,/MODEL_URL\+"\/files"/);
+  assert.match(mastra,/async function requestGigaChatAttachments/);
 });
