@@ -55,3 +55,33 @@ test("ordinary Edge URL opening does not require CDP or Remote Debugging", () =>
   assert.match(openTool[1], /не требует CDP, Remote debugging, edge:\/\/inspect/i);
   assert.doesNotMatch(bridge, /debuggingSetupUrl:\s*"edge:\/\/inspect"/);
 });
+
+
+test("public page reading falls back to HTTP when Edge CDP is unavailable", () => {
+  assert.match(bridge, /let lastOpenedBrowserUrl = null/);
+  assert.match(bridge, /lastOpenedBrowserUrl = targetUrl/);
+  const start = bridge.indexOf("async function readActiveBrowserPage(site) {");
+  const end = bridge.indexOf("\\nasync function scrollBrowserPage", start);
+  assert.ok(start >= 0 && end > start, "readActiveBrowserPage must be present");
+  const reader = bridge.slice(start, end);
+  assert.match(reader, /EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
+  assert.match(reader, /EDGE_DEVTOOLS_ENDPOINT_INVALID/);
+  assert.match(reader, /EDGE_CDP_UNAVAILABLE/);
+  assert.match(reader, /fallbackUrl=lastOpenedBrowserUrl/);
+  assert.match(reader, /fetchWebPage\\(fallbackUrl\\)/);
+  assert.match(reader, /EDGE_PAGE_READ_NEEDS_URL/);
+  assert.match(reader, /EDGE_HTTP_FALLBACK_FAILED/);
+  assert.doesNotMatch(bridge, /Для управления обычным профилем Edge должен быть запущен с удалённой отладкой/);
+  assert.match(mastra, /Никогда не предлагай edge:\\/\\/inspect, Remote debugging/);
+});
+
+test("browser tool descriptions distinguish HTTP reading from CDP-only interaction", () => {
+  const catalogStart = bridge.indexOf("const LOCAL_FUNCTIONS = [");
+  const catalogEnd = bridge.indexOf("\\n];", catalogStart);
+  const catalog = bridge.slice(catalogStart, catalogEnd);
+  const readTool = catalog.match(/\\{ name: "read_browser_page", description: "([^"]+)"/);
+  const clickTool = catalog.match(/\\{ name: "click_browser_element", description: "([^"]+)"/);
+  assert.ok(readTool && /HTTP/.test(readTool[1]) && /CDP/.test(readTool[1]));
+  assert.ok(clickTool && /CDP/.test(clickTool[1]));
+  assert.match(bridge, /async function waitBrowserPage\\(site,seconds\\)[\\s\\S]*?return await readActiveBrowserPage/);
+});
