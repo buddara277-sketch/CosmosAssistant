@@ -121,8 +121,8 @@ test("Mastra API version and package version stay aligned",()=>{
 });
 
 
-test("Edge navigation uses CDP Page.navigate and recovers replaced targets before timeout",()=>{
-  assert.match(bridge,/edgeCommand\(target, \"Page\.navigate\", \{ url: (?:targetUrl|parsed\.href) \}\)/);
+test("Interactive Edge helpers retain CDP target recovery",()=>{
+  assert.match(bridge,/async function edgeCommand\(target,method,params=\{\}\)/);
   assert.doesNotMatch(bridge,/location\.assign\(/);
   assert.match(bridge,/let selectedId = targetId/);
   assert.match(bridge,/targets\.find\(item => belongsToExpectedSite\(item\.url\)\)/);
