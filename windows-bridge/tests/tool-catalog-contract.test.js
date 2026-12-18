@@ -97,7 +97,7 @@ test("Edge UI Automation reader is read-only and bound to the requested active-t
   assert.match(bridge, /spawnSync\("powershell\.exe"/);
   assert.match(bridge, /new URL\(item\.url\)/);
   assert.match(bridge, /actualHost === expectedHost/);
-  assert.match(bridge, /new Set\(\["vk\\.com", "vk\\.ru", "m\\.vk\\.ru"\]\)/);
+  assert.ok(bridge.includes('new Set(["vk.com", "vk.ru", "m.vk.ru"])'));
   assert.match(bridge, /mode: "uia"/);
   assert.match(bridge, /Текст уже открытой вкладки Edge прочитан через Windows UI Automation/);
 });
