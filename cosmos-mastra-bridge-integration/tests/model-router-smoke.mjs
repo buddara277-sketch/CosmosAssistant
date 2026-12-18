@@ -20,12 +20,15 @@ async function json(req, res, body, status = 200) {
   res.end(data);
 }
 const proxyRequests = [];
+let holdFileUpload = false;
+let fileUploadStartedResolve = null;
+let fileDeleteCount = 0;
 const proxy = createServer(async (req, res) => {
   let raw = "";
   for await (const chunk of req) raw += chunk;
   if (req.url === "/v1/models" && req.method === "GET") return json(req, res, { data: [{ id: "GigaChat-3-Ultra" }] });
-  if (req.url === "/v1/files" && req.method === "POST") return json(req, res, { id: "smoke-resume-file" });
-  if (req.url === "/v1/files/smoke-resume-file/delete" && req.method === "POST") return json(req, res, { deleted: true });
+  if (req.url === "/v1/files" && req.method === "POST") { if (holdFileUpload) { fileUploadStartedResolve?.(); await delay(700); } return json(req, res, { id: "smoke-resume-file" }); }
+  if (req.url === "/v1/files/smoke-resume-file/delete" && req.method === "POST") { fileDeleteCount++; return json(req, res, { deleted: true }); }
   if (req.url === "/v1/chat/completions" && req.method === "POST") {
     const body = JSON.parse(raw);
     proxyRequests.push(body);
@@ -130,7 +133,40 @@ try {
   for (const tool of ["search_pc_files", "read_pc_document", "search_internet", "fetch_web_page", "open_website", "read_browser_page", "get_browser_snapshot", "create_spreadsheet"]) {
     assert.ok(agentRequestText.includes(tool), "Agent model request must receive the Bridge tool: " + tool);
   }
-  console.log("Mastra runtime + PDF attachment smoke OK: startup, LibSQL storage, custom model resolver, Chat Completions request, and /api/chat response.");
+  for (let attempt = 0; attempt < 40 && fileDeleteCount < 1; attempt++) await delay(25);
+  assert.equal(fileDeleteCount, 1, "Uploaded GigaChat files must be deleted after processing");
+
+  holdFileUpload = true;
+  let markUploadStarted;
+  const uploadStarted = new Promise(resolve => { markUploadStarted = resolve; });
+  fileUploadStartedResolve = markUploadStarted;
+  const concurrentFirst = fetch(api + "/api/chat", {
+    method: "POST",
+    headers: { authorization: "Bearer smoke-bridge-token", "content-type": "application/json" },
+    body: JSON.stringify({
+      conversationId: "attachment-concurrency-first",
+      message: "Обработай первый файл.",
+      attachments: [{ kind: "document", name: "first.pdf", dataUrl: "data:application/pdf;base64," + pdfData }],
+    }),
+  });
+  await uploadStarted;
+  const concurrentSecond = await fetch(api + "/api/chat", {
+    method: "POST",
+    headers: { authorization: "Bearer smoke-bridge-token", "content-type": "application/json" },
+    body: JSON.stringify({ conversationId: "attachment-concurrency-second", message: "Второй запрос не должен стартовать." }),
+  });
+  const concurrentSecondBody = await concurrentSecond.json();
+  assert.equal(concurrentSecond.status, 409, JSON.stringify(concurrentSecondBody));
+  assert.match(concurrentSecondBody.error, /Предыдущая задача выполняется/);
+  const concurrentFirstResponse = await concurrentFirst;
+  const concurrentFirstBody = await concurrentFirstResponse.json();
+  assert.equal(concurrentFirstResponse.status, 200, JSON.stringify(concurrentFirstBody));
+  assert.equal(concurrentFirstBody.status, "complete", JSON.stringify(concurrentFirstBody));
+  for (let attempt = 0; attempt < 40 && fileDeleteCount < 2; attempt++) await delay(25);
+  assert.equal(fileDeleteCount, 2, "Concurrent attachment upload must also be cleaned up");
+  holdFileUpload = false;
+  fileUploadStartedResolve = null;
+  console.log("Mastra runtime + PDF attachment smoke OK: startup, model routing, PDF upload/extraction, remote cleanup, and concurrent-request exclusion.");
 } finally {
   if (child && child.exitCode === null) {
     child.kill("SIGTERM");
