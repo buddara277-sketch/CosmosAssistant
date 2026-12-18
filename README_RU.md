@@ -47,7 +47,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-cosmos-stack.ps1
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-cosmos-stack.ps1 -SkipEdge
 ```
 
-CI проверяет синтаксис Bridge/Mastra/PowerShell, регрессионные контракты, границу подтверждений Bridge и runtime-сценарий Mastra с локальными тестовыми doubles. Это не заменяет проверку с реальными GigaChat credentials и Edge на целевом Windows-ПК.
+CI проверяет синтаксис Bridge/Mastra/PowerShell, регрессионные контракты, границу подтверждений Bridge и runtime-сценарий Mastra с локальными тестовыми doubles. Обычное открытие URL в Edge выполняется через Windows в стандартном профиле Default и не требует CDP, Remote debugging или edge://inspect. Интерактивное управление DOM остаётся необязательным и работает только при уже доступном CDP. CI не заменяет проверку реальных GigaChat credentials и Windows-процессов на целевом ПК.
 
 ## Безопасность
 
