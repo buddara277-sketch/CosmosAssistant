@@ -14,7 +14,9 @@ const githubMonitor = require("./github-monitor");
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
 const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
-const BROWSER_PROFILE_DIR = path.join(process.env.LOCALAPPDATA || DATA_DIR, "CosmosAssistant", "EdgeProfile");
+const EDGE_USER_DATA_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Microsoft", "Edge", "User Data");
+const EDGE_PROFILE_DIRECTORY = "Default";
+const EDGE_DEVTOOLS_ACTIVE_PORT = path.join(EDGE_USER_DATA_DIR, "DevToolsActivePort");
 const BROWSER_SITES = {
   hh: "https://hh.ru/",
   avito: "https://www.avito.ru/",
@@ -38,7 +40,67 @@ let modelConfig = { provider: "openrouter", model: "openrouter/free", apiKey: ""
 let gigaAccessToken = "";
 let gigaAccessTokenExpiresAt = 0;
 let activeBrowserTargetId = null;
+let lastOpenedBrowserUrl = null;
 const browserSnapshots = new Map();
+const pendingConfirmations = new Map();
+const CONFIRMATION_TTL_MS = 3 * 60 * 1000;
+const CONFIRMATION_LABELS = {
+  click_browser_ref: "нажать элемент страницы",
+  click_browser_element: "нажать элемент страницы",
+  press_browser_key: "отправить клавишу Enter",
+  send_telegram_message: "отправить сообщение в Telegram",
+  upload_browser_file: "прикрепить файл к сайту",
+  set_browser_control: "изменить настройку на сайте"
+};
+function stableJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
+  if (value && typeof value === "object") return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + stableJson(value[key])).join(",") + "}";
+  return JSON.stringify(value);
+}
+function confirmationFingerprint(name, args) {
+  return crypto.createHash("sha256").update(String(name) + "\0" + stableJson(args)).digest("hex");
+}
+function prunePendingConfirmations() {
+  const now = Date.now();
+  for (const [id, item] of pendingConfirmations) if (item.expiresAt <= now) pendingConfirmations.delete(id);
+}
+function registerPendingConfirmation(name, args, reason) {
+  prunePendingConfirmations();
+  if (pendingConfirmations.size >= 100) throw new Error("Слишком много ожидающих подтверждений. Повтори действие позже.");
+  const storedArgs = JSON.parse(JSON.stringify(args || {}));
+  const id = crypto.randomBytes(32).toString("hex");
+  const fingerprint = confirmationFingerprint(name, storedArgs);
+  const expiresAt = Date.now() + CONFIRMATION_TTL_MS;
+  pendingConfirmations.set(id, { name, args: storedArgs, fingerprint, expiresAt });
+  return {
+    ok: true, confirmationRequired: true, status: "confirmation_required",
+    confirmationId: id, toolName: name,
+    label: CONFIRMATION_LABELS[name] || "выполнить действие",
+    args: storedArgs, reason: reason || "Требуется явное подтверждение пользователя.",
+    expiresAt: new Date(expiresAt).toISOString()
+  };
+}
+function getPendingConfirmation(id) {
+  prunePendingConfirmations();
+  const key = String(id || ""), item = pendingConfirmations.get(key);
+  if (!item) return null;
+  if (item.fingerprint !== confirmationFingerprint(item.name, item.args)) {
+    pendingConfirmations.delete(key);
+    throw new Error("Отпечаток ожидающей операции не совпадает. Действие заблокировано.");
+  }
+  return item;
+}
+function takePendingConfirmation(id) {
+  const key = String(id || ""), item = getPendingConfirmation(key);
+  if (!item) return null;
+  pendingConfirmations.delete(key);
+  return item;
+}
+function requireConfirmationError(message) {
+  const error = new Error(message || "Требуется подтверждение пользователя.");
+  error.code = "CONFIRMATION_REQUIRED";
+  return error;
+}
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 let token;
@@ -55,7 +117,7 @@ function send(res, status, data) {
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(body),
     "cache-control": "no-store",
-    "x-content-type-options": "nosniff"
+    "x-content-type-options": "nosniff",
   });
   res.end(body);
 }
@@ -95,17 +157,36 @@ function searchRoots() {
     path.join(desktop, "ЛИЗА"),
     path.join(os.homedir(), "Documents"),
     path.join(os.homedir(), "Downloads"),
-    "D:\\Ai проекты"
+    "D:\\Ai проекты",
   ];
   return candidates.filter(root => {
     try { return fs.statSync(root).isDirectory(); } catch { return false; }
   });
 }
 
+function canonicalPathForContainment(target) {
+  let candidate = path.resolve(target);
+  const suffix = [];
+  while (true) {
+    try {
+      return path.resolve(fs.realpathSync.native(candidate), ...suffix);
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") return null;
+      const parent = path.dirname(candidate);
+      if (parent === candidate) return null;
+      suffix.unshift(path.basename(candidate));
+      candidate = parent;
+    }
+  }
+}
+
 function isInsideSearchRoots(target) {
-  const resolved = path.resolve(target);
+  const resolved = canonicalPathForContainment(target);
+  if (!resolved) return false;
   return searchRoots().some(root => {
-    const relative = path.relative(path.resolve(root), resolved);
+    const canonicalRoot = canonicalPathForContainment(root);
+    if (!canonicalRoot) return false;
+    const relative = path.relative(canonicalRoot, resolved);
     return relative === "" || (!relative.startsWith(".."+path.sep) && relative !== ".." && !path.isAbsolute(relative));
   });
 }
@@ -219,26 +300,27 @@ const LOCAL_FUNCTIONS = [
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
-  { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
-  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Проверяет сигнатуру, видимость и перекрытие в точке клика; после изменения DOM нужен новый снапшот. Для рискованных действий нужно подтверждение.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "snapshotId", "ref", "confirmed"] } },
-  { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего снапшота и проверить значение чтением обратно.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
-  { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" } }, required: ["site", "key"] } },
-  { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на любом открытом публичном сайте.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
-  { name: "scroll_browser_page", description: "Прокрутить любую открытую страницу вверх или вниз для загрузки дополнительного динамического содержимого.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
-  { name: "wait_browser_page", description: "Подождать загрузку динамического содержимого страницы и затем повторно прочитать её.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
-  { name: "click_browser_element", description: "Нажать один видимый элемент по точной, нормализованной или частичной подписи, aria-label либо title на активном или выбранном сайте. Для отправки, публикации, отклика, удаления или оплаты confirmed=true только после явного подтверждения пользователя.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["site", "text", "confirmed"] } },
-  { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле с каскадным поиском по label, placeholder, aria-label, name, id и title; после ввода прочитать значение обратно и проверить совпадение. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
-  { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio по подписи. Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
-  { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video на любом открытом сайте: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
+  { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов через CDP, если он доступен. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. Если CDP недоступен, интерактивный снимок невозможен; для чтения открытой страницы используй read_browser_page (канал UI Automation). Не проси включать Remote debugging.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
+  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего CDP-снапшота. Требует доступного CDP; при его отсутствии интерактивное управление недоступно, но чтение открытой страницы доступно через read_browser_page (канал UI Automation). Изменяющие состояние действия возвращают confirmationId; затем вызови confirm_bridge_action.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
+  { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего CDP-снапшота. Требует доступного CDP; чтение открытой страницы доступно через read_browser_page (канал UI Automation).", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
+  { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через CDP (требует доступного CDP). Если CDP недоступен, не предлагай Remote debugging; открытую страницу можно читать через read_browser_page (канал UI Automation). Для Enter в поисковом поле передавай purpose=search; для отправки формы — purpose=submit и отдельное подтверждение. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" }, purpose: { type: "string", enum: ["search", "submit", "other"] } }, required: ["site", "key"] } },
+  { name: "read_browser_page", description: "Прочитать уже открытую страницу. Основной канал — Windows UI Automation: читает обычное окно Edge без Remote debugging, без второго профиля и без требования, чтобы окно было активным или развернутым. Резервный канал — CDP. HTTP-запросом открытую вкладку не подменять: содержимое и состояние авторизации берутся только из реального окна. Если оба канала не дали текста, сообщи реальную причину из деталей ошибки и не делай выводов об авторизации или содержимом.", parameters: { type: "object", properties: { site: { type: "string", description: "current, короткое имя сайта (vk/hh/avito), публичный домен или полный публичный URL" } }, required: ["site"] } },
+  { name: "scroll_browser_page", description: "Прокрутить открытую страницу через CDP (требует доступного CDP); при отсутствии CDP чтение открытой страницы выполняет read_browser_page через UIA; динамический контент не гарантируется.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
+  { name: "wait_browser_page", description: "Подождать и повторно прочитать страницу. При отсутствии CDP чтение открытой страницы выполняется через read_browser_page по каналу UIA; динамический контент в этом режиме не гарантируется.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
+  { name: "click_browser_element", description: "Нажать один видимый элемент по точной подписи (aria-label, title или текст). Работает БЕЗ CDP: через UI Automation мост активирует нужную вкладку Edge и нажимает элемент с совпадающим именем. Опасные подписи требуют confirmationId. Если элемент не найден, в ошибке придёт список видимых элементов — подбери ближайшую подпись и повтори. Неизвестные/изменяющие состояние действия требуют confirmationId и отдельного одобрения через confirm_bridge_action.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
+  { name: "type_browser_text", description: "Ввести текст в видимое поле (UI Automation, работает БЕЗ CDP): находит Edit-поле по подписи, вводит текст; в поисковых полях отправляет Enter. Не поддерживает поля паролей. Если поле не найдено, в ошибке придёт список видимых полей.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
+  { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio через CDP (требует доступного CDP). Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
+  { name: "control_browser_media", description: "Управлять плеером: play, pause или toggle. Работает БЕЗ CDP: UI Automation нажимает кнопку плеера (играть/пауза) в открытом окне Edge.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
   { name: "search_internet", description: "Искать информацию в интернете. Возвращать заголовок, прямую ссылку и доступный текстовый сниппет. Сначала анализируй сниппеты; открывай страницу в Edge только если данных недостаточно, нужно проверить первоисточник или выполнить действие на сайте.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "fetch_web_page", description: "Получить и извлечь основной текст публичной веб-страницы по HTTP/HTTPS. Используй после поиска, если сниппета недостаточно для проверки фактов. Не выполняет JavaScript и не заменяет Edge для интерактивных действий. Запрещены локальные/частные IP и небезопасные перенаправления.", parameters: { type: "object", properties: { url: { type: "string", description: "Публичный HTTP/HTTPS URL из результатов поиска или предоставленный пользователем" } }, required: ["url"] } },
-  { name: "send_telegram_message", description: "Отправить сообщение в открытый чат Telegram только после отдельного явного подтверждения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" }, confirmed: { type: "boolean" } }, required: ["recipient", "text", "confirmed"] } },
-  { name: "upload_browser_file", description: "Прикрепить файл из рабочих папок Cosmos к полю загрузки на открытом сайте. Не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
+  { name: "send_telegram_message", description: "Создать запрос на отправку сообщения в открытый чат Telegram. Bridge сохранит операцию и вернёт confirmationId; фактическая отправка возможна только через confirm_bridge_action после одобрения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" } }, required: ["recipient", "text"] } },
+  { name: "upload_browser_file", description: "Запросить прикрепление файла из рабочих папок Cosmos к полю загрузки на открытом сайте. Требует отдельного подтверждения пользователя; форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, path: { type: "string" }, selector: { type: "string" } }, required: ["site", "path"] } },
   { name: "read_pc_document", description: "Прочитать текстовый документ или извлечь текст из DOCX/DOC, PDF, XLSX/XLS и PPTX/PPT на компьютере.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
+  { name: "create_spreadsheet", description: "Создать XLSX-книгу с листом, заголовками и строками данных. Проверить файл после создания. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheetName: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } }, required: ["path", "headers", "rows"] } },
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
-  { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
-  { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, переиспользуй активную вкладку; не создавай новые окна или вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
+  { name: "open_browser_url", description: "Передать публичную HTTP/HTTPS ссылку обычному Microsoft Edge через Windows в стандартный профиль. Не требует CDP или Remote debugging; запуск не подтверждает загрузку страницы. Для чтения содержимого используй read_browser_page (канал UI Automation); fetch_web_page не подменяет открытую вкладку.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
+  { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в обычном Microsoft Edge через Windows, используя стандартный профиль Default и существующую авторизованную сессию. Не требует CDP, Remote debugging, edge://inspect или второго профиля. Запуск не подтверждает загрузку страницы; для чтения содержимого используй read_browser_page (автоматический HTTP fallback) или fetch_web_page. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
 
@@ -311,8 +393,9 @@ async function requestPublicPage(input, redirects = 0) {
     const request = transport.request(parsed, {
       method: "GET",
       headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; CosmosAssistant/0.7.6)",
-        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
         "Accept-Encoding": "identity"
       },
       lookup: (_hostname, options, callback) => options?.all ? callback(null, [{ address: selected.address, family: selected.family }]) : callback(null, selected.address, selected.family),
@@ -375,7 +458,31 @@ async function fetchWebPage(input) {
     .replace(/<(script|style|noscript|svg|nav|header|footer|form|aside)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, " ");
   const text = stripSearchMarkup(visible).slice(0, 15000);
-  if (!text.trim()) throw new Error("Не удалось извлечь текст. Возможно, страница формируется JavaScript или требует авторизации.");
+  const host = new URL(fetched.url).hostname.toLowerCase();
+  const stubSignatures = [
+    /браузер.{0,40}устарел/i,
+    /обновите.{0,40}браузер/i,
+    /browser.{0,40}outdated/i,
+    /проверка.{0,40}браузер/i,
+    /доступ.{0,30}ограничен/i,
+    /just a moment/i,
+    /attention required/i,
+    /enable javascript/i
+  ];
+  const javascriptPrompt = /javascript/i.test(fetched.body) &&
+    /(включ.{0,15}(поддержку|javascript)|enable.{0,20}javascript)/i.test(fetched.body);
+  const knownJsPlatform = /(^|\.)(vk\.com|vk\.ru|hh\.ru|ozon\.ru|web\.telegram\.org)$/.test(host);
+  const shortAppShell = knownJsPlatform && text.trim().length > 0 && text.trim().length < 400 &&
+    /<script\b/i.test(fetched.body) && !/<(main|article)\b/i.test(fetched.body);
+  const blocked = stubSignatures.some(re => re.test(fetched.body)) || javascriptPrompt || shortAppShell;
+  if (blocked) {
+    return {
+      url: fetched.url, status: fetched.status, contentType: fetched.contentType,
+      title, text: "", blocked: true, truncated: false,
+      message: "Сайт вернул антибот-заглушку или короткий JavaScript-каркас вместо содержимого. HTTP 200 подтверждает только ответ сервера. НЕ делай выводов об авторизации, входе в аккаунт или содержимом страницы. Чтение этой страницы по HTTP не удалось; используй содержимое уже открытой вкладки Edge через CDP/UIA, если оно доступно, иначе сообщи пользователю об ограничении."
+    };
+  }
+  if (!text.trim()) throw new Error("Сайт не предоставил извлекаемого HTML-текста. Это не позволяет определить состояние авторизации или содержимое аккаунта.");
   return {
     url: fetched.url,
     status: fetched.status,
@@ -383,10 +490,10 @@ async function fetchWebPage(input) {
     title,
     text,
     truncated: text.length >= 15000,
-    message: "Текст публичной страницы извлечён без запуска JavaScript."
+    blocked: false,
+    message: "Текст публичной страницы извлечён из HTTP-ответа без запуска JavaScript и без доступа к сессии Edge."
   };
 }
-
 function normalizeAllowedUrl(input){return validatePublicUrl(input).href;}
 async function assertPublicBrowserUrl(input) {
   const parsed = validatePublicUrl(input);
@@ -398,46 +505,219 @@ async function assertPublicBrowserUrl(input) {
   return parsed.href;
 }
 
-async function openBrowserSite(input) {
-  if (process.platform !== "win32") throw new Error("Браузерный профиль доступен только в Windows.");
-  const targetUrl = await assertPublicBrowserUrl(input);
-  await fs.promises.mkdir(BROWSER_PROFILE_DIR, { recursive: true });
+async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = null, timeoutMs = 20000) {
+  const expected = new URL(expectedUrl);
+  const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
+  const previous = String(previousUrl || "");
+  const deadline = Date.now() + timeoutMs;
+  let lastUrl = null;
+  let lastError = null;
+  let selectedId = targetId;
 
-  // Reuse the active page in the dedicated Cosmos CDP session; never create a new tab when one exists.
-  let existing = [];
-  try { existing = await edgeTargets(); } catch {}
-  if (existing.length) {
-    const target = existing.find(item => item.id === activeBrowserTargetId) || existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
-    activeBrowserTargetId = target.id;
-    await edgeEvaluate(target, "location.href = " + JSON.stringify(targetUrl));
-    return {
-      success: true, url: targetUrl, reusedTab: true, profile: BROWSER_PROFILE_DIR,
-      message: "Переход выполнен в уже открытой вкладке Edge Cosmos. Новая вкладка не создавалась."
-    };
+  function belongsToExpectedSite(value) {
+    try {
+      const actual = new URL(value);
+      const host = actual.hostname.toLowerCase().replace(/^www\./, "");
+      return host === expectedHost || host.endsWith("." + expectedHost);
+    } catch { return false; }
   }
 
+  while (Date.now() < deadline) {
+    let targets = [];
+    try { targets = await edgeTargets(); }
+    catch (error) { lastError = error; }
+
+    let target = targets.find(item => item.id === selectedId) || null;
+    if (!target) {
+      // Edge can replace a page target during cross-process navigation.
+      target = targets.find(item => belongsToExpectedSite(item.url)) || null;
+      if (target) selectedId = target.id;
+    }
+
+    if (target) {
+      lastUrl = target.url || lastUrl;
+      try {
+        const state = await edgeEvaluate(target, "({url:location.href,title:document.title,readyState:document.readyState})");
+        const actualUrl = String(state && state.url || target.url || "");
+        const actual = new URL(actualUrl);
+        const changed = actual.href !== previous;
+        const exactDestination = actual.href === expected.href;
+        const sameSite = belongsToExpectedSite(actual.href);
+        const ready = ["interactive", "complete"].includes(String(state && state.readyState || ""));
+        if (ready && sameSite && (exactDestination || changed)) {
+          activeBrowserTargetId = selectedId;
+          return { id: selectedId, url: actual.href, title: String(state.title || ""), readyState: state.readyState };
+        }
+        lastUrl = actual.href;
+      } catch (error) { lastError = error; }
+    }
+    await new Promise(resolve => setTimeout(resolve, 400));
+  }
+
+  // A final observation closes the race where navigation completes at timeout.
+  try {
+    const targets = await edgeTargets();
+    const target = targets.find(item => item.id === selectedId) ||
+      targets.find(item => belongsToExpectedSite(item.url));
+    if (target) {
+      const state = await edgeEvaluate(target, "({url:location.href,title:document.title,readyState:document.readyState})");
+      if (state && belongsToExpectedSite(state.url) &&
+          ["interactive", "complete"].includes(String(state.readyState || "")) &&
+          (state.url === expected.href || state.url !== previous)) {
+        activeBrowserTargetId = target.id;
+        return { id: target.id, url: state.url, title: String(state.title || ""), readyState: state.readyState };
+      }
+      lastUrl = state && state.url || target.url || lastUrl;
+    }
+  } catch (error) { lastError = error; }
+
+  const error = new Error("Edge не подтвердил переход за " + timeoutMs + " мс. Последний адрес: " +
+    String(lastUrl || "не получен") + (lastError ? ". " + String(lastError.message || lastError).slice(0, 240) : ""));
+  error.code = "EDGE_NAVIGATION_TIMEOUT";
+  error.details = { targetId, selectedTargetId: selectedId, expectedUrl, previousUrl: previous, lastUrl, timeoutMs };
+  throw error;
+}
+
+async function waitForNewBrowserTarget(expectedUrl, timeoutMs = 20000) {
+  const expected = new URL(expectedUrl);
+  const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
+  const deadline = Date.now() + timeoutMs;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      const tabs = await edgeTargets();
+      const target = tabs.find(item => {
+        try {
+          const host = new URL(item.url).hostname.toLowerCase().replace(/^www\./, "");
+          return host === expectedHost || host.endsWith("." + expectedHost);
+        } catch { return false; }
+      });
+      if (target) return await waitForBrowserNavigation(target.id, expectedUrl, "about:blank", Math.max(1000, deadline - Date.now()));
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  const error = new Error("Edge не предоставил вкладку для " + expectedHost + " за " + timeoutMs + " мс." + (lastError ? " " + String(lastError.message || lastError).slice(0, 240) : ""));
+  error.code = "EDGE_TARGET_UNAVAILABLE";
+  error.details = { expectedUrl, timeoutMs };
+  throw error;
+}
+
+function normalizeEdgeProfilePath(value) {
+  return path.win32.normalize(String(value || "")).replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
+}
+
+function getRunningEdgeProcesses() {
+  if (process.platform !== "win32") return [];
+  const script = "$ErrorActionPreference='Stop'; $items=Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'msedge.exe' } | Select-Object ProcessId,CommandLine; if($null -eq $items){'[]'}else{@($items) | ConvertTo-Json -Compress}";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8", timeout: 10000, windowsHide: true, maxBuffer: 1024 * 1024
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    const error = new Error(String(result.stderr || "Не удалось проверить запущенные процессы Edge.").trim().slice(0, 500));
+    error.code = "EDGE_PROCESS_CHECK_FAILED";
+    throw error;
+  }
+  const output = String(result.stdout || "").trim();
+  if (!output) return [];
+  let parsed;
+  try { parsed = JSON.parse(output); }
+  catch {
+    const error = new Error("Не удалось разобрать список процессов Edge; запуск отменён.");
+    error.code = "EDGE_PROCESS_CHECK_FAILED";
+    throw error;
+  }
+  return Array.isArray(parsed) ? parsed : [parsed];
+}
+
+function findEdgeProcessesUsingDefaultProfile(processes) {
+  const requested = normalizeEdgeProfilePath(EDGE_USER_DATA_DIR);
+  return (Array.isArray(processes) ? processes : []).filter(item => {
+    const commandLine = String(item && (item.CommandLine || item.commandLine) || "");
+    if (!commandLine || /(?:^|\s)--type=/i.test(commandLine)) return false;
+    const normalized = commandLine.replaceAll('"', "").replaceAll("'", "").replace(/[\\/]+/g, "\\").toLowerCase();
+    return normalized.includes("--user-data-dir=" + requested) ||
+      (!/--user-data-dir(?:=|\s)/i.test(commandLine) && commandLine.toLowerCase().includes("msedge.exe"));
+  });
+}
+
+function cdpUnavailableError(cause) {
+  const error = new Error(
+    "CDP-канал к Edge недоступен: Edge запущен без рабочего отладочного порта " +
+    "(DevToolsActivePort отсутствует, некорректен или устарел). Включение edge://inspect не решает задачу. " +
+    "Для чтения публичного содержимого используй read_browser_page или fetch_web_page по адресу страницы. " +
+    "Клики, ввод, снапшоты и прокрутка доступны только при уже работающем CDP-канале; менять настройки Edge не требуется.",
+  );
+  error.code = "EDGE_CDP_UNAVAILABLE";
+  error.details = {
+    filePath: EDGE_DEVTOOLS_ACTIVE_PORT,
+    cause: String(cause && cause.message || cause || "unknown").slice(0, 240)
+  };
+  return error;
+}
+
+async function openBrowserSite(input) {
+  if (process.platform !== "win32") throw new Error("Открытие сайтов через Edge доступно только в Windows.");
+  const targetUrl = await assertPublicBrowserUrl(input);
   const edge = findEdgeExecutable();
-  await launchDetached(edge, [
-    "--user-data-dir=" + BROWSER_PROFILE_DIR,
-    "--remote-debugging-port=9222",
-    "--no-first-run",
-    "--no-default-browser-check",
-    targetUrl
-  ]);
+  try {
+    // Use the ordinary Windows process/URL handoff. Edge receives the URL
+    // in its normal Default profile; no CDP endpoint or remote-debugging
+    // permission is needed for simple navigation.
+    await launchDetached(edge, [targetUrl]);
+  } catch (cause) {
+    const error = new Error("Не удалось передать ссылку обычному Microsoft Edge: " + String(cause && cause.message || cause).slice(0, 300));
+    error.code = "EDGE_URL_LAUNCH_FAILED";
+    error.details = { executable: path.basename(edge), url: targetUrl };
+    throw error;
+  }
+  lastOpenedBrowserUrl = targetUrl;
+  browserSnapshots.clear();
   return {
-    success: true, url: targetUrl, reusedTab: false, profile: BROWSER_PROFILE_DIR,
-    message: "Edge Cosmos запущен с одной вкладкой. Последующие переходы будут использовать её."
+    success: true,
+    launched: true,
+    url: targetUrl,
+    profile: EDGE_USER_DATA_DIR,
+    profileDirectory: EDGE_PROFILE_DIRECTORY,
+    usesRemoteDebugging: false,
+    message: "Ссылка передана Microsoft Edge через обычный механизм Windows в стандартный профиль. Remote debugging и edge://inspect не требуются; факт загрузки страницы этим действием не проверяется."
   };
 }
 
 
-async function edgeTargets() {
-  const response = await fetch("http://127.0.0.1:9222/json/list", { signal: AbortSignal.timeout(3000) });
-  if (!response.ok) throw new Error("Edge CDP недоступен. Перезапусти Edge через Cosmos Assistant.");
-  const targets = await response.json();
-  return targets.filter(t => t.type === "page" && t.webSocketDebuggerUrl);
+async function readEdgeDevToolsPort() {
+  let raw;
+  try {
+    raw = await fs.promises.readFile(EDGE_DEVTOOLS_ACTIVE_PORT, "utf8");
+  } catch (cause) {
+    throw cdpUnavailableError(cause);
+  }
+  const port = Number(String(raw).trim().split(/\r?\n/)[0]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw cdpUnavailableError(new Error("DevToolsActivePort содержит некорректный порт."));
+  }
+  return port;
 }
 
+async function edgeTargets() {
+  const port = await readEdgeDevToolsPort();
+  let response;
+  try {
+    response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(3000) });
+  } catch (cause) {
+    throw cdpUnavailableError(cause);
+  }
+  if (!response.ok) throw cdpUnavailableError(new Error("DevTools endpoint вернул HTTP " + response.status));
+  let targets;
+  try {
+    targets = await response.json();
+  } catch (cause) {
+    throw cdpUnavailableError(cause);
+  }
+  return targets.filter(t => t.type === "page" && t.webSocketDebuggerUrl);
+}
 async function edgeEvaluate(target, expression) {
   const guardedExpression = "(async()=>{try{return {__cosmosEvalOk:true,value:await (" + expression + ")}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||\"Error\",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
   return await new Promise((resolve, reject) => {
@@ -485,7 +765,7 @@ async function edgeCommand(target,method,params={}) {
 async function getBrowserSnapshot(site) {
   const target=await activeSiteTarget(site||"current");
   const collect=function(){
-    function normalizeText(value){return String(value||"").replace(/\\s+/g," ").trim().slice(0,180);}
+    function normalizeText(value){return String(value||"").replace(/\s+/g," ").trim().slice(0,180);}
     function isVisible(element){
       const style=getComputedStyle(element);
       const bounds=element.getBoundingClientRect();
@@ -587,7 +867,18 @@ function getSnapshotEntry(snapshotId,ref,target){
 }
 async function clickBrowserRef(site,snapshotId,ref,confirmed){
   const target=await activeSiteTarget(site||"current"),entry=getSnapshotEntry(snapshotId,ref,target);
-  const action=function(selector,signature,approved){
+  const inspectLink=function(selector,signature){
+    const el=document.querySelector(selector);if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
+    const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
+    const r=el.getBoundingClientRect();
+    const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|");
+    if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура элемента изменилась. Создай новый снапшот."};
+    return {ok:true,href:el.tagName==="A"?String(el.href||""):null};
+  };
+  const inspected=await edgeEvaluate(target,"("+inspectLink.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+")");
+  if(!inspected||!inspected.ok)throw new Error(inspected&&inspected.error||"Не удалось проверить ссылку.");
+  const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
+  const action=function(selector,signature,approved,expectedHref){
     const el=document.querySelector(selector);
     if(!el)return {ok:false,error:"STALE_REF: элемент больше не существует."};
     const norm=function(v){return String(v||"").replace(/\s+/g," ").trim().slice(0,180);};
@@ -598,16 +889,23 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     if(s.display==="none"||s.visibility==="hidden"||r.width<=0||r.height<=0||el.disabled)return {ok:false,error:"Элемент скрыт или недоступен."};
     const x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2)),top=document.elementFromPoint(x,y);
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
-    const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
-    const risky=/(отправ|опубликов|удал|купить|оплат|плат[её]ж|отклик|заказать|submit|send|publish|delete|pay|checkout|apply|confirm)/i.test(label)||el.matches("button[type='submit'],input[type='submit']");
-    if(risky&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
+    const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
+    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(label)||/^(ок|готово)$/i.test(label);
+    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|воспроизвести|проиграть|пауза|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|открыть|перейти|просмотреть|читать|open|go|view|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
+    if(el.tagName==="A"&&(!expectedHref||el.href!==expectedHref))return {ok:false,error:"LINK_BLOCKED: ссылка изменилась или не является публичным HTTP/HTTPS адресом."};
+    const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(expectedHref||"");
+    const safeAnchor=el.tagName!=="A"||(!el.closest("form")&&!!expectedHref);
+    const navigationLink=el.tagName==="A"&&!!expectedHref&&!el.closest("form")&&!riskyLabel&&!riskyHref;
+    const safeReadOnly=safeAnchor&&!riskyLabel&&!riskyHref&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
+    const submit=el.matches("button[type='submit'],input[type='submit']");
+    if((submit||!safeReadOnly)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     el.click();return {ok:true,message:"Нажат элемент по свежему ref: "+label.slice(0,160)};
   };
-  const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+(confirmed===true?"true":"false")+")");
+  const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(entry.selector)+","+JSON.stringify(entry.signature)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+")");
   if(!result||!result.ok){
     const message=result&&result.error||"Не удалось выполнить клик по ref.";
     const error=new Error(message);
-    error.code=(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
+    error.code=result&&result.code||(/STALE_REF|CLICK_BLOCKED/.exec(message)||[])[0]||"REF_ACTION_ERROR";
     error.details={snapshotId:String(snapshotId||""),ref:String(ref||""),targetId:target.id,targetUrl:target.url,selector:entry.selector};
     throw error;
   }
@@ -623,6 +921,12 @@ async function typeBrowserRef(site,snapshotId,ref,value){
     const r=el.getBoundingClientRect();
     const current=[el.tagName.toLowerCase(),norm(el.innerText||el.textContent||el.value),el.getAttribute("role")||"",el.getAttribute("name")||"",el.getAttribute("placeholder")||"",Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join("|");
     if(current!==signature)return {ok:false,error:"STALE_REF: сигнатура поля изменилась. Создай новый снапшот."};
+    const style=getComputedStyle(el);
+    if(style.display==="none"||style.visibility==="hidden"||r.width<=0||r.height<=0)return {ok:false,error:"Поле скрыто или недоступно."};
+    const inputType=el.tagName==="INPUT"?String(el.type||"text").toLowerCase():"";
+    const allowedInputTypes=["text","search","email","url","tel","number","date","time","month","week"];
+    const editable=el.isContentEditable||el.tagName==="TEXTAREA"||(el.tagName==="INPUT"&&allowedInputTypes.includes(inputType));
+    if(!editable)return {ok:false,error:"Этот тип элемента не разрешён для ввода текста."};
     if(el.disabled||el.readOnly||el.getAttribute("aria-disabled")==="true")return {ok:false,error:"Поле недоступно для ввода."};
     el.focus();
     if(el.isContentEditable){el.textContent=text;el.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:text}));}
@@ -641,24 +945,382 @@ async function typeBrowserRef(site,snapshotId,ref,value){
   browserSnapshots.delete(snapshotId);
   return result;
 }
-async function pressBrowserKey(site,key){
+async function pressBrowserKey(site,key,confirmed,purpose){
   const target=await activeSiteTarget(site||"current"),value=String(key||"").trim();
   const keys={"Enter":{key:"Enter",code:"Enter",keyCode:13},"Tab":{key:"Tab",code:"Tab",keyCode:9},"Escape":{key:"Escape",code:"Escape",keyCode:27},"ArrowUp":{key:"ArrowUp",code:"ArrowUp",keyCode:38},"ArrowDown":{key:"ArrowDown",code:"ArrowDown",keyCode:40},"ArrowLeft":{key:"ArrowLeft",code:"ArrowLeft",keyCode:37},"ArrowRight":{key:"ArrowRight",code:"ArrowRight",keyCode:39},"Space":{key:" ",code:"Space",keyCode:32},"Ctrl+A":{key:"a",code:"KeyA",keyCode:65,modifiers:2}};
   const spec=keys[value];if(!spec)throw new Error("Клавиша не разрешена. Используй Enter, Tab, Escape, стрелки, Space или Ctrl+A.");
+  if(value==="Enter"&&confirmed!==true){
+    const state=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return {search:false,submittable:false};const norm=x=>String(x||'').toLowerCase();const form=el.form||(el.closest&&el.closest('form'));const hints=[el.type,el.getAttribute('role'),el.getAttribute('aria-label'),el.getAttribute('placeholder'),el.getAttribute('name'),form&&form.getAttribute('role'),form&&form.getAttribute('action'),form&&form.getAttribute('aria-label')].map(norm).join(' ');const search=el.matches('input[type=search],[role=searchbox]')||/(search|поиск)/i.test(hints);const editor=el.matches('textarea,[contenteditable=true]');return {search,submittable:Boolean(form||editor)};})()");
+    const intent=String(purpose||"").toLowerCase();
+    if(intent==="submit")throw requireConfirmationError("Enter для отправки формы требует отдельного подтверждения пользователя.");
+    if(intent==="search"&&!state.search)throw requireConfirmationError("Enter не отправлен: активное поле не распознано как поисковое.");
+    if(intent!=="search"&&state.submittable)throw requireConfirmationError("Enter заблокирован: активное поле может отправить форму. Требуется отдельное подтверждение.");
+  }
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyUp"},spec));
   browserSnapshots.clear();
   return {success:true,key:value,message:"Клавиша "+value+" отправлена активному элементу страницы через DevTools."};
 }
 
-async function readActiveBrowserPage(site) {
-  const target=await activeSiteTarget(site||"current");
-  const expression="({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title&&/^https?:/.test(a.url)).slice(0,100)})";
-  let page=null;
-  for(let i=0;i<10;i++){page=await edgeEvaluate(target,expression);if(page&&page.text&&page.text.trim().length>30)break;await new Promise(r=>setTimeout(r,1000));}
-  if(!page||!page.text||page.text.trim().length<=30)throw new Error("Текст страницы не появился за 10 секунд. Возможно, сайт загружается или требует авторизации.");
-  return {...page,text:page.text.slice(0,20000),links:(page.links||[]).slice(0,100),message:"Прочитаны заголовок, текст и ссылки активной страницы."};
+function readEdgePageViaUIA(expectedUrl) {
+  readEdgePageViaUIA.lastError = null;
+  readEdgePageViaUIA.lastDiagnostics = [];
+  if (process.platform !== "win32") {
+    readEdgePageViaUIA.lastError = "Windows UI Automation доступна только в Windows.";
+    return null;
+  }
+  // Список хостов и ключевых слов для поиска нужной вкладки, когда она не активна:
+  // UIA читает адресную строку только активной вкладки окна, поэтому при несоответствии
+  // ищем вкладку в полосе вкладок и активируем её.
+  const expectedHosts = [];
+  let tabKeywords = [];
+  let expectedHost = null;
+  if (expectedUrl) {
+    try {
+      const u = new URL(expectedUrl);
+      expectedHost = u.hostname.toLowerCase().replace(/^www\./, "");
+      expectedHosts.push(expectedHost);
+      if (expectedHost.startsWith("m.")) expectedHosts.push(expectedHost.slice(2));
+      if (expectedHost.startsWith("www.")) expectedHosts.push(expectedHost.slice(4));
+      const aliasMap = { "vk.com": ["vk.ru", "m.vk.ru"], "vk.ru": ["vk.com", "m.vk.ru"], "hh.ru": ["m.hh.ru"],"krasnodar.hh.ru": ["m.hh.ru"], "ozon.ru": [] };
+      for (const alias of aliasMap[expectedHost] || []) expectedHosts.push(alias);
+      const label = expectedHost.split(".").filter(part => !["com", "ru", "net", "org", "www"].includes(part) && !/^\d+$/.test(part)).pop();
+      const keywordSets = { vk: ["vk", "вконтакте"], hh: ["hh.ru",'krasnodar.hh.ru', "headhunter"], ozon: ["ozon", "озон"] };
+      tabKeywords = [...new Set(keywordSets[label] || (label ? [label] : []))].filter(k => k && k.length >= 2);
+    } catch {
+      readEdgePageViaUIA.lastError = "Передан некорректный адрес для сопоставления вкладки: " + String(expectedUrl);
+      return null;
+    }
+  }
+  const hostsLiteral = expectedHosts.map(h => "'" + h + "'").join(",");
+  const keywordsLiteral = tabKeywords.map(k => "'" + k + "'").join(",");
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)",
+    "try {",
+    "  Add-Type -AssemblyName UIAutomationClient",
+    "  Add-Type -AssemblyName UIAutomationTypes",
+    "  $edgeIds = New-Object 'System.Collections.Generic.HashSet[int]'",
+    "  Get-Process -Name msedge -ErrorAction SilentlyContinue | ForEach-Object { [void]$edgeIds.Add([int]$_.Id) }",
+    "  $root = [System.Windows.Automation.AutomationElement]::RootElement",
+    "  $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+    "  $results = New-Object System.Collections.Generic.List[object]",
+    "  $diagnostics = New-Object System.Collections.Generic.List[object]",
+    "  $expectedHosts = @(" + hostsLiteral + ")",
+    "  $tabKeywords = @(" + keywordsLiteral + ")",
+    "  $editCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)",
+    "  $docCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)",
+    "  $tabItemCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)",
+    "",
+    "  function Read-UrlFromWindow($window) {",
+    "    foreach ($autoId in @('addressEditBox','addressOrSearchBar')) {",
+    "      try {",
+    "        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $autoId)",
+    "        $address = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)",
+    "        if ($address) {",
+    "          try {",
+    "            $vp = $address.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)",
+    "            $candidate = ([string]$vp.Current.Value).Trim()",
+    "            if ($candidate -match '^https?://\\S+') { return @($candidate, 'addressBar:' + $autoId) }",
+    "            if ($candidate -match '^[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)+(/\\S*)?$') { return @('https://' + $candidate, 'addressBarSchemeless:' + $autoId) }",
+    "          } catch {}",
+    "        }",
+    "      } catch {}",
+    "    }",
+    "    try {",
+    "      $edits = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond))",
+    "      foreach ($edit in $edits) {",
+    "        try {",
+    "          $vp = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)",
+    "          $candidate = ([string]$vp.Current.Value).Trim()",
+    "          if ($candidate -match '^https?://\\S+$') { return @($candidate, 'editFallback') }",
+    "          if ($candidate -match '^[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)+(/\\S*)?$') { return @('https://' + $candidate, 'editFallbackSchemeless') }",
+    "        } catch {}",
+    "      }",
+    "    } catch {}",
+    "    return @($null, 'none')",
+    "  }",
+    "",
+    "  function Test-UrlMatches($url) {",
+    "    if (-not $url) { return $false }",
+    "    if ($expectedHosts.Count -eq 0) { return $true }",
+    "    try {",
+    "      $hostName = ([uri]$url).Host.ToLower()",
+    "      if ($hostName.StartsWith('www.')) { $hostName = $hostName.Substring(4) }",
+    "      foreach ($h in $expectedHosts) {",
+    "        if ($hostName -eq $h) { return $true }",
+    "        if ($hostName.EndsWith('.' + $h)) { return $true }",
+    "        if ($h.EndsWith('.' + $hostName)) { return $true }",
+    "      }",
+    "    } catch { return $false }",
+    "    return $false",
+    "  }",
+    "",
+        "  function Find-MatchingTabs($window) {",
+    "    if ($tabKeywords.Count -eq 0) { return @() }",
+    "    $found = @()",
+    "    try {",
+    "      $tabs = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabItemCond))",
+    "      foreach ($tab in $tabs) {",
+    "        try {",
+    "          $name = ([string]$tab.Current.Name)",
+    "          if (-not $name) { continue }",
+    "          $lower = $name.ToLower()",
+    "          foreach ($kw in $tabKeywords) {",
+    "            if ($lower.Contains($kw)) { $found += $tab; break }",
+    "          }",
+    "        } catch {}",
+    "      }",
+    "    } catch {}",
+    "    if ($found.Count -gt 1) {",
+    "      $selectedFirst = @()",
+    "      $others = @()",
+    "      foreach ($tab in $found) {",
+    "        $isSelected = $false",
+    "        try { $isSelected = $tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } catch {}",
+    "        if ($isSelected) { $selectedFirst += $tab } else { $others += $tab }",
+    "      }",
+    "      return @($selectedFirst + $others)",
+    "    }",
+    "    return $found",
+    "  }",
+    "",
+    "  if ($edgeIds.Count -eq 0) {",
+    "    [void]$diagnostics.Add(@{ processId=0; windowTitle=''; url=''; windowState='unknown'; docCount=0; textLength=0; note='Процессы msedge.exe не запущены или не видны этому сеансу.'; tabs=@(); activated=$false; matched=$false })",
+    "  }",
+    "",
+    "  foreach ($window in $windows) {",
+    "    try {",
+    "      $processId = [int]$window.Current.ProcessId",
+    "      if (-not $edgeIds.Contains($processId)) { continue }",
+    "      $windowTitle = ''",
+    "      try { $windowTitle = [string]$window.Current.Name } catch {}",
+    "      $windowState = 'unknown'",
+    "      try {",
+    "        $wp = $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)",
+    "        $windowState = [string]$wp.Current.WindowVisualState",
+    "      } catch {}",
+    "      # Свернутые и неактивные окна не отбрасываем. Активной вкладкой окна считается",
+    "      # первая вкладка, поэтому при несоответствии ищем вкладку по полосе вкладок.",
+    "      $tabNames = @()",
+    "      try {",
+    "        $tabItems = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabItemCond))",
+    "        foreach ($t in $tabItems) { try { $n = [string]$t.Current.Name; if ($n) { $tabNames += $n } } catch {} }",
+    "      } catch {}",
+    "      $pageUrl = $null",
+    "      $urlSource = 'none'",
+    "      $activated = $false",
+    "      $activatedTabName = ''",
+    "      $read = Read-UrlFromWindow $window",
+    "      if ($read[0]) { $pageUrl = [string]$read[0]; $urlSource = [string]$read[1] }",
+    "      $matched = Test-UrlMatches $pageUrl",
+    "      if (-not $matched -and $tabKeywords.Count -gt 0) {",
+        "        $candidates = @(Find-MatchingTabs $window)",
+    "        foreach ($tab in $candidates) {",
+    "          $activatedTabName = ''",
+    "          try { $activatedTabName = [string]$tab.Current.Name } catch {}",
+    "          $activated = $true",
+    "          $wasSelected = $false",
+    "          try {",
+    "            $selItem = $tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)",
+    "            if ($selItem.Current.IsSelected) { $wasSelected = $true } else { $selItem.Select(); $wasSelected = $true }",
+    "          } catch {",
+    "            try { $tab.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); $wasSelected = $true } catch {}",
+    "          }",
+    "          Start-Sleep -Milliseconds 1500",
+    "          $read2 = Read-UrlFromWindow $window",
+    "          if ($read2[0]) {",
+    "            $pageUrl = [string]$read2[0]",
+    "            $urlSource = 'tabActivated:' + [string]$read2[1]",
+    "            if (Test-UrlMatches $pageUrl) { $matched = $true; break }",
+    "          }",
+    "        }",
+    "        if (-not $matched -and $candidates.Count -gt 0) { $matched = $true }",
+    "      }",
+    "      $docCount = 0",
+    "      $textLength = 0",
+    "      if (-not $matched) {",
+    "        if ($tabNames.Count -gt 0) {",
+    "          $note = 'Активная вкладка окна не соответствует запросу; вкладки полосы: ' + (($tabNames | Select-Object -First 8) -join ' | ')",
+    "        } else {",
+    "          $note = 'Активная вкладка не соответствует запросу; полоса вкладок не прочитана.'",
+    "        }",
+    "        [void]$diagnostics.Add(@{ processId=$processId; windowTitle=$windowTitle; url=$pageUrl; windowState=$windowState; docCount=0; textLength=0; note=$note; tabs=@($tabNames | Select-Object -First 12); activated=$activated; matched=$matched })",
+    "        continue",
+    "      }",
+    "      $documents = @()",
+    "      try { $documents = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $docCond)) } catch { $documents = @() }",
+    "      $docCount = $documents.Count",
+    "      $bestText = ''",
+    "      $bestTitle = $windowTitle",
+    "      foreach ($document in $documents) {",
+    "        try {",
+    "          $docName = [string]$document.Current.Name",
+    "          if ($docName) { $bestTitle = $docName }",
+    "          try {",
+    "            $textPattern = $document.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)",
+    "            $rangeText = [string]$textPattern.DocumentRange.GetText(20000)",
+    "            if ($rangeText.Length -gt $bestText.Length) { $bestText = $rangeText }",
+    "          } catch {}",
+    "          if ($bestText.Length -lt 400) {",
+    "            try {",
+    "              $parts = New-Object System.Collections.Generic.List[string]",
+    "              $seen = New-Object 'System.Collections.Generic.HashSet[string]'",
+    "              $collected = 0",
+    "              $cache = New-Object System.Windows.Automation.CacheRequest",
+    "              $cache.TreeScope = [System.Windows.Automation.TreeScope]::Descendants",
+    "              $cache.TreeFilter = [System.Windows.Automation.Automation]::ContentViewCondition",
+    "              [void]$cache.Add([System.Windows.Automation.AutomationElement]::NameProperty)",
+    "              $cache.Activate()",
+    "              try {",
+    "                $nodes = $document.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+    "              } finally { $cache.Pop() }",
+    "              $limit = [Math]::Min($nodes.Count, 2500)",
+    "              for ($i = 0; $i -lt $limit; $i++) {",
+    "                try {",
+    "                  $node = $nodes.Item($i)",
+    "                  $name = ([string]$node.Cached.Name -replace '\\s+', ' ').Trim()",
+    "                  if ($name.Length -lt 2 -or $name.Length -gt 1000) { continue }",
+    "                  if ($seen.Add($name)) { [void]$parts.Add($name); $collected += $name.Length }",
+    "                  if ($collected -ge 15000) { break }",
+    "                } catch {}",
+    "              }",
+    "              $candidate = ($parts -join [Environment]::NewLine).Trim()",
+    "              if ($candidate.Length -gt $bestText.Length) { $bestText = $candidate }",
+    "            } catch {}",
+    "          }",
+    "        } catch {}",
+    "        if ($bestText.Length -ge 15000) { break }",
+    "      }",
+    "      if ($bestText.Length -gt 20000) { $bestText = $bestText.Substring(0,20000) }",
+    "      $textLength = $bestText.Length",
+    "      if ($textLength -le 30) {",
+    "        $stateNote = ''",
+    "        if ($windowState -eq 'Minimized') { $stateNote = 'окно свернуто; ' }",
+    "        $note = $stateNote + 'текст документа короче 31 символа; вероятно, дерево доступности окна не построено.'",
+    "      } else {",
+    "        [void]$results.Add([pscustomobject]@{ url=$pageUrl; title=$bestTitle; windowTitle=$windowTitle; windowState=$windowState; urlSource=$urlSource; text=$bestText; processId=$processId; matched=$true; activated=$activated; activatedTabName=$activatedTabName })",
+    "      }",
+    "      $diagNote = 'Прочитано: ' + $urlSource",
+    "      if ($activated) { $diagNote = $diagNote + '; активирована вкладка: ' + $activatedTabName }",
+    "      [void]$diagnostics.Add(@{ processId=$processId; windowTitle=$windowTitle; url=$pageUrl; windowState=$windowState; docCount=$docCount; textLength=$textLength; note=$diagNote; tabs=@($tabNames | Select-Object -First 12); activated=$activated; matched=$matched })",
+    "    } catch {",
+    "      try { [void]$diagnostics.Add(@{ processId=-1; windowTitle=''; url=''; windowState='unknown'; docCount=0; textLength=0; note='Ошибка обхода окна: ' + $_.Exception.Message; tabs=@(); activated=$false; matched=$false }) } catch {}",
+    "    }",
+    "  }",
+    "  @{ ok=$true; pages=@($results.ToArray()); diagnostics=@($diagnostics.ToArray()) } | ConvertTo-Json -Depth 5 -Compress",
+    "} catch {",
+    "  @{ ok=$false; error=$_.Exception.Message } | ConvertTo-Json -Depth 5 -Compress",
+    "}",
+  ].join("\n");
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-STA", "-Command", script], {
+    encoding: "utf8", timeout: 45000, windowsHide: true, maxBuffer: 4 * 1024 * 1024
+  });
+  if (result.error) {
+    readEdgePageViaUIA.lastError = "Не удалось запустить PowerShell UI Automation: " + String(result.error.message || result.error);
+    return null;
+  }
+  if (result.status !== 0 || !String(result.stdout || "").trim()) {
+    readEdgePageViaUIA.lastError = "PowerShell UI Automation завершился без результата (код " + result.status + "): " + String(result.stderr || "").trim().slice(0, 500);
+    return null;
+  }
+  let payload;
+  try { payload = JSON.parse(String(result.stdout).trim().split(/\r?\n/).filter(Boolean).pop()); }
+  catch (error) {
+    readEdgePageViaUIA.lastError = "Не удалось разобрать ответ Windows UI Automation: " + String(error.message || error);
+    return null;
+  }
+  if (!payload || payload.ok !== true) {
+    readEdgePageViaUIA.lastError = String(payload && payload.error || "Windows UI Automation вернула некорректный ответ.");
+    return null;
+  }
+  readEdgePageViaUIA.lastDiagnostics = Array.isArray(payload.diagnostics) ? payload.diagnostics : [];
+  const pages = Array.isArray(payload.pages) ? payload.pages : payload.pages ? [payload.pages] : [];
+  const hostAliases = [
+    new Set(["vk.com", "vk.ru", "m.vk.ru"]),
+    new Set(["hh.ru",'krasnodar.hh.ru', "m.hh.ru"]),
+    new Set(["ozon.ru", "www.ozon.ru"])
+  ];
+  const page = pages.find(item => {
+    if (expectedHost && item.matched) return true;
+    if (!expectedHost) return true;
+    try {
+      const actualHost = new URL(item.url).hostname.toLowerCase().replace(/^www\./, "");
+      const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
+      const knownAlias = hostAliases.some(group => group.has(actualHost) && group.has(expectedHost));
+      return sameHost || knownAlias;
+    } catch { return false; }
+  });
+  if (!page) {
+    const scanned = readEdgePageViaUIA.lastDiagnostics.map(item =>
+      "окно «" + String(item.windowTitle || "без названия").slice(0, 80) + "», URL: " +
+      (item.url ? String(item.url).slice(0, 120) : "не определён") +
+      " — " + (item.note || "состояние окна: " + String(item.windowState || "unknown"))
+    ).join("; ");
+    readEdgePageViaUIA.lastError = expectedHost
+      ? "В окнах Edge не найдена открытая вкладка домена " + expectedHost + "." + (scanned ? " Просканировано: " + scanned + "." : " UIA вернула пустой список окон.")
+      : "Windows UI Automation не обнаружила доступное окно Edge с HTTP(S)-страницей." + (scanned ? " Просканировано: " + scanned + "." : " UIA вернула пустой список окон.");
+    return null;
+  }
+  if (String(page.text || "").trim().length <= 30) {
+    readEdgePageViaUIA.lastError = "Вкладка " + String(page.url || "(URL не получен)") + " найдена" + (page.activated ? " (активирована по названию: " + String(page.activatedTabName || "") + ")" : "") + ", но UI Automation не извлекла текст документа (состояние окна: " + String(page.windowState || "unknown") + "; возможно, дерево доступности не построено).";
+    return null;
+  }
+  return {
+    url: String(page.url || ""), title: String(page.title || page.windowTitle || "").slice(0, 300),
+    text: String(page.text).slice(0, 20000), links: [], mode: "uia",
+    message: "Текст открытой вкладки Edge прочитан через Windows UI Automation. CDP и отдельный HTTP-запрос не использовались, авторизованная вкладка не подменялась."
+  };
 }
+
+async function readActiveBrowserPage(site) {
+  const requestedSite = site || "current";
+  let expectedUrl = null;
+  if (/^https?:\/\//i.test(String(requestedSite))) expectedUrl = String(requestedSite).trim();
+  else if (requestedSite !== "current") {
+    const domains = siteDomains(requestedSite);
+    if (domains && domains.length) expectedUrl = "https://" + domains[0] + "/";
+  }
+
+  // Primary read path: Windows UI Automation over the ordinary Edge window.
+  // It does not depend on DevToolsActivePort, Remote debugging or window focus,
+  // and it never re-fetches the URL over HTTP, so an authorized tab is never
+  // substituted by a public page. CDP is only a secondary channel.
+  const uiaPage = readEdgePageViaUIA(expectedUrl);
+  if (uiaPage) return uiaPage;
+  const uiaError = readEdgePageViaUIA.lastError || "Причина отказа UI Automation не определена.";
+
+  try {
+    const target = await activeSiteTarget(requestedSite);
+    const expression = "({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title&&/^https?:/.test(a.url)).slice(0,100)})";
+    let page = null;
+    for (let i = 0; i < 10; i++) {
+      page = await edgeEvaluate(target, expression);
+      if (page && page.text && page.text.trim().length > 30) break;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    if (!page || !page.text || page.text.trim().length <= 30) throw new Error("Текст страницы не появился за 10 секунд.");
+    return { ...page, text: page.text.slice(0, 20000), links: (page.links || []).slice(0, 100), mode: "cdp", message: "Прочитаны заголовок, текст и ссылки страницы через CDP." };
+  } catch (error) {
+    const unavailable = ["EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE", "EDGE_DEVTOOLS_ENDPOINT_INVALID", "EDGE_CDP_UNAVAILABLE"].includes(String(error && error.code || ""));
+    if (!unavailable) throw error;
+    const failure = new Error(
+      "Не удалось прочитать открытую вкладку Edge. " +
+      "Причина отказа UI Automation (основной канал): " + uiaError + " " +
+      "Резервный канал CDP также недоступен: " + String(error && error.message || error).slice(0, 300) + ". " +
+      "HTTP-подмена авторизованной вкладки не выполнялась."
+    );
+    failure.code = "EDGE_PAGE_READ_FAILED";
+    failure.details = {
+      requestedSite,
+      uia: uiaError,
+      uiaDiagnostics: readEdgePageViaUIA.lastDiagnostics,
+      cdp: String(error && error.code || "")
+    };
+    throw failure;
+  }
+}
+
 async function scrollBrowserPage(site,direction,pixels) {
   if(!["up","down"].includes(direction))throw new Error("Направление прокрутки должно быть up или down.");
   const amount=Math.max(100,Math.min(1800,Number(pixels)||700))*(direction==="up"?-1:1);
@@ -668,19 +1330,11 @@ async function scrollBrowserPage(site,direction,pixels) {
 }
 async function waitBrowserPage(site,seconds) {
   const delay=Math.max(1,Math.min(10,Number(seconds)||2));
-  await activeSiteTarget(site||"current");
   await new Promise(resolve=>setTimeout(resolve,delay*1000));
   return await readActiveBrowserPage(site||"current");
 }
 
-async function openBrowserUrl(input) {
-  const parsed=new URL(await assertPublicBrowserUrl(input)),targets=await edgeTargets();
-  const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}});
-  if(!target)throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
-  activeBrowserTargetId=target.id;
-  await edgeEvaluate(target,"location.href = "+JSON.stringify(parsed.href));
-  return {success:true,url:parsed.href,message:"Открыта ссылка в активной вкладке Edge Cosmos. Новая вкладка не создавалась."};
-}
+async function openBrowserUrl(input) { return await openBrowserSite(input); }
 
 function findGitProjectRoot(target) {
   let current = path.dirname(target);
@@ -732,7 +1386,7 @@ async function writeProjectFile(inputPath, inputContent) {
   return {success:true,path:target,projectRoot:root,backupPath,bytes:Buffer.byteLength(inputContent,"utf8"),message:backupPath ? "Файл обновлён. Резервная копия: "+backupPath : "Новый файл создан внутри Git-проекта."};
 }
 function siteDomains(site) {
-  const map={hh:["hh.ru"],avito:["avito.ru"],telegram:["telegram.org","t.me","web.telegram.org"],vk:["vk.com","vk.ru"],github:["github.com"]};
+  const map={hh:["hh.ru",'krasnodar.hh.ru'],avito:["avito.ru",'www.avito.ru'],telegram:["telegram.org","t.me","web.telegram.org"],vk:["vk.com","vk.ru"],github:["github.com"]};
   if(map[site])return map[site];if(site==="current")return null;
   const raw=String(site||"").trim().toLowerCase().replace(/^https?:\/\//,"");
   const host=raw.split(/[/:?#]/,1)[0].replace(/^www\./,"");
@@ -740,19 +1394,219 @@ function siteDomains(site) {
   return null;
 }
 async function activeSiteTarget(site) {
-  const domains=siteDomains(site),tabs=await edgeTargets();
-  if(site==="current"){const t=tabs.find(x=>x.id===activeBrowserTargetId)||tabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});if(!t)throw new Error("Не найдена активная вкладка Edge Cosmos.");validatePublicUrl(t.url);activeBrowserTargetId=t.id;return t;}
-  if(!domains)throw new Error("Укажи current или домен открытой вкладки.");
-  const matches=tabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
-  const t=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];if(!t)throw new Error("Не найдена активная вкладка сайта: "+site+".");activeBrowserTargetId=t.id;return t;
+  const domains=siteDomains(site);
+  if(site!=="current"&&!domains)throw new Error("Укажи current или домен открытой вкладки.");
+  const deadline=Date.now()+12000;
+  let lastTabs=[];
+  while(Date.now()<=deadline){
+    lastTabs=await edgeTargets();
+    const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
+    if(site==="current"){
+      const target=tracked||lastTabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});
+      if(target){validatePublicUrl(target.url);activeBrowserTargetId=target.id;return target;}
+    }else{
+      const matches=lastTabs.filter(t=>{try{const h=new URL(t.url).hostname.toLowerCase().replace(/^www\./,"");return domains.some(d=>h===d||h.endsWith("."+d));}catch{return false;}});
+      const target=matches.find(x=>x.id===activeBrowserTargetId)||matches[0];
+      if(target){activeBrowserTargetId=target.id;return target;}
+    }
+    await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  if(site==="current")throw new Error("Не найдена активная вкладка Edge Cosmos. Открой сайт и повтори действие.");
+  const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
+  throw new Error("Вкладка Edge ещё не перешла на "+site+" за 12 секунд."+(tracked?" Текущий адрес: "+tracked.url:""));
 }
 
+  // ===== UIA interaction channel (patch: clicks/typing/media without CDP) =====
+  const UIA_SAFE_LABEL = /^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|играть|слушать|пауза|pause|остановить|воспроизв|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse|музыка)/i;
+  const UIA_RISKY_LABEL = /(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|применить|подтверд|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|submit|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i;
+  function hostFromSite(site){
+    const s = String(site || "current").trim();
+    if (s === "current" || !s) {
+      try { return new URL(lastOpenedBrowserUrl || "").host || ""; } catch { return ""; }
+    }
+    try { return new URL(s).host || s; } catch { return s.replace(/^https?:\/\//i, "").replace(/\/.*$/, ""); }
+  }
+  function uiaPowerShell(p){
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)",
+      "try {",
+      "  Add-Type -AssemblyName UIAutomationClient",
+      "  Add-Type -AssemblyName UIAutomationTypes",
+      "  Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class UiaWin { [DllImport(\u0022user32.dll\u0022)] public static extern bool SetForegroundWindow(IntPtr h); [DllImport(\u0022user32.dll\u0022)] public static extern bool ShowWindow(IntPtr h,int cmd); [DllImport(\u0022user32.dll\u0022)] public static extern bool SetCursorPos(int x,int y); [DllImport(\u0022user32.dll\u0022)] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,UIntPtr e); }'",
+      "  $mode = " + p.mode + "; $hostNeed = " + p.host + "; $label = " + p.label + ";",
+      "  $field = " + p.field + "; $text = " + p.text + "; $sendEnter = " + p.sendEnter + "; $keyName = " + p.key + ";",
+      "  $AE = [System.Windows.Automation.AutomationElement]",
+      "  $root = $AE::RootElement",
+      "  $edgePids = New-Object 'System.Collections.Generic.HashSet[int]'",
+      "  Get-Process -Name msedge -ErrorAction SilentlyContinue | ForEach-Object { [void]$edgePids.Add([int]$_.Id) }",
+      "  $windows = @($root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -eq 'Chrome_WidgetWin_1' -and $edgePids.Contains([int]$_.Current.ProcessId) })",
+      "  if($windows.Count -eq 0){ @{ok=$false; error='Окна Edge не найдены'} | ConvertTo-Json -Depth 4 -Compress; exit }",
+      "  $tabCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)",
+      "  function Get-TabUrl($window){",
+      "    foreach($autoId in @('addressEditBox','addressOrSearchBar')){",
+      "      try{ $cond = New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $autoId); $edit = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond); if($edit){ try{ $vp = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); $u = [string]$vp.Current.Value; if($u -like 'http*'){ return $u } }catch{} } }catch{}",
+      "    }",
+      "    return $null",
+      "  }",
+      "  $chosen = $null; $matchedTab = $false",
+      "  foreach($window in $windows){",
+      "    if($hostNeed -eq ''){ $chosen = $window; break }",
+      "    $tabs = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabCond))",
+      "    foreach($tab in $tabs){",
+      "      try{ $tab.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }catch{}",
+      "      Start-Sleep -Milliseconds 1100",
+      "      $u = Get-TabUrl $window",
+      "      if($u -and ($u -like ('*' + $hostNeed + '*'))){ $chosen = $window; $matchedTab = $true; break }",
+      "    }",
+      "    if($chosen){ break }",
+      "  }",
+      "  if(-not $chosen){ $chosen = $windows[0] }",
+      "  try{ $hwnd = [IntPtr]$chosen.Current.NativeWindowHandle; [void][UiaWin]::ShowWindow($hwnd, 9); [void][UiaWin]::SetForegroundWindow($hwnd) }catch{}",
+      "  Start-Sleep -Milliseconds 600",
+      "  $urlNow = Get-TabUrl $chosen",
+      "  $clickTypes = @('ControlType.Button','ControlType.Hyperlink','ControlType.ListItem','ControlType.TreeItem','ControlType.MenuItem','ControlType.Custom')",
+      "  $editTypes  = @('ControlType.Edit','ControlType.ComboBox')",
+      "  $need = if($mode -eq 'type'){ $editTypes } else { $clickTypes }",
+      "  $want = if($mode -eq 'type'){ $field } elseif($mode -eq 'key'){ '' } else { $label }",
+      "  $collected = New-Object System.Collections.Generic.List[object]",
+      "  function Collect($el, $depth){",
+      "    if($depth -le 0 -or $collected.Count -ge 6000){ return }",
+      "    try{ [void]$collected.Add($el) }catch{}",
+      "    try{ $kids = $el.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) }catch{ return }",
+      "    foreach($k in $kids){ Collect $k ($depth - 1) }",
+      "  }",
+      "  function Norm($v){ return ([string]$v).Replace([char]0x00A0,' ').Trim() }",
+      "  Collect $chosen 26",
+      "  $cands = New-Object System.Collections.Generic.List[object]",
+      "  foreach($el in $collected){",
+      "    try{",
+      "      $name = Norm $el.Current.Name",
+      "      $ctype = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\\.',''",
+      "      if(-not $need.Contains('ControlType.' + $ctype)){ continue }",
+      "      $r = $el.Current.BoundingRectangle",
+      "      if($r.Width -le 1 -or $r.Height -le 1){ continue }",
+      "      try{ if($el.Current.IsOffscreen){ continue } }catch{}",
+      "      if($want -ne ''){",
+      "        $wn = ($want -replace '\\s+',' ').Trim().ToLower()",
+      "        $ln = ($name -replace '\\s+',' ').Trim().ToLower()",
+      "        $score = 0",
+      "        if($ln -eq $wn){ $score = 100 } elseif($ln.StartsWith($wn)){ $score = 80 } elseif($ln.Contains($wn)){ $score = 60 }",
+      "        if($score -le 0){ continue }",
+      "        $score += if($ctype -eq 'Button'){ 5 } elseif($ctype -eq 'Hyperlink'){ 3 } else { 0 }",
+      "        [void]$cands.Add(@{ el=$el; name=$name; ctype=$ctype; rect=@([int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height); score=$score })",
+      "      } else {",
+      "        [void]$cands.Add(@{ el=$el; name=$name; ctype=$ctype; rect=@([int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height); score=0 })",
+      "      }",
+      "    }catch{}",
+      "  }",
+      "  $candsSorted = @($cands | Sort-Object -Property score -Descending)",
+      "  $candList = @($candsSorted | Select-Object -First 12 | ForEach-Object { @{ name=$_.name; type=$_.ctype; rect=$_.rect } })",
+      "  function CenterClick($el){",
+      "    try{ $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return 'invoke' }catch{}",
+      "    try{ $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle(); return 'toggle' }catch{}",
+      "    try{ $el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); return 'select' }catch{}",
+      "    try{ [void]$el.SetFocus() }catch{}",
+      "    $r = $el.Current.BoundingRectangle",
+      "    [void][UiaWin]::SetCursorPos([int]($r.X + $r.Width/2), [int]($r.Y + $r.Height/2))",
+      "    Start-Sleep -Milliseconds 120",
+      "    [UiaWin]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [UiaWin]::mouse_event(4,0,0,0,[UIntPtr]::Zero)",
+      "    return 'click'",
+      "  }",
+      "  if($mode -eq 'key'){",
+      "    try{ $doc = $chosen.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document))); if($doc){ [void]$doc.SetFocus() } }catch{}",
+      "    Add-Type -AssemblyName System.Windows.Forms",
+      "    $kmap = @{ 'Enter'='{ENTER}'; 'Escape'='{ESC}'; 'Tab'='{TAB}' }",
+      "    $k = if($kmap.ContainsKey($keyName)){ $kmap[$keyName] } else { $keyName }",
+      "    [System.Windows.Forms.SendKeys]::SendWait($k)",
+      "    @{ ok=$true; message='Отправлена клавиша ' + $keyName; matched=$null; candidates=@(); url=$urlNow } | ConvertTo-Json -Depth 4 -Compress; exit",
+      "  }",
+      "  if($candsSorted.Count -eq 0){",
+      "    @{ ok=$false; error='Подходящий элемент не найден'; candidates=$candList; url=$urlNow; windowTitle=$chosen.Current.Name } | ConvertTo-Json -Depth 4 -Compress; exit",
+      "  }",
+      "  $best = $candsSorted[0]",
+      "  if($mode -eq 'type'){",
+      "    $target = $best.el",
+      "    try{ [void]$target.SetFocus() }catch{}",
+      "    Start-Sleep -Milliseconds 250",
+      "    $how = 'value'",
+      "    try{ $target.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($text) }catch{",
+      "      $how = 'clipboard'",
+      "      try{ [void][UiaWin]::SetCursorPos([int]($best.rect[0] + $best.rect[2]/2), [int]($best.rect[1] + $best.rect[3]/2)); [UiaWin]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [UiaWin]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }catch{}",
+      "      Start-Sleep -Milliseconds 250",
+      "      Add-Type -AssemblyName System.Windows.Forms",
+      "      Set-Clipboard -Value $text",
+      "      [System.Windows.Forms.SendKeys]::SendWait('^v')",
+      "    }",
+      "    Start-Sleep -Milliseconds 250",
+      "    if($sendEnter){ try{ [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') }catch{} }",
+      "    @{ ok=$true; message='Текст введён в ' + $best.name + ' (' + $best.ctype + ', ' + $how + ')'; matched=@{ name=$best.name; type=$best.ctype; rect=$best.rect }; candidates=$candList; url=$urlNow } | ConvertTo-Json -Depth 4 -Compress; exit",
+      "  }",
+      "  $how2 = CenterClick $best.el",
+      "  Start-Sleep -Milliseconds 1500",
+      "  $urlAfter = Get-TabUrl $chosen",
+      "  @{ ok=$true; message='Нажат элемент: ' + $best.name + ' (' + $best.ctype + ', ' + $how2 + ')'; matched=@{ name=$best.name; type=$best.ctype; rect=$best.rect }; candidates=$candList; url=$urlAfter } | ConvertTo-Json -Depth 4 -Compress",
+      "} catch {",
+      "  @{ ok=$false; error=$_.Exception.Message } | ConvertTo-Json -Depth 4 -Compress",
+      "}",
+    ].join("\n");
+    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-STA", "-Command", script], {
+      encoding: "utf8", timeout: 90000, windowsHide: false, maxBuffer: 4 * 1024 * 1024
+    });
+    if (result.error) throw new Error("UIA-канал не запустился: " + String(result.error.message || result.error));
+    const out = String(result.stdout || "").trim();
+    if (!out) throw new Error("UIA-канал не вернул результат: " + String(result.stderr || "").trim().slice(0, 300));
+    try { return JSON.parse(out); } catch { throw new Error("UIA-канал вернул неразборчивый ответ: " + out.slice(0, 200)); }
+  }
+  function candidatesSummary(cands){
+    return (cands || []).slice(0, 10).map(c => (c.type || "?") + " «" + String(c.name || "").slice(0, 60) + "»");
+  }
+  function uiaFailure(reason, cands, url, extra){
+    const list = candidatesSummary(cands);
+    const error = new Error("UIA-канал: " + reason + (list.length ? " Видимые элементы: " + list.join("; ") : "") + (url ? " URL: " + url : ""));
+    error.code = "EDGE_UIA_ACTION_FAILED";
+    error.details = extra || {};
+    return error;
+  }
+  async function uiaClickBrowserElement(site, text, confirmed){
+    const label = String(text || "").trim();
+    if (!label || label.length > 200) throw new Error("Укажи подпись или часть текста элемента (до 200 символов).");
+    const risky = UIA_RISKY_LABEL.test(label);
+    if (!risky && confirmed !== true && !UIA_SAFE_LABEL.test(label)) throw requireConfirmationError("Нажатие «" + label + "» требует отдельного подтверждения пользователя.");
+    if (risky && confirmed !== true) throw requireConfirmationError("Нажатие «" + label + "» требует отдельного подтверждения пользователя.");
+    const res = uiaPowerShell({ mode: JSON.stringify("click"), host: JSON.stringify(hostFromSite(site)), label: JSON.stringify(label), field: JSON.stringify(""), text: JSON.stringify(""), sendEnter: JSON.stringify(false), key: JSON.stringify("") });
+    if (!res.ok) throw uiaFailure(res.error || "элемент не найден", res.candidates, res.url, { windowTitle: res.windowTitle });
+    return { success: true, clicked: res.matched && res.matched.name || label, method: "uia", url: res.url || null, message: res.message };
+  }
+  async function uiaTypeBrowserText(site, field, text){
+    const f = String(field || "").trim(); const t = String(text || "");
+    if (!f) throw new Error("Укажи, в какое поле вводить текст.");
+    if (!t || t.length > 2000) throw new Error("Текст должен быть от 1 до 2000 символов.");
+    const isSearch = UIA_SAFE_LABEL.test(f) || /поиск|search/i.test(f);
+    const res = uiaPowerShell({ mode: JSON.stringify("type"), host: JSON.stringify(hostFromSite(site)), label: JSON.stringify(""), field: JSON.stringify(f), text: JSON.stringify(t), sendEnter: JSON.stringify(isSearch), key: JSON.stringify("") });
+    if (!res.ok) throw uiaFailure(res.error || "поле не найдено", res.candidates, res.url, {});
+    return { success: true, field: res.matched && res.matched.name || f, method: "uia", submitted: isSearch, url: res.url || null, message: res.message };
+  }
+  async function uiaPressBrowserKey(site, key){
+    const res = uiaPowerShell({ mode: JSON.stringify("key"), host: JSON.stringify(hostFromSite(site)), label: JSON.stringify(""), field: JSON.stringify(""), text: JSON.stringify(""), sendEnter: JSON.stringify(false), key: JSON.stringify(String(key || "")) });
+    if (!res.ok) throw uiaFailure(res.error || "клавиша не отправлена", [], res.url, {});
+    return { success: true, method: "uia", url: res.url || null, message: res.message };
+  }
+  async function uiaControlBrowserMedia(site, action){
+    const a = String(action || "").trim().toLowerCase();
+    if (!["play", "pause", "toggle"].includes(a)) throw new Error("Допустимы только play, pause или toggle.");
+    const labelMap = { play: "играть", pause: "пауза", toggle: "играть" };
+    const res = uiaPowerShell({ mode: JSON.stringify("click"), host: JSON.stringify(hostFromSite(site)), label: JSON.stringify(labelMap[a]), field: JSON.stringify(""), text: JSON.stringify(""), sendEnter: JSON.stringify(false), key: JSON.stringify("") });
+    if (!res.ok) throw uiaFailure(res.error || "кнопка плеера не найдена", res.candidates, res.url, {});
+    return { success: true, action: a, method: "uia", url: res.url || null, message: res.message };
+  }
+  // ===== end UIA interaction channel =====
 async function clickBrowserElement(site,text,confirmed) {
   const label=String(text||"").trim();
   if(!label||label.length>200) throw new Error("Укажи подпись или часть текста элемента (до 200 символов).");
   const target=await activeSiteTarget(site);
   const inspect=function(wanted,debugEnabled) {
-    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const allElements=[...document.querySelectorAll("*")];
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
@@ -796,7 +1650,7 @@ async function clickBrowserElement(site,text,confirmed) {
   }
   const safeHref=inspected.href?await assertPublicBrowserUrl(inspected.href):null;
   const action=function(wanted,approved,expectedHref) {
-    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
     const nodes=[...document.querySelectorAll("button,a,[role='button'],[role='link'],input[type='button'],input[type='submit'],[tabindex]:not([tabindex='-1'])")].filter(visible);
     const ranked=nodes.map(el=>{
@@ -808,14 +1662,18 @@ async function clickBrowserElement(site,text,confirmed) {
     if(ranked.length>1&&ranked[0].score===ranked[1].score)return {ok:false,error:"После повторной проверки найдено несколько элементов; нажатие отменено."};
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
-    const risky=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|применить|подтверд|заказать|сохран|завершить|send|publish|delete|remove|buy|pay|checkout|apply|submit|confirm|save)/i.test(txt);
+    const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|применить|подтверд|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|submit|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(txt)||/^(ок|готово)$/i.test(txt);
+    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(txt);
+    const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(expectedHref||"");
+    const navigationLink=el.tagName==="A"&&!!expectedHref&&!el.closest("form")&&!riskyLabel&&!riskyHref;
+    const safeReadOnly=!riskyLabel&&!riskyHref&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
     const submit=el.matches("input[type='submit'],button[type='submit']");
-    if((risky||submit)&&!approved)return {ok:false,error:"Это действие требует отдельного подтверждения пользователя."};
+    if((submit||!safeReadOnly)&&!approved)return {ok:false,code:"CONFIRMATION_REQUIRED",confirmationRequired:true,error:"Это действие требует отдельного подтверждения пользователя."};
     if(el.tagName==="A"&&expectedHref)el.target="_self";
     el.click();return {ok:true,message:"Нажат элемент: "+txt.slice(0,180),href:expectedHref||null};
   };
   const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(label)+","+(confirmed===true?"true":"false")+","+JSON.stringify(safeHref)+")");
-  if(!result||!result.ok)throw new Error(result&&result.error?result.error:"Не удалось нажать элемент.");
+  if(!result||!result.ok){const error=new Error(result&&result.error?result.error:"Не удалось нажать элемент.");if(result&&result.code)error.code=result.code;throw error;}
   if(inspected.candidate)result.candidate=inspected.candidate;
   return result;
 }
@@ -825,9 +1683,9 @@ async function typeBrowserText(site,field,value) {
   if(content.length>12000)throw new Error("Текст превышает 12000 символов.");
   const target=await activeSiteTarget(site);
   const action=function(wanted,text) {
-    const norm=v=>String(v||"").replace(/\\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
+    const norm=v=>String(v||"").replace(/\s+/g," ").trim().replace(/[：:]+$/,"").toLocaleLowerCase();
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
-    const fields=[...document.querySelectorAll("input:not([type='password']):not([type='hidden']):not([type='file']):not([type='checkbox']):not([type='radio']),textarea,[contenteditable='true']")].filter(visible);
+    const fields=[...document.querySelectorAll("input:not([type='password']):not([type='hidden']):not([type='file']):not([type='checkbox']):not([type='radio']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']),textarea,[contenteditable='true']")].filter(visible);
     const describe=el=>{
       const labels=el.labels?[...el.labels].map(x=>x.innerText).join(" "):"";
       const labelledBy=(el.getAttribute("aria-labelledby")||"").split(/\\s+/).map(id=>document.getElementById(id)?.innerText||"").join(" ");
@@ -858,10 +1716,10 @@ async function typeBrowserText(site,field,value) {
   return result;
 }
 
-async function setBrowserControl(site,field,value){
- const wanted=String(field||"").trim(),choice=String(value||"").trim();if(!wanted||!choice)throw new Error("Укажи подпись поля и значение.");
+async function setBrowserControl(site,field,value,confirmed){
+ const wanted=String(field||"").trim(),choice=String(value||"").trim();if(!wanted||!choice)throw new Error("Укажи подпись поля и значение.");const safeControl=/^(поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide)$/i.test(wanted);
  const target=await activeSiteTarget(site);
- const action=function(wanted,choice){
+ const action=function(wanted,choice,approved,allowSafeFilter){
   const norm=v=>String(v||"").replace(/\s+/g," ").trim().toLocaleLowerCase(),visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
   const labelText=el=>(el.labels?[...el.labels].map(x=>x.innerText).join(" "):"");
   const controls=[...document.querySelectorAll("select,input[type='checkbox'],input[type='radio']")].filter(visible);
@@ -870,6 +1728,7 @@ async function setBrowserControl(site,field,value){
   const unique=[...new Set(matches)];
   if(unique.length>1&&unique.every(x=>x.type!=="radio"))return {ok:false,error:"Найдено несколько элементов с такой подписью."};
   const el=unique[0];
+  if(!approved&&!(allowSafeFilter&&el.tagName==="SELECT"))return {ok:false,code:"CONFIRMATION_REQUIRED",error:"Изменение этого элемента управления может сохранить настройку на сайте."};
   if(el.tagName==="SELECT"){
    const opts=[...el.options].filter(o=>norm(o.textContent)===norm(choice)||norm(o.value)===norm(choice));
    if(opts.length!==1)return {ok:false,error:"Не найден однозначный вариант списка: "+choice};
@@ -888,8 +1747,8 @@ async function setBrowserControl(site,field,value){
   if(!radio)return {ok:false,error:"В группе radio не найден вариант: "+choice};
   radio.click();return {ok:true,message:"Выбран вариант «"+choice+"» для поля «"+wanted+"»"};
  };
- const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(wanted)+","+JSON.stringify(choice)+")");
- if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось изменить поле.");return result;
+ const result=await edgeEvaluate(target,"("+action.toString()+")("+JSON.stringify(wanted)+","+JSON.stringify(choice)+","+(confirmed===true?"true":"false")+","+(safeControl?"true":"false")+")");
+ if(!result||!result.ok){const error=new Error(result&&result.error||"Не удалось изменить поле.");if(result&&result.code)error.code=result.code;throw error;}return result;
 }
 
 async function controlBrowserMedia(site,mode) {
@@ -897,7 +1756,7 @@ async function controlBrowserMedia(site,mode) {
   const target=await activeSiteTarget(site);
   const action=function(mode) {
     const visible=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return s.visibility!=="hidden"&&s.display!=="none"&&r.width>0&&r.height>0;};
-    const list=[...document.querySelectorAll("video,audio")].filter(visible).sort((a,b)=>(b.getBoundingClientRect().width*b.getBoundingClientRect().height)-(a.getBoundingClientRect().width*a.getBoundingClientRect().height));
+    const videos=[...document.querySelectorAll("video")].filter(visible),audios=[...document.querySelectorAll("audio")].filter(el=>Boolean(el.currentSrc||el.src||el.readyState>0));const list=[...audios,...videos].sort((a,b)=>{const score=el=>(el.readyState>=2?100:0)+(el.currentSrc||el.src?20:0)+(el.paused?0:10)+(el.getBoundingClientRect().width*el.getBoundingClientRect().height>0?5:0);return score(b)-score(a);});
     if(!list.length)return {ok:false,error:"На вкладке не найден видимый audio/video элемент."};
     const el=list[0],play=mode==="play"||(mode==="toggle"&&el.paused);
     if(play)return Promise.resolve(el.play()).then(()=>({ok:true,message:"Воспроизведение запущено."}),e=>({ok:false,error:"Браузер не разрешил запуск: "+(e&&e.message?e.message:"ошибка")}));
@@ -1037,18 +1896,59 @@ async function searchInternet(query) {
     message: "Поисковые источники не вернули распознаваемые результаты. Проверь статус, перенаправление и доступность сети."
   };
 }
+async function runPythonOfficeTask(action,payload){
+ const python=process.env.COSMOS_PYTHON||path.join(__dirname,"..",".venv-gpt2giga","Scripts","python.exe");
+ const script=path.join(__dirname,"office_documents.py");
+ if(!fs.existsSync(script))throw new Error("Не найден модуль создания Office-документов: "+script);
+ if(!fs.existsSync(python))throw new Error("Не найден Python из окружения Cosmos: "+python);
+ const id=crypto.randomUUID(),input=path.join(DATA_DIR,"office-"+id+".json");
+ await fs.promises.writeFile(input,JSON.stringify(payload),{encoding:"utf8",flag:"wx"});
+ try{
+  const output=await new Promise((resolve,reject)=>{
+   const child=spawn(python,[script,action,input],{windowsHide:true});
+   let stdout="",stderr="",done=false;
+   const timer=setTimeout(()=>{if(!done){done=true;child.kill();reject(new Error("Создание документа не завершилось за 90 секунд."));}},90000);
+   child.stdout.on("data",chunk=>stdout+=chunk.toString("utf8"));
+   child.stderr.on("data",chunk=>stderr+=chunk.toString("utf8"));
+   child.on("error",error=>{if(!done){done=true;clearTimeout(timer);reject(error);}});
+   child.on("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0)return reject(new Error((stderr||stdout||"Python Office завершился с ошибкой.").trim().slice(0,2500)));resolve(stdout.trim());});
+  });
+  const line=output.split(/\r?\n/).filter(Boolean).pop();
+  const result=JSON.parse(line||"{}");
+  if(!result.success)throw new Error(result.error||"Не удалось создать Office-документ.");
+  return result;
+ }finally{await fs.promises.rm(input,{force:true}).catch(()=>{});}
+}
 async function runPowerShellTask(script,payload){if(process.platform!=="win32")throw new Error("Office-действия доступны только в Windows.");const id=crypto.randomUUID(),sp=path.join(DATA_DIR,"task-"+id+".ps1"),pp=path.join(DATA_DIR,"task-"+id+".json");await fs.promises.writeFile(sp,script,{encoding:"utf8",flag:"wx"});await fs.promises.writeFile(pp,JSON.stringify(payload),{encoding:"utf8",flag:"wx"});try{const out=await new Promise((resolve,reject)=>{const c=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass","-File",sp,pp],{windowsHide:true});let stdout="",stderr="",done=false;const timer=setTimeout(()=>{if(!done){done=true;c.kill();reject(new Error("Office не завершил задачу за 120 секунд."));}},120000);c.stdout.on("data",x=>stdout+=x.toString("utf8"));c.stderr.on("data",x=>stderr+=x.toString("utf8"));c.on("error",e=>{if(!done){done=true;clearTimeout(timer);reject(e);}});c.on("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0)return reject(new Error((stderr||stdout||"Ошибка PowerShell").trim().slice(0,2000)));resolve(stdout.trim());});});const line=out.split(/\r?\n/).filter(Boolean).pop();return JSON.parse(line.replace(/^\uFEFF/,""));}finally{await fs.promises.rm(sp,{force:true}).catch(()=>{});await fs.promises.rm(pp,{force:true}).catch(()=>{});}}
 async function prepareWorkingOutput(inputPath,exts){const target=safePath(inputPath),ext=path.extname(target).toLowerCase();if(!exts.includes(ext))throw new Error("Формат должен быть: "+exts.join(", "));const parent=path.dirname(target);if(!isInsideSearchRoots(parent))throw new Error("Путь должен находиться в рабочей папке Cosmos.");await fs.promises.mkdir(parent,{recursive:true});if(!isInsideSearchRoots(await fs.promises.realpath(parent)))throw new Error("Папка назначения вне рабочих каталогов.");let backupPath=null;try{const st=await fs.promises.lstat(target);if(st.isSymbolicLink()||!st.isFile())throw new Error("Целевой путь не является обычным файлом.");const dir=path.join(DATA_DIR,"backups");await fs.promises.mkdir(dir,{recursive:true});backupPath=path.join(dir,Date.now()+"-"+crypto.randomUUID().slice(0,8)+"-"+path.basename(target)+".bak");await fs.promises.copyFile(target,backupPath);}catch(e){if(e.code!=="ENOENT")throw e;}return {target,ext,backupPath};}
 const READ_OFFICE_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop'\n$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json\n$ext=[IO.Path]::GetExtension($p.path).ToLowerInvariant();$text=''\nswitch($ext){\n {$_ -in '.docx','.doc','.rtf','.pdf'} {$app=New-Object -ComObject Word.Application;try{$app.Visible=$false;$app.DisplayAlerts=0;$doc=$app.Documents.Open($p.path,$false,$true,$false);$text=$doc.Content.Text;$doc.Close($false)}finally{$app.Quit()}}\n {$_ -in '.pptx','.ppt'} {$app=New-Object -ComObject PowerPoint.Application;try{$pres=$app.Presentations.Open($p.path,$true,$false,$false);$list=New-Object System.Collections.Generic.List[string];foreach($slide in $pres.Slides){$list.Add('СЛАЙД '+$slide.SlideNumber);foreach($shape in $slide.Shapes){try{if($shape.HasTextFrame -and $shape.TextFrame.HasText){$list.Add($shape.TextFrame.TextRange.Text)}}catch{}}};$text=$list -join [Environment]::NewLine;$pres.Close()}finally{$app.Quit()}}\n {$_ -in '.xlsx','.xls'} {$app=New-Object -ComObject Excel.Application;try{$app.Visible=$false;$app.DisplayAlerts=$false;$book=$app.Workbooks.Open($p.path,0,$true);$list=New-Object System.Collections.Generic.List[string];foreach($sheet in $book.Worksheets){$list.Add('ЛИСТ '+$sheet.Name);$used=$sheet.UsedRange;for($r=1;$r -le [Math]::Min($used.Rows.Count,200);$r++){$row=New-Object System.Collections.Generic.List[string];for($c=1;$c -le [Math]::Min($used.Columns.Count,30);$c++){$v=[string]$used.Cells.Item($r,$c).Text;if($v){$row.Add($v)}};if($row.Count){$list.Add($row -join ' | ')}}};$text=$list -join [Environment]::NewLine;$book.Close($false)}finally{$app.Quit()}}\n default{throw 'Формат не поддерживается.'}\n}\n[Console]::WriteLine((ConvertTo-Json -Compress @{path=$p.path;content=$text.Substring(0,[Math]::Min($text.Length,45000))}))";
 const CREATE_WORD_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop';$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json;$app=New-Object -ComObject Word.Application\ntry{$app.Visible=$false;$app.DisplayAlerts=0;if(Test-Path -LiteralPath $p.path){$doc=$app.Documents.Open($p.path,$false,$false,$false);$doc.Content.Delete()}else{$doc=$app.Documents.Add()};$sel=$app.Selection\nif($p.title){$sel.Style='Title';$sel.TypeText([string]$p.title);$sel.TypeParagraph()}\nforeach($line in ([string]$p.content -split '[\\r\\n]+')){if($line -match '^# (.+)$'){$sel.Style='Heading 1';$sel.TypeText($Matches[1])}elseif($line -match '^## (.+)$'){$sel.Style='Heading 2';$sel.TypeText($Matches[1])}elseif($line -match '^- (.+)$'){$sel.Style='List Bullet';$sel.TypeText($Matches[1])}else{$sel.Style='Normal';$sel.TypeText($line)};$sel.TypeParagraph()}\n$doc.SaveAs2($p.path,12);$doc.Close($true)}finally{$app.Quit()}\n[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path}))";
 const CREATE_PPT_SCRIPT="[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n$ErrorActionPreference='Stop';$p=Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json;$app=New-Object -ComObject PowerPoint.Application\ntry{$app.Visible=-1;$pres=$app.Presentations.Add();$first=$pres.Slides.Add(1,1);$first.Shapes.Title.TextFrame.TextRange.Text=[string]$p.title;try{$first.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text='Подготовлено Cosmos Assistant'}catch{}\nforeach($item in $p.slides){$slide=$pres.Slides.Add($pres.Slides.Count+1,2);$slide.Shapes.Title.TextFrame.TextRange.Text=[string]$item.title;$body=$slide.Shapes.Placeholders.Item(2).TextFrame.TextRange;$body.Text=[string]$item.body;$body.Font.Size=22}\n$pres.SaveAs($p.path,24);$pres.Close()}finally{$app.Quit()}\n[Console]::WriteLine((ConvertTo-Json -Compress @{success=$true;path=$p.path;slides=$p.slides.Count}))";
-async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
-async function createOrEditDocument(inputPath,title,content){if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");const info=await prepareWorkingOutput(inputPath,[".docx",".txt",".md"]);if(info.ext===".docx")await runPowerShellTask(CREATE_WORD_SCRIPT,{path:info.target,title:String(title||"").slice(0,300),content});else{const temp=info.target+"."+crypto.randomUUID()+".tmp";await fs.promises.writeFile(temp,(title?String(title)+"\n\n":"")+content,{encoding:"utf8",flag:"wx"});await fs.promises.rename(temp,info.target);}return {success:true,path:info.target,backupPath:info.backupPath,message:(info.backupPath?"Документ обновлён; копия: "+info.backupPath:"Документ создан: "+info.target)};}
+async function readPcDocument(inputPath){const target=safePath(inputPath);if(!isInsideSearchRoots(target))throw new Error("Файл вне рабочих папок Cosmos.");const st=await fs.promises.stat(target);if(!st.isFile())throw new Error("Путь не является файлом.");const ext=path.extname(target).toLowerCase(),txt=[".txt",".md",".csv",".json",".log",".html",".htm",".js",".ts",".css",".xml",".yaml",".yml"];if(txt.includes(ext)){if(st.size>MAX_READ_BYTES)throw new Error("Текстовый файл больше 1 МБ.");return {path:target,content:(await fs.promises.readFile(target,"utf8")).slice(0,45000),message:"Документ прочитан."};}if(![".docx",".doc",".rtf",".pdf",".xlsx",".xls",".pptx",".ppt"].includes(ext))throw new Error("Формат не поддерживается.");if(st.size>20*1024*1024)throw new Error("Файл больше 20 МБ.");if(ext===".docx")return await runPythonOfficeTask("read_docx",{path:target});if(ext===".xlsx")return await runPythonOfficeTask("read_xlsx",{path:target});return await runPowerShellTask(READ_OFFICE_SCRIPT,{path:target});}
+async function createOrEditDocument(inputPath,title,content){if(typeof content!=="string"||!content.trim()||content.length>100000)throw new Error("Текст документа должен быть от 1 до 100000 символов.");const info=await prepareWorkingOutput(inputPath,[".docx",".txt",".md"]);let verification=null;if(info.ext===".docx"){verification=await runPythonOfficeTask("docx",{path:info.target,title:String(title||"").slice(0,300),content});}else{const temp=info.target+"."+crypto.randomUUID()+".tmp";await fs.promises.writeFile(temp,(title?String(title)+"\n\n":"")+content,{encoding:"utf8",flag:"wx"});await fs.promises.rename(temp,info.target);}const stat=await fs.promises.stat(info.target);return {success:true,path:info.target,bytes:stat.size,backupPath:info.backupPath,verified:info.ext===".docx"?Boolean(verification&&verification.verified):true,verification,message:(info.backupPath?"Документ обновлён; копия: "+info.backupPath:"Документ создан: "+info.target)};}
+async function createSpreadsheet(inputPath,title,sheetName,headers,rows){if(!Array.isArray(headers)||!headers.length||headers.length>50)throw new Error("Таблица должна содержать от 1 до 50 заголовков.");if(!Array.isArray(rows)||rows.length>10000)throw new Error("Таблица должна содержать не более 10000 строк.");const normalizedHeaders=headers.map(x=>String(x||"").slice(0,250));const normalizedRows=rows.map((row,index)=>{if(!Array.isArray(row)||row.length!==normalizedHeaders.length)throw new Error("Строка "+(index+1)+" должна содержать "+normalizedHeaders.length+" ячеек.");return row.map(x=>String(x==null?"":x).slice(0,2000));});const info=await prepareWorkingOutput(inputPath,[".xlsx"]);const verification=await runPythonOfficeTask("xlsx",{path:info.target,title:String(title||"").slice(0,250),sheetName:String(sheetName||"Лист1").slice(0,31),headers:normalizedHeaders,rows:normalizedRows});const stat=await fs.promises.stat(info.target);return {success:true,path:info.target,bytes:stat.size,rows:normalizedRows.length,columns:normalizedHeaders.length,backupPath:info.backupPath,verified:Boolean(verification&&verification.verified),verification,message:"Книга Excel создана и проверена чтением после сохранения: "+info.target};}
 async function createPresentation(inputPath,title,slides){if(!Array.isArray(slides)||!slides.length||slides.length>30)throw new Error("Презентация должна содержать от 1 до 30 слайдов.");const data=slides.map((x,i)=>({title:String(x.title||("Слайд "+(i+1))).slice(0,200),body:String(x.body||"").slice(0,3500)}));if(data.reduce((n,x)=>n+x.title.length+x.body.length,0)>50000)throw new Error("Слишком большой объём презентации.");const info=await prepareWorkingOutput(inputPath,[".pptx"]);await runPowerShellTask(CREATE_PPT_SCRIPT,{path:info.target,title:String(title||"Презентация").slice(0,250),slides:data});return {success:true,path:info.target,backupPath:info.backupPath,message:"Презентация создана: "+info.target+(info.backupPath?"; копия: "+info.backupPath:"")};}
 async function uploadBrowserFile(site,inputPath,selector){const target=await activeSiteTarget(site||"current"),file=safePath(inputPath);if(!isInsideSearchRoots(file))throw new Error("Файл должен быть в рабочей папке Cosmos.");const st=await fs.promises.lstat(file);if(st.isSymbolicLink()||!st.isFile()||st.size>25*1024*1024)throw new Error("Файл недоступен или больше 25 МБ.");const css=String(selector||"input[type=file]").trim();if(!css||css.length>300)throw new Error("Некорректный селектор загрузки.");const doc=await edgeCommand(target,"DOM.getDocument",{depth:-1,pierce:true}),found=await edgeCommand(target,"DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:css});if(!found.nodeIds||found.nodeIds.length!==1)throw new Error("Нужно однозначно определить одно поле загрузки.");await edgeCommand(target,"DOM.setFileInputFiles",{nodeId:found.nodeIds[0],files:[file]});return {success:true,path:file,message:"Файл прикреплён; форма не отправлена."};}
-async function sendTelegramMessage(recipient,message,confirmed){const who=String(recipient||"").trim(),body=String(message||"");if(!who||!body.trim()||body.length>12000)throw new Error("Укажи получателя и текст сообщения.");if(confirmed!==true)throw new Error("Нуждается в отдельном подтверждении отправки.");const target=await activeSiteTarget("telegram"),fn=function(who,body){const norm=x=>String(x||"").replace(/\s+/g," ").trim().toLowerCase(),header=[...document.querySelectorAll("header,[class*='chat-info'],[class*='ChatInfo']")].map(x=>x.innerText||"").join(" ")+document.title;if(!norm(header).includes(norm(who)))return {ok:false,error:"Заголовок открытого чата не совпадает с получателем."};const vis=x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return s.display!=="none"&&s.visibility!=="hidden"&&r.width>0&&r.height>0;},fields=[...document.querySelectorAll(".input-message-input,[contenteditable='true'],textarea")].filter(vis).filter(x=>!/(search|поиск)/i.test((x.getAttribute("placeholder")||"")+" "+(x.getAttribute("aria-label")||"")+" "+x.className));if(fields.length!==1)return {ok:false,error:"Поле сообщения не найдено однозначно."};const field=fields[0];field.focus();if(field.isContentEditable){field.textContent=body;field.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:body}));}else{const proto=field.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,set=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(set)set.call(field,body);else field.value=body;field.dispatchEvent(new Event("input",{bubbles:true}));}const buttons=[...document.querySelectorAll("button,[role='button']")].filter(vis).filter(x=>/^(send|отправить)$/i.test((x.getAttribute("aria-label")||x.title||x.innerText||"").trim()));if(buttons.length!==1)return {ok:false,error:"Кнопка отправки не найдена однозначно; сообщение не отправлено."};buttons[0].click();return {ok:true,message:"Сообщение отправлено контакту "+who};};const result=await edgeEvaluate(target,"("+fn.toString()+")("+JSON.stringify(who)+","+JSON.stringify(body)+")");if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось отправить сообщение.");return result;}
+async function sendTelegramMessage(recipient,message,confirmed){const who=String(recipient||"").trim(),body=String(message||"");if(!who||!body.trim()||body.length>12000)throw new Error("Укажи получателя и текст сообщения.");if(confirmed!==true)throw requireConfirmationError("Отправка Telegram требует отдельного подтверждения пользователя.");const target=await activeSiteTarget("telegram"),fn=function(who,body){const norm=x=>String(x||"").replace(/\s+/g," ").trim().toLowerCase(),header=[...document.querySelectorAll("header,[class*='chat-info'],[class*='ChatInfo']")].map(x=>x.innerText||"").join(" ")+document.title;if(!norm(header).includes(norm(who)))return {ok:false,error:"Заголовок открытого чата не совпадает с получателем."};const vis=x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return s.display!=="none"&&s.visibility!=="hidden"&&r.width>0&&r.height>0;},fields=[...document.querySelectorAll(".input-message-input,[contenteditable='true'],textarea")].filter(vis).filter(x=>!/(search|поиск)/i.test((x.getAttribute("placeholder")||"")+" "+(x.getAttribute("aria-label")||"")+" "+x.className));if(fields.length!==1)return {ok:false,error:"Поле сообщения не найдено однозначно."};const field=fields[0];field.focus();if(field.isContentEditable){field.textContent=body;field.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:body}));}else{const proto=field.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,set=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(set)set.call(field,body);else field.value=body;field.dispatchEvent(new Event("input",{bubbles:true}));}const buttons=[...document.querySelectorAll("button,[role='button']")].filter(vis).filter(x=>/^(send|отправить)$/i.test((x.getAttribute("aria-label")||x.title||x.innerText||"").trim()));if(buttons.length!==1)return {ok:false,error:"Кнопка отправки не найдена однозначно; сообщение не отправлено."};buttons[0].click();return {ok:true,message:"Сообщение отправлено контакту "+who};};const result=await edgeEvaluate(target,"("+fn.toString()+")("+JSON.stringify(who)+","+JSON.stringify(body)+")");if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось отправить сообщение.");return result;}
 
-async function executeLocalFunction(name, args) {
+async function executeAgentTool(name, args) {
+  if (name === "send_telegram_message" || name === "upload_browser_file") {
+    return registerPendingConfirmation(name, args, "Внешняя отправка или передача файла требует одобрения пользователя.");
+  }
+  try {
+    return await executeLocalFunction(name, args, { confirmed: false });
+  } catch (error) {
+    if (error && error.code === "CONFIRMATION_REQUIRED") {
+      return registerPendingConfirmation(name, args, error.message);
+    }
+    throw error;
+  }
+}
+async function executeConfirmedAgentTool(name, args) {
+  return await executeLocalFunction(name, args, { confirmed: true });
+}
+
+async function executeLocalFunction(name, args, context = {}) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Некорректные аргументы инструмента.");
   if (name === "search_pc_files") {
     const query = String(args.query || "").trim();
@@ -1076,9 +1976,10 @@ async function executeLocalFunction(name, args) {
   if (name === "fetch_web_page") return await fetchWebPage(args.url);
   if (name === "read_pc_document") return await readPcDocument(args.path);
   if (name === "create_or_edit_document") return await createOrEditDocument(args.path, args.title, args.content);
+  if (name === "create_spreadsheet") return await createSpreadsheet(args.path,args.title,args.sheetName,args.headers,args.rows);
   if (name === "create_presentation") return await createPresentation(args.path, args.title, args.slides);
-  if (name === "upload_browser_file") return await uploadBrowserFile(args.site, args.path, args.selector);
-  if (name === "send_telegram_message") return await sendTelegramMessage(args.recipient, args.text, args.confirmed === true);
+  if (name === "upload_browser_file") { if (context.confirmed !== true) throw requireConfirmationError("Прикрепление файла требует подтверждения пользователя."); return await uploadBrowserFile(args.site, args.path, args.selector); }
+  if (name === "send_telegram_message") return await sendTelegramMessage(args.recipient, args.text, context.confirmed === true);
   if (name === "read_text_file") {
     const target = safePath(args.path);
     if (!isInsideSearchRoots(target)) throw new Error("Доступ разрешён только к рабочим папкам Cosmos.");
@@ -1134,7 +2035,7 @@ async function executeLocalFunction(name, args) {
       if (!executable) throw new Error("Google Chrome не найден. Для работы с сайтами используй Edge Cosmos.");
     }
     if (!executable) throw new Error("Это приложение не входит в список разрешённых.");
-    if (!Object.hasOwn(allowed, app)) throw new Error("Это приложение не входит в список разрешённых.");
+    if (!["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"].includes(app)) throw new Error("Это приложение не входит в список разрешённых.");
     const extra = [];
     if (app === "explorer" && args.path) {
       const target = safePath(args.path);
@@ -1146,16 +2047,16 @@ async function executeLocalFunction(name, args) {
     return { success: true, message: "Запущено приложение: " + app };
   }
   if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
-  if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,args.confirmed===true);
+  if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,context.confirmed === true);
   if (name === "type_browser_ref") return await typeBrowserRef(args.site,args.snapshotId,args.ref,args.text);
-  if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key);
+  if (name === "press_browser_key") { try { return await pressBrowserKey(args.site,args.key,context.confirmed === true,args.purpose); } catch (e) { if (String(e && e.code || "") === "EDGE_CDP_UNAVAILABLE") return await uiaPressBrowserKey(args.site, args.key); throw e; } }
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
   if (name === "scroll_browser_page") return await scrollBrowserPage(args.site || "current", args.direction, args.pixels);
   if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
-  if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, args.confirmed === true);
-  if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
-  if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value);
-  if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
+  if (name === "click_browser_element") return await uiaClickBrowserElement(args.site, args.text, context.confirmed === true);
+  if (name === "type_browser_text") return await uiaTypeBrowserText(args.site, args.field, args.text);
+  if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value, context.confirmed === true);
+  if (name === "control_browser_media") return await uiaControlBrowserMedia(args.site, args.action);
   if (name === "open_browser_url") return await openBrowserUrl(args.url);
   if (name === "open_website") return await openBrowserSite(args.url);
   if (name === "show_text_in_notepad") {
@@ -1312,8 +2213,41 @@ const server = http.createServer(async (req, res) => {
   if (!authorized(req)) return send(res, 401, { error: "Требуется локальный токен доступа." });
 
   try {
+    if (req.method === "GET" && /^\/api\/agent\/confirmations\/[a-f0-9]{64}$/.test(url.pathname)) {
+      const id = url.pathname.split("/").pop();
+      const item = getPendingConfirmation(id);
+      if (!item) return send(res, 404, { error: "Подтверждение не найдено или срок его действия истёк.", code: "CONFIRMATION_NOT_FOUND" });
+      return send(res, 200, { confirmationId: id, toolName: item.name, label: CONFIRMATION_LABELS[item.name] || "выполнить действие", args: item.args, expiresAt: new Date(item.expiresAt).toISOString() });
+    }
+    if (req.method === "POST" && url.pathname === "/api/agent/confirmations/execute") {
+      const body = await readJson(req, 8000);
+      const id = String(body.confirmationId || "");
+      if (!/^[a-f0-9]{64}$/.test(id)) return send(res, 400, { error: "Некорректный confirmationId.", code: "INVALID_CONFIRMATION_ID" });
+      const item = takePendingConfirmation(id);
+      if (!item) return send(res, 410, { error: "Подтверждение отсутствует, уже использовано или истекло. Действие не выполнено.", code: "CONFIRMATION_EXPIRED_OR_USED" });
+      const result = await executeConfirmedAgentTool(item.name, item.args);
+      return send(res, 200, { result, toolName: item.name });
+    }
+    if (req.method === "POST" && url.pathname === "/api/agent/confirmations/cancel") {
+      const body = await readJson(req, 8000);
+      const id = String(body.confirmationId || "");
+      if (!/^[a-f0-9]{64}$/.test(id)) return send(res, 400, { error: "Некорректный confirmationId.", code: "INVALID_CONFIRMATION_ID" });
+      return send(res, 200, { cancelled: pendingConfirmations.delete(id) });
+    }
+    // Mastra integration: expose only the existing allow-listed local tools.
+    if (req.method === "GET" && url.pathname === "/api/agent/tools") {
+      return send(res, 200, { tools: LOCAL_FUNCTIONS.filter(tool => !tool.name.endsWith('_confirmed')) });
+    }
+    if (req.method === "POST" && url.pathname === "/api/agent/tools/execute") {
+      const body = await readJson(req, MAX_WRITE_BYTES);
+      const name = String(body.name || "").trim();
+      const definition = LOCAL_FUNCTIONS.find(tool => tool.name === name);
+      if (!definition) return send(res, 400, { error: "Инструмент не разрешён." });
+      const result = await executeAgentTool(name, body.args || {});
+      return send(res, 200, { result });
+    }
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.9",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.13",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
@@ -1330,8 +2264,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/browser/status") {
       let profileExists = false;
-      try { profileExists = (await fs.promises.readdir(BROWSER_PROFILE_DIR)).length > 0; } catch {}
-      return send(res, 200, { profileExists, profilePath: BROWSER_PROFILE_DIR, quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https" });
+      try { profileExists = (await fs.promises.stat(path.join(EDGE_USER_DATA_DIR, EDGE_PROFILE_DIRECTORY))).isDirectory(); } catch {}
+      return send(res, 200, { profileExists, profilePath: path.join(EDGE_USER_DATA_DIR, EDGE_PROFILE_DIRECTORY), quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https" });
     }
     if (req.method === "POST" && url.pathname === "/api/browser/open") {
       const body = await readJson(req, 4000);
@@ -1425,7 +2359,7 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: "Маршрут не найден." });
   } catch (error) {
-    return send(res, 400, { error: error.message || "Ошибка операции." });
+    return send(res, 400, { error: error.message || "Ошибка операции.", code: error.code || "REQUEST_ERROR" });
   }
 });
 
