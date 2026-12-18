@@ -302,7 +302,7 @@ const LOCAL_FUNCTIONS = [
   { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
   { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Изменяющие состояние действия возвращают confirmationId; затем вызови confirm_bridge_action. Bridge выполнит сохранённую операцию только после одобрения пользователя.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
   { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего снапшота и проверить значение чтением обратно.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
-  { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Enter в форме или редакторе может потребовать confirmationId; разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" } }, required: ["site", "key"] } },
+  { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Для Enter в поисковом поле передавай purpose=search; для отправки формы — purpose=submit и отдельное подтверждение. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" }, purpose: { type: "string", enum: ["search", "submit", "other"] } }, required: ["site", "key"] } },
   { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на любом открытом публичном сайте.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
   { name: "scroll_browser_page", description: "Прокрутить любую открытую страницу вверх или вниз для загрузки дополнительного динамического содержимого.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
   { name: "wait_browser_page", description: "Подождать загрузку динамического содержимого страницы и затем повторно прочитать её.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
@@ -479,40 +479,76 @@ async function assertPublicBrowserUrl(input) {
   return parsed.href;
 }
 
-async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = null, timeoutMs = 15000) {
+async function waitForBrowserNavigation(targetId, expectedUrl, previousUrl = null, timeoutMs = 20000) {
   const expected = new URL(expectedUrl);
   const expectedHost = expected.hostname.toLowerCase().replace(/^www\./, "");
+  const previous = String(previousUrl || "");
   const deadline = Date.now() + timeoutMs;
   let lastUrl = null;
   let lastError = null;
-  while (Date.now() < deadline) {
-    let target = null;
+  let selectedId = targetId;
+
+  function belongsToExpectedSite(value) {
     try {
-      target = (await edgeTargets()).find(item => item.id === targetId) || null;
-    } catch (error) {
-      lastError = error;
+      const actual = new URL(value);
+      const host = actual.hostname.toLowerCase().replace(/^www\./, "");
+      return host === expectedHost || host.endsWith("." + expectedHost);
+    } catch { return false; }
+  }
+
+  while (Date.now() < deadline) {
+    let targets = [];
+    try { targets = await edgeTargets(); }
+    catch (error) { lastError = error; }
+
+    let target = targets.find(item => item.id === selectedId) || null;
+    if (!target) {
+      // Edge can replace a page target during cross-process navigation.
+      target = targets.find(item => belongsToExpectedSite(item.url)) || null;
+      if (target) selectedId = target.id;
     }
+
     if (target) {
-      lastUrl = target.url || null;
+      lastUrl = target.url || lastUrl;
       try {
         const state = await edgeEvaluate(target, "({url:location.href,title:document.title,readyState:document.readyState})");
-        const actual = new URL(state && state.url || target.url);
-        const actualHost = actual.hostname.toLowerCase().replace(/^www\./, "");
-        const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
-        if (sameHost && ["interactive", "complete"].includes(state.readyState) && (actual.href === expected.href || actual.href !== String(previousUrl || ""))) {
-          activeBrowserTargetId = targetId;
-          return { id: targetId, url: actual.href, title: String(state.title || ""), readyState: state.readyState };
+        const actualUrl = String(state && state.url || target.url || "");
+        const actual = new URL(actualUrl);
+        const changed = actual.href !== previous;
+        const exactDestination = actual.href === expected.href;
+        const sameSite = belongsToExpectedSite(actual.href);
+        const ready = ["interactive", "complete"].includes(String(state && state.readyState || ""));
+        if (ready && sameSite && (exactDestination || changed)) {
+          activeBrowserTargetId = selectedId;
+          return { id: selectedId, url: actual.href, title: String(state.title || ""), readyState: state.readyState };
         }
         lastUrl = actual.href;
-      } catch (error) {
-        lastError = error;
-      }
+      } catch (error) { lastError = error; }
     }
-    await new Promise(resolve => setTimeout(resolve, 250));
+    await new Promise(resolve => setTimeout(resolve, 400));
   }
-  const error = new Error("Edge не подтвердил переход за " + timeoutMs + " мс. Последний адрес: " + String(lastUrl || "не получен") + (lastError ? ". " + String(lastError.message || lastError).slice(0, 240) : ""));
+
+  // A final observation closes the race where navigation completes at timeout.
+  try {
+    const targets = await edgeTargets();
+    const target = targets.find(item => item.id === selectedId) ||
+      targets.find(item => belongsToExpectedSite(item.url));
+    if (target) {
+      const state = await edgeEvaluate(target, "({url:location.href,title:document.title,readyState:document.readyState})");
+      if (state && belongsToExpectedSite(state.url) &&
+          ["interactive", "complete"].includes(String(state.readyState || "")) &&
+          (state.url === expected.href || state.url !== previous)) {
+        activeBrowserTargetId = target.id;
+        return { id: target.id, url: state.url, title: String(state.title || ""), readyState: state.readyState };
+      }
+      lastUrl = state && state.url || target.url || lastUrl;
+    }
+  } catch (error) { lastError = error; }
+
+  const error = new Error("Edge не подтвердил переход за " + timeoutMs + " мс. Последний адрес: " +
+    String(lastUrl || "не получен") + (lastError ? ". " + String(lastError.message || lastError).slice(0, 240) : ""));
   error.code = "EDGE_NAVIGATION_TIMEOUT";
-  error.details = { targetId, expectedUrl, lastUrl, timeoutMs };
+  error.details = { targetId, selectedTargetId: selectedId, expectedUrl, previousUrl: previous, lastUrl, timeoutMs };
   throw error;
 }
 
@@ -595,7 +631,8 @@ async function openBrowserSite(input) {
       existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
     activeBrowserTargetId = target.id;
     const previousUrl = target.url || "about:blank";
-    await edgeEvaluate(target, "location.assign(" + JSON.stringify(targetUrl) + ")");
+    const navigation = await edgeCommand(target, "Page.navigate", { url: targetUrl });
+    if (navigation && navigation.errorText) throw new Error("Edge отклонил переход: " + navigation.errorText);
     const loaded = await waitForBrowserNavigation(target.id, targetUrl, previousUrl, 20000);
     browserSnapshots.clear();
     return {
@@ -874,13 +911,16 @@ async function typeBrowserRef(site,snapshotId,ref,value){
   browserSnapshots.delete(snapshotId);
   return result;
 }
-async function pressBrowserKey(site,key,confirmed){
+async function pressBrowserKey(site,key,confirmed,purpose){
   const target=await activeSiteTarget(site||"current"),value=String(key||"").trim();
   const keys={"Enter":{key:"Enter",code:"Enter",keyCode:13},"Tab":{key:"Tab",code:"Tab",keyCode:9},"Escape":{key:"Escape",code:"Escape",keyCode:27},"ArrowUp":{key:"ArrowUp",code:"ArrowUp",keyCode:38},"ArrowDown":{key:"ArrowDown",code:"ArrowDown",keyCode:40},"ArrowLeft":{key:"ArrowLeft",code:"ArrowLeft",keyCode:37},"ArrowRight":{key:"ArrowRight",code:"ArrowRight",keyCode:39},"Space":{key:" ",code:"Space",keyCode:32},"Ctrl+A":{key:"a",code:"KeyA",keyCode:65,modifiers:2}};
   const spec=keys[value];if(!spec)throw new Error("Клавиша не разрешена. Используй Enter, Tab, Escape, стрелки, Space или Ctrl+A.");
   if(value==="Enter"&&confirmed!==true){
-    const mutatingForm=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return false;const visible=x=>{const r=x.getBoundingClientRect(),s=getComputedStyle(x);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'};const form=el.form||(el.closest&&el.closest('form'));if(form&&[...form.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].some(visible))return true;if(el.matches('textarea,[contenteditable=true]')){const root=el.closest('form,[role=group],[class*=composer],[class*=message],[class*=editor]')||el.parentElement?.parentElement;if(root&&[...root.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].some(visible))return true;return [...document.querySelectorAll('button,input[type=button],input[type=submit],[role=button]')].filter(visible).length>0;}return false;})()");
-    if(mutatingForm)throw requireConfirmationError("Enter заблокирован: активное поле связано с кнопками действия. Требуется отдельное подтверждение.");
+    const state=await edgeEvaluate(target,"(()=>{const el=document.activeElement;if(!el)return {search:false,submittable:false};const norm=x=>String(x||'').toLowerCase();const form=el.form||(el.closest&&el.closest('form'));const hints=[el.type,el.getAttribute('role'),el.getAttribute('aria-label'),el.getAttribute('placeholder'),el.getAttribute('name'),form&&form.getAttribute('role'),form&&form.getAttribute('action'),form&&form.getAttribute('aria-label')].map(norm).join(' ');const search=el.matches('input[type=search],[role=searchbox]')||/(search|поиск)/i.test(hints);const editor=el.matches('textarea,[contenteditable=true]');return {search,submittable:Boolean(form||editor)};})()");
+    const intent=String(purpose||"").toLowerCase();
+    if(intent==="submit")throw requireConfirmationError("Enter для отправки формы требует отдельного подтверждения пользователя.");
+    if(intent==="search"&&!state.search)throw requireConfirmationError("Enter не отправлен: активное поле не распознано как поисковое.");
+    if(intent!=="search"&&state.submittable)throw requireConfirmationError("Enter заблокирован: активное поле может отправить форму. Требуется отдельное подтверждение.");
   }
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyDown"},spec));
   await edgeCommand(target,"Input.dispatchKeyEvent",Object.assign({type:"keyUp"},spec));
@@ -911,12 +951,21 @@ async function waitBrowserPage(site,seconds) {
 }
 
 async function openBrowserUrl(input) {
-  const parsed=new URL(await assertPublicBrowserUrl(input)),targets=await edgeTargets();
-  const target=targets.find(t=>t.id===activeBrowserTargetId)||targets.find(t=>{try{return ["http:","https:"].includes(new URL(t.url).protocol);}catch{return false;}});
-  if(!target)throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
-  activeBrowserTargetId=target.id;
-  await edgeEvaluate(target,"location.href = "+JSON.stringify(parsed.href));
-  return {success:true,url:parsed.href,message:"Открыта ссылка в активной вкладке Edge Cosmos. Новая вкладка не создавалась."};
+  const parsed = new URL(await assertPublicBrowserUrl(input));
+  const targets = await edgeTargets();
+  const target = targets.find(item => item.id === activeBrowserTargetId) ||
+    targets.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } });
+  if (!target) throw new Error("Не найдена активная вкладка Edge Cosmos. Сначала открой Edge кнопкой Cosmos Assistant.");
+  activeBrowserTargetId = target.id;
+  const previousUrl = target.url || "about:blank";
+  const navigation = await edgeCommand(target, "Page.navigate", { url: parsed.href });
+  if (navigation && navigation.errorText) throw new Error("Edge отклонил переход: " + navigation.errorText);
+  const loaded = await waitForBrowserNavigation(target.id, parsed.href, previousUrl, 20000);
+  browserSnapshots.clear();
+  return {
+    success: true, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
+    tabId: loaded.id, message: "Открыта ссылка в активной вкладке Edge Cosmos. Новая вкладка не создавалась."
+  };
 }
 
 function findGitProjectRoot(target) {
@@ -1447,7 +1496,7 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "get_browser_snapshot") return await getBrowserSnapshot(args.site || "current");
   if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,context.confirmed === true);
   if (name === "type_browser_ref") return await typeBrowserRef(args.site,args.snapshotId,args.ref,args.text);
-  if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key,context.confirmed === true);
+  if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key,context.confirmed === true,args.purpose);
   if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
   if (name === "scroll_browser_page") return await scrollBrowserPage(args.site || "current", args.direction, args.pixels);
   if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
