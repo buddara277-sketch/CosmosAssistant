@@ -300,8 +300,8 @@ const LOCAL_FUNCTIONS = [
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
-  { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов через CDP, если он доступен. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. Если CDP недоступен, интерактивный снимок невозможен; для чтения публичного содержимого используй read_browser_page (HTTP fallback). Не проси включать Remote debugging.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
-  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего CDP-снапшота. Требует доступного CDP; при его отсутствии интерактивное управление недоступно, но публичное чтение через read_browser_page работает по HTTP. Изменяющие состояние действия возвращают confirmationId; затем вызови confirm_bridge_action.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
+  { name: "get_browser_snapshot", description: "Создать снимок страницы. При доступном CDP возвращает интерактивные элементы и refs. Если CDP недоступен, автоматически прочитай открытую страницу через Windows UI Automation (UIA), затем публичный HTTP fallback: верни snapshotId, pageText, title и mode, interactive=false, elements=[]; это read-only снимок без refs. Не сообщай, что чтение невозможно только из-за EDGE_CDP_UNAVAILABLE, и никогда не проси включать Remote debugging или edge://inspect. Для кликов и ввода CDP действительно нужен, но для чтения текста — нет.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
+  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего CDP-снапшота. Требует доступного CDP. Если get_browser_snapshot вернул interactive=false или mode=uia/http, refs отсутствуют и действие невозможно; не проси включать Remote debugging. Изменяющие состояние действия возвращают confirmationId; затем вызови confirm_bridge_action.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
   { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего CDP-снапшота. Требует доступного CDP; HTTP fallback поддерживает только чтение публичной страницы.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
   { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через CDP (требует доступного CDP). Если CDP недоступен, не предлагай Remote debugging; публичную страницу можно читать через read_browser_page по HTTP. Для Enter в поисковом поле передавай purpose=search; для отправки формы — purpose=submit и отдельное подтверждение. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" }, purpose: { type: "string", enum: ["search", "submit", "other"] } }, required: ["site", "key"] } },
   { name: "read_browser_page", description: "Прочитать уже открытую страницу: CDP → Windows UI Automation (UIA) активного окна Edge → HTTP для публичного HTML. UIA читает доступное содержимое окна Edge без Remote debugging и без второго профиля. Если UIA не предоставляет текст, а HTTP возвращает антибот-заглушку или JS-каркас, сообщи, что прочитать страницу не удалось; не делай выводов об авторизации или содержимом.", parameters: { type: "object", properties: { site: { type: "string", description: "current, короткое имя сайта (vk/hh/avito), публичный домен или полный публичный URL" } }, required: ["site"] } },
@@ -762,90 +762,87 @@ async function edgeCommand(target,method,params={}) {
 }
 
 
-async function getBrowserSnapshot(site) {
-  const target=await activeSiteTarget(site||"current");
-  const collect=function(){
-    function normalizeText(value){return String(value||"").replace(/\s+/g," ").trim().slice(0,180);}
-    function isVisible(element){
-      const style=getComputedStyle(element);
-      const bounds=element.getBoundingClientRect();
-      return style.display!=="none"&&style.visibility!=="hidden"&&Number(style.opacity||1)>0&&bounds.width>0&&bounds.height>0;
-    }
-    const selector="button,a,input,textarea,select,[role='button'],[role='link'],[role='tab'],[role='checkbox'],[role='radio'],[role='switch'],[role='menuitem'],[role='option'],[role='searchbox'],[contenteditable='true'],[tabindex]:not([tabindex='-1']),[onclick],[data-testid]";
-    const nodes=Array.from(new Set(document.querySelectorAll(selector))).filter(isVisible).slice(0,250);
-    function selectorPath(element){
-      if(element.id)return "#"+CSS.escape(element.id);
-      const parts=[];
-      let current=element;
-      while(current&&current.nodeType===1&&current!==document.documentElement){
-        let part=current.tagName.toLowerCase();
-        const parent=current.parentElement;
-        if(current.id){part+="#"+CSS.escape(current.id);parts.unshift(part);break;}
-        if(parent){
-          const siblings=Array.from(parent.children).filter(function(child){return child.tagName===current.tagName;});
-          if(siblings.length>1)part+=":nth-of-type("+(siblings.indexOf(current)+1)+")";
-        }
-        parts.unshift(part);
-        current=parent;
-      }
-      return parts.join(">");
-    }
-    return nodes.map(function(element,index){
-      const bounds=element.getBoundingClientRect();
-      const labels=element.labels?Array.from(element.labels).map(function(label){return normalizeText(label.innerText);}).filter(Boolean):[];
-      const inputType=(element.getAttribute("type")||"").toLowerCase();
-      const textValue=element.innerText||element.textContent||element.value;
-      const roleValue=element.getAttribute("role")||"";
-      const nameValue=element.getAttribute("name")||"";
-      const placeholderValue=element.getAttribute("placeholder")||"";
-      const signatureParts=[
-        element.tagName.toLowerCase(),
-        normalizeText(textValue),
-        roleValue,
-        nameValue,
-        placeholderValue,
-        Math.round(bounds.x),
-        Math.round(bounds.y),
-        Math.round(bounds.width),
-        Math.round(bounds.height)
-      ];
-      return {
-        index:index,
-        ref:"e"+(index+1),
-        selector:selectorPath(element),
-        tag:element.tagName.toLowerCase(),
-        role:roleValue,
-        text:normalizeText(textValue),
-        ariaLabel:normalizeText(element.getAttribute("aria-label")),
-        title:normalizeText(element.getAttribute("title")),
-        placeholder:normalizeText(placeholderValue),
-        name:nameValue,
-        type:inputType,
-        value:("value" in element)?String(element.value||"").slice(0,300):null,
-        checked:("checked" in element)?!!element.checked:null,
-        disabled:!!element.disabled,
-        readOnly:!!element.readOnly,
-        labels:labels,
-        rect:{x:Math.round(bounds.x),y:Math.round(bounds.y),width:Math.round(bounds.width),height:Math.round(bounds.height)},
-        inViewport:bounds.right>0&&bounds.bottom>0&&bounds.left<innerWidth&&bounds.top<innerHeight,
-        signature:signatureParts.join("|")
-      };
-    });
-  };
-  const page=await edgeEvaluate(target,"("+collect.toString()+")()");
+function browserFallbackUrl(site) {
+  const requested=String(site||"current").trim();
+  if(requested==="current") return lastOpenedBrowserUrl||null;
+  if(/^https?:\/\//i.test(requested)) return requested;
+  const domains=siteDomains(requested);
+  return domains&&domains.length ? "https://"+domains[0]+"/" : null;
+}
+function makeReadOnlyBrowserSnapshot(page) {
+  if(!page||page.blocked===true||!String(page.text||"").trim()) {
+    const error=new Error(page&&page.message||"Содержимое страницы недоступно для чтения без CDP.");
+    error.code=page&&page.blocked===true?"EDGE_PAGE_READ_BLOCKED":"EDGE_READONLY_SNAPSHOT_EMPTY";
+    error.details={url:page&&page.url||null,mode:page&&page.mode||null};
+    throw error;
+  }
   const snapshotId=crypto.randomUUID();
-  const elements=Array.isArray(page)?page:[];
-  browserSnapshots.set(snapshotId,{targetId:target.id,url:target.url,createdAt:Date.now(),elements:elements});
+  const url=String(page.url||"");
+  browserSnapshots.set(snapshotId,{
+    targetId:"readonly:"+url,url,createdAt:Date.now(),elements:[],
+    readOnly:true,mode:page.mode||"http",text:String(page.text).slice(0,20000)
+  });
   for(const [oldId,snapshot] of browserSnapshots){
     if(Date.now()-snapshot.createdAt>120000)browserSnapshots.delete(oldId);
   }
   return {
-    snapshotId:snapshotId,
-    url:target.url,
-    count:elements.length,
-    elements:elements.map(function(item){const copy=Object.assign({},item);delete copy.signature;return copy;}),
-    message:"Создан свежий каталог интерактивных элементов. Ref действуют только для этого снапшота."
+    snapshotId,url,title:String(page.title||"").slice(0,300),
+    count:0,elements:[],pageText:String(page.text).slice(0,20000),
+    mode:page.mode||"http",interactive:false,
+    message:page.mode==="uia"
+      ?"Страница прочитана из открытого окна Edge через Windows UI Automation. Это read-only снимок: интерактивные refs недоступны, CDP не требуется."
+      :"Получен текст публичной страницы через HTTP. Это не авторизованная вкладка Edge; интерактивные refs недоступны."
   };
+}
+async function getBrowserSnapshot(site) {
+  try {
+    const target=await activeSiteTarget(site||"current");
+    const collect=function(){
+      function normalizeText(value){return String(value||"").replace(/\\s+/g," ").trim().slice(0,180);}
+      function isVisible(element){
+        const style=getComputedStyle(element);
+        const bounds=element.getBoundingClientRect();
+        return style.display!=="none"&&style.visibility!=="hidden"&&Number(style.opacity||1)>0&&bounds.width>0&&bounds.height>0;
+      }
+      const selector="button,a,input,textarea,select,[role='button'],[role='link'],[role='tab'],[role='checkbox'],[role='radio'],[role='switch'],[role='menuitem'],[role='option'],[role='searchbox'],[contenteditable='true'],[tabindex]:not([tabindex='-1']),[onclick],[data-testid]";
+      const nodes=Array.from(new Set(document.querySelectorAll(selector))).filter(isVisible).slice(0,250);
+      function selectorPath(element){
+        if(element.id)return "#"+CSS.escape(element.id);
+        const parts=[];let current=element;
+        while(current&&current.nodeType===1&&current!==document.documentElement){
+          let part=current.tagName.toLowerCase();const parent=current.parentElement;
+          if(current.id){part+="#"+CSS.escape(current.id);parts.unshift(part);break;}
+          if(parent){const siblings=Array.from(parent.children).filter(function(child){return child.tagName===current.tagName;});if(siblings.length>1)part+=":nth-of-type("+(siblings.indexOf(current)+1)+")";}
+          parts.unshift(part);current=parent;
+        }
+        return parts.join(">");
+      }
+      return nodes.map(function(element,index){
+        const bounds=element.getBoundingClientRect();
+        const labels=element.labels?Array.from(element.labels).map(function(label){return normalizeText(label.innerText);}).filter(Boolean):[];
+        const inputType=(element.getAttribute("type")||"").toLowerCase();
+        const textValue=element.innerText||element.textContent||element.value;
+        const roleValue=element.getAttribute("role")||"",nameValue=element.getAttribute("name")||"",placeholderValue=element.getAttribute("placeholder")||"";
+        const signatureParts=[element.tagName.toLowerCase(),normalizeText(textValue),roleValue,nameValue,placeholderValue,Math.round(bounds.x),Math.round(bounds.y),Math.round(bounds.width),Math.round(bounds.height)];
+        return {index:index,ref:"e"+(index+1),selector:selectorPath(element),tag:element.tagName.toLowerCase(),role:roleValue,text:normalizeText(textValue),ariaLabel:normalizeText(element.getAttribute("aria-label")),title:normalizeText(element.getAttribute("title")),placeholder:normalizeText(placeholderValue),name:nameValue,type:inputType,value:("value" in element)?String(element.value||"").slice(0,300):null,checked:("checked" in element)?!!element.checked:null,disabled:!!element.disabled,readOnly:!!element.readOnly,labels:labels,rect:{x:Math.round(bounds.x),y:Math.round(bounds.y),width:Math.round(bounds.width),height:Math.round(bounds.height)},inViewport:bounds.right>0&&bounds.bottom>0&&bounds.left<innerWidth&&bounds.top<innerHeight,signature:signatureParts.join("|")};
+      });
+    };
+    const page=await edgeEvaluate(target,"("+collect.toString()+")()");
+    const snapshotId=crypto.randomUUID(),elements=Array.isArray(page)?page:[];
+    browserSnapshots.set(snapshotId,{targetId:target.id,url:target.url,createdAt:Date.now(),elements:elements,readOnly:false,mode:"cdp"});
+    for(const [oldId,snapshot] of browserSnapshots){if(Date.now()-snapshot.createdAt>120000)browserSnapshots.delete(oldId);}
+    return {snapshotId,url:target.url,count:elements.length,elements:elements.map(function(item){const copy=Object.assign({},item);delete copy.signature;return copy;}),mode:"cdp",interactive:true,message:"Создан свежий CDP-каталог интерактивных элементов. Ref действуют только для этого снапшота."};
+  } catch(error) {
+    const unavailable=["EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE","EDGE_DEVTOOLS_ENDPOINT_INVALID","EDGE_CDP_UNAVAILABLE"].includes(String(error&&error.code||""));
+    if(!unavailable)throw error;
+    const fallbackUrl=browserFallbackUrl(site||"current");
+    if(!fallbackUrl){
+      const missing=new Error("CDP недоступен, а адрес страницы не определён. Укажи сайт (например, vk) или полный URL; включать Remote debugging не нужно.");
+      missing.code="EDGE_READONLY_SNAPSHOT_NEEDS_URL";throw missing;
+    }
+    const page=await readActiveBrowserPage(site||fallbackUrl);
+    return makeReadOnlyBrowserSnapshot(page);
+  }
 }
 function getSnapshotEntry(snapshotId,ref,target){
   const requestedId=String(snapshotId||""),requestedRef=String(ref||""),snap=browserSnapshots.get(requestedId);
@@ -853,6 +850,10 @@ function getSnapshotEntry(snapshotId,ref,target){
   if(!snap||Date.now()-snap.createdAt>120000){
     const error=new Error("SNAPSHOT_EXPIRED: снапшот отсутствует или устарел. Создай новый.");
     error.code="SNAPSHOT_EXPIRED";error.details={...base,storedSnapshotIds:Array.from(browserSnapshots.keys()).slice(-8)};throw error;
+  }
+  if(snap.readOnly){
+    const error=new Error("BROWSER_SNAPSHOT_READ_ONLY: страница прочитана без CDP; интерактивные действия по refs недоступны. Чтение текста страницы доступно.");
+    error.code="BROWSER_SNAPSHOT_READ_ONLY";error.details={...base,mode:snap.mode,url:snap.url};throw error;
   }
   if(snap.targetId!==target.id||snap.url!==target.url){
     const error=new Error("SNAPSHOT_STALE: вкладка изменилась. Создай новый снапшот.");
