@@ -19,9 +19,9 @@ foreach ($serviceName in @('mastra', 'proxy', 'bridge')) {
       $cmd = [string]$processInfo.CommandLine
       $processName = [string]$processInfo.Name
       $expected = switch ($serviceName) {
-        'bridge' { $processName -eq 'node.exe' -and $cmd -match '(?i)(^|[\\/])server\.js([\s"'']|$)' }
+        'bridge' { $processName -eq 'node.exe' -and $cmd -match '(?i)(^|[\s\\/])server\.js([\s"'']|$)' }
         'proxy' { $processName -eq 'gpt2giga.exe' }
-        'mastra' { $processName -eq 'node.exe' -and $cmd -match '(?i)(^|[\\/])scripts[\\/]mastra-http\.mjs([\s"'']|$)' }
+        'mastra' { $processName -eq 'node.exe' -and $cmd -match '(?i)(^|[\s\\/])scripts[\\/]mastra-http\.mjs([\s"'']|$)' }
         default { $false }
       }
       if (-not $expected -or [string]::IsNullOrWhiteSpace($cmd)) {
