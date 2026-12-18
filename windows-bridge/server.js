@@ -40,6 +40,7 @@ let modelConfig = { provider: "openrouter", model: "openrouter/free", apiKey: ""
 let gigaAccessToken = "";
 let gigaAccessTokenExpiresAt = 0;
 let activeBrowserTargetId = null;
+let lastOpenedBrowserUrl = null;
 const browserSnapshots = new Map();
 const pendingConfirmations = new Map();
 const CONFIRMATION_TTL_MS = 3 * 60 * 1000;
@@ -299,17 +300,17 @@ const LOCAL_FUNCTIONS = [
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
   { name: "open_application", description: "Открыть разрешённую программу Windows: Блокнот, Калькулятор, Проводник, Edge или Chrome. Не запускает произвольные команды.", parameters: { type: "object", properties: { app: { type: "string", enum: ["notepad", "calculator", "explorer", "edge", "chrome", "word", "excel", "powerpoint"], description: "Идентификатор приложения" }, path: { type: "string", description: "Необязательный путь для открытия в Проводнике" } }, required: ["app"] } },
-  { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов страницы. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. После изменения DOM создай новый снапшот.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
-  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего снапшота. Изменяющие состояние действия возвращают confirmationId; затем вызови confirm_bridge_action. Bridge выполнит сохранённую операцию только после одобрения пользователя.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
-  { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего снапшота и проверить значение чтением обратно.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
-  { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через DevTools. Для Enter в поисковом поле передавай purpose=search; для отправки формы — purpose=submit и отдельное подтверждение. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" }, purpose: { type: "string", enum: ["search", "submit", "other"] } }, required: ["site", "key"] } },
-  { name: "read_browser_page", description: "Прочитать заголовок, адрес, видимый текст и ссылки активной вкладки Edge. Работает на любом открытом публичном сайте.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" } }, required: ["site"] } },
-  { name: "scroll_browser_page", description: "Прокрутить любую открытую страницу вверх или вниз для загрузки дополнительного динамического содержимого.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
-  { name: "wait_browser_page", description: "Подождать загрузку динамического содержимого страницы и затем повторно прочитать её.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
-  { name: "click_browser_element", description: "Нажать один видимый элемент по точной подписи, aria-label или title. Неизвестные/изменяющие состояние действия требуют confirmationId и отдельного одобрения через confirm_bridge_action.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
-  { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле с каскадным поиском по label, placeholder, aria-label, name, id и title; после ввода прочитать значение обратно и проверить совпадение. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
-  { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio по подписи. Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
-  { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video на любом открытом сайте: play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
+  { name: "get_browser_snapshot", description: "Создать свежий каталог интерактивных элементов через CDP, если он доступен. Возвращает snapshotId и одноразовые ref, а также value, placeholder, checked, disabled и координаты. Если CDP недоступен, интерактивный снимок невозможен; для чтения публичного содержимого используй read_browser_page (HTTP fallback). Не проси включать Remote debugging.", parameters: { type: "object", properties: { site: { type: "string" } }, required: ["site"] } },
+  { name: "click_browser_ref", description: "Нажать элемент по одноразовому ref из свежего CDP-снапшота. Требует доступного CDP; при его отсутствии интерактивное управление недоступно, но публичное чтение через read_browser_page работает по HTTP. Изменяющие состояние действия возвращают confirmationId; затем вызови confirm_bridge_action.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" } }, required: ["site", "snapshotId", "ref"] } },
+  { name: "type_browser_ref", description: "Ввести текст в поле по одноразовому ref из свежего CDP-снапшота. Требует доступного CDP; HTTP fallback поддерживает только чтение публичной страницы.", parameters: { type: "object", properties: { site: { type: "string" }, snapshotId: { type: "string" }, ref: { type: "string" }, text: { type: "string" } }, required: ["site", "snapshotId", "ref", "text"] } },
+  { name: "press_browser_key", description: "Отправить клавишу в активный элемент страницы через CDP (требует доступного CDP). Если CDP недоступен, не предлагай Remote debugging; публичную страницу можно читать через read_browser_page по HTTP. Для Enter в поисковом поле передавай purpose=search; для отправки формы — purpose=submit и отдельное подтверждение. Разрешены Enter, Tab, Escape, стрелки, Space и Ctrl+A.", parameters: { type: "object", properties: { site: { type: "string" }, key: { type: "string" }, purpose: { type: "string", enum: ["search", "submit", "other"] } }, required: ["site", "key"] } },
+  { name: "read_browser_page", description: "Прочитать публичную страницу. Сначала использует DOM активной вкладки через CDP, если он доступен; если CDP недоступен, автоматически извлекает страницу по последнему URL, открытому Cosmos, или по указанному домену через HTTP. Не требует Remote debugging для HTTP-чтения.", parameters: { type: "object", properties: { site: { type: "string", description: "current, короткое имя сайта (vk/hh/avito), публичный домен или полный публичный URL" } }, required: ["site"] } },
+  { name: "scroll_browser_page", description: "Прокрутить открытую страницу через CDP (требует доступного CDP); при отсутствии CDP используй HTTP-чтение read_browser_page, но не обещай динамический контент.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["site", "direction"] } },
+  { name: "wait_browser_page", description: "Подождать и повторно прочитать страницу. При отсутствии CDP выполняет HTTP-чтение через read_browser_page; динамический контент в этом режиме не гарантируется.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, seconds: { type: "integer", minimum: 1, maximum: 10 } }, required: ["site"] } },
+  { name: "click_browser_element", description: "Нажать один видимый элемент через CDP по точной подписи, aria-label или title (требует доступного CDP). Если CDP недоступен, не проси включать Remote debugging; чтение публичной страницы остаётся доступно через read_browser_page. Неизвестные/изменяющие состояние действия требуют confirmationId и отдельного одобрения через confirm_bridge_action.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, text: { type: "string" } }, required: ["site", "text"] } },
+  { name: "type_browser_text", description: "Ввести текст в видимое текстовое поле через CDP (требует доступного CDP) с каскадным поиском по label, placeholder, aria-label, name, id и title; после ввода прочитать значение обратно и проверить совпадение. Не поддерживает поля паролей и не отправляет форму.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, field: { type: "string" }, text: { type: "string" } }, required: ["site", "field", "text"] } },
+  { name: "set_browser_control", description: "Выбрать значение в выпадающем списке или установить checkbox/radio через CDP (требует доступного CDP). Форму не отправляет.", parameters: { type: "object", properties: { site: { type: "string" }, field: { type: "string" }, value: { type: "string" } }, required: ["site", "field", "value"] } },
+  { name: "control_browser_media", description: "Управлять воспроизведением видимого audio/video через CDP (требует доступного CDP): play, pause или toggle.", parameters: { type: "object", properties: { site: { type: "string", description: "current или любой публичный домен" }, action: { type: "string", enum: ["play", "pause", "toggle"] } }, required: ["site", "action"] } },
   { name: "search_internet", description: "Искать информацию в интернете. Возвращать заголовок, прямую ссылку и доступный текстовый сниппет. Сначала анализируй сниппеты; открывай страницу в Edge только если данных недостаточно, нужно проверить первоисточник или выполнить действие на сайте.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "fetch_web_page", description: "Получить и извлечь основной текст публичной веб-страницы по HTTP/HTTPS. Используй после поиска, если сниппета недостаточно для проверки фактов. Не выполняет JavaScript и не заменяет Edge для интерактивных действий. Запрещены локальные/частные IP и небезопасные перенаправления.", parameters: { type: "object", properties: { url: { type: "string", description: "Публичный HTTP/HTTPS URL из результатов поиска или предоставленный пользователем" } }, required: ["url"] } },
   { name: "send_telegram_message", description: "Создать запрос на отправку сообщения в открытый чат Telegram. Bridge сохранит операцию и вернёт confirmationId; фактическая отправка возможна только через confirm_bridge_action после одобрения пользователя. Сверяет имя получателя с заголовком чата.", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" } }, required: ["recipient", "text"] } },
@@ -318,8 +319,8 @@ const LOCAL_FUNCTIONS = [
   { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "create_spreadsheet", description: "Создать XLSX-книгу с листом, заголовками и строками данных. Проверить файл после создания. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheetName: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } }, required: ["path", "headers", "rows"] } },
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
-  { name: "open_browser_url", description: "Передать публичную HTTP/HTTPS ссылку обычному Microsoft Edge через Windows в стандартный профиль. Не требует CDP, Remote debugging или edge://inspect; не подтверждает загрузку страницы.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
-  { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в обычном Microsoft Edge через Windows, используя стандартный профиль Default и существующую авторизованную сессию. Не требует CDP, Remote debugging, edge://inspect или второго профиля. Запуск браузера не подтверждает загрузку страницы; для чтения используй fetch_web_page. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
+  { name: "open_browser_url", description: "Передать публичную HTTP/HTTPS ссылку обычному Microsoft Edge через Windows в стандартный профиль. Не требует CDP или Remote debugging; запуск не подтверждает загрузку страницы. Для чтения содержимого используй read_browser_page (автоматический HTTP fallback) или fetch_web_page.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
+  { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в обычном Microsoft Edge через Windows, используя стандартный профиль Default и существующую авторизованную сессию. Не требует CDP, Remote debugging, edge://inspect или второго профиля. Запуск не подтверждает загрузку страницы; для чтения содержимого используй read_browser_page (автоматический HTTP fallback) или fetch_web_page. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
 
@@ -617,6 +618,21 @@ function findEdgeProcessesUsingDefaultProfile(processes) {
   });
 }
 
+function cdpUnavailableError(cause) {
+  const error = new Error(
+    "CDP-канал к Edge недоступен: Edge запущен без рабочего отладочного порта " +
+    "(DevToolsActivePort отсутствует, некорректен или устарел). Включение edge://inspect не решает задачу. " +
+    "Для чтения публичного содержимого используй read_browser_page или fetch_web_page по адресу страницы. " +
+    "Клики, ввод, снапшоты и прокрутка доступны только при уже работающем CDP-канале; менять настройки Edge не требуется."
+  );
+  error.code = "EDGE_CDP_UNAVAILABLE";
+  error.details = {
+    filePath: EDGE_DEVTOOLS_ACTIVE_PORT,
+    cause: String(cause && cause.message || cause || "unknown").slice(0, 240)
+  };
+  return error;
+}
+
 async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Открытие сайтов через Edge доступно только в Windows.");
   const targetUrl = await assertPublicBrowserUrl(input);
@@ -632,6 +648,7 @@ async function openBrowserSite(input) {
     error.details = { executable: path.basename(edge), url: targetUrl };
     throw error;
   }
+  lastOpenedBrowserUrl = targetUrl;
   browserSnapshots.clear();
   return {
     success: true,
@@ -644,38 +661,38 @@ async function openBrowserSite(input) {
   };
 }
 
+
 async function readEdgeDevToolsPort() {
   let raw;
-  try { raw = await fs.promises.readFile(EDGE_DEVTOOLS_ACTIVE_PORT, "utf8"); }
-  catch (cause) {
-    const error = new Error("Не найден DevToolsActivePort профиля Edge Default. Для управления обычным профилем Edge должен быть запущен с удалённой отладкой. Bridge не закрывает браузер и не создаёт второй профиль.");
-    error.code = "EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE";
-    error.details = { filePath: EDGE_DEVTOOLS_ACTIVE_PORT, cause: String(cause && cause.message || cause).slice(0, 240) };
-    throw error;
+  try {
+    raw = await fs.promises.readFile(EDGE_DEVTOOLS_ACTIVE_PORT, "utf8");
+  } catch (cause) {
+    throw cdpUnavailableError(cause);
   }
   const port = Number(String(raw).trim().split(/\r?\n/)[0]);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    const error = new Error("Файл DevToolsActivePort профиля Edge Default содержит некорректный порт.");
-    error.code = "EDGE_DEVTOOLS_ENDPOINT_INVALID";
-    error.details = { filePath: EDGE_DEVTOOLS_ACTIVE_PORT };
-    throw error;
+    throw cdpUnavailableError(new Error("DevToolsActivePort содержит некорректный порт."));
   }
   return port;
 }
 
 async function edgeTargets() {
   const port = await readEdgeDevToolsPort();
-  const response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(3000) });
-  if (!response.ok) {
-    const error = new Error("CDP Edge Default недоступен на порту из DevToolsActivePort.");
-    error.code = "EDGE_CDP_UNAVAILABLE";
-    error.details = { port };
-    throw error;
+  let response;
+  try {
+    response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(3000) });
+  } catch (cause) {
+    throw cdpUnavailableError(cause);
   }
-  const targets = await response.json();
+  if (!response.ok) throw cdpUnavailableError(new Error("DevTools endpoint вернул HTTP " + response.status));
+  let targets;
+  try {
+    targets = await response.json();
+  } catch (cause) {
+    throw cdpUnavailableError(cause);
+  }
   return targets.filter(t => t.type === "page" && t.webSocketDebuggerUrl);
 }
-
 async function edgeEvaluate(target, expression) {
   const guardedExpression = "(async()=>{try{return {__cosmosEvalOk:true,value:await (" + expression + ")}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||\"Error\",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
   return await new Promise((resolve, reject) => {
@@ -921,12 +938,41 @@ async function pressBrowserKey(site,key,confirmed,purpose){
 }
 
 async function readActiveBrowserPage(site) {
-  const target=await activeSiteTarget(site||"current");
-  const expression="({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title&&/^https?:/.test(a.url)).slice(0,100)})";
-  let page=null;
-  for(let i=0;i<10;i++){page=await edgeEvaluate(target,expression);if(page&&page.text&&page.text.trim().length>30)break;await new Promise(r=>setTimeout(r,1000));}
-  if(!page||!page.text||page.text.trim().length<=30)throw new Error("Текст страницы не появился за 10 секунд. Возможно, сайт загружается или требует авторизации.");
-  return {...page,text:page.text.slice(0,20000),links:(page.links||[]).slice(0,100),message:"Прочитаны заголовок, текст и ссылки активной страницы."};
+  const requestedSite=site||"current";
+  try {
+    const target=await activeSiteTarget(requestedSite);
+    const expression="({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,20000),links:Array.from(document.querySelectorAll('a[href]')).map(a=>({title:(a.innerText||a.getAttribute('aria-label')||a.title||'').trim().replace(/\\\\s+/g,' ').slice(0,240),url:a.href})).filter(a=>a.title&&/^https?:/.test(a.url)).slice(0,100)})";
+    let page=null;
+    for(let i=0;i<10;i++){page=await edgeEvaluate(target,expression);if(page&&page.text&&page.text.trim().length>30)break;await new Promise(r=>setTimeout(r,1000));}
+    if(!page||!page.text||page.text.trim().length<=30)throw new Error("Текст страницы не появился за 10 секунд. Возможно, сайт загружается или требует авторизацию.");
+    return {...page,text:page.text.slice(0,20000),links:(page.links||[]).slice(0,100),mode:"cdp",message:"Прочитаны заголовок, текст и ссылки активной страницы через CDP."};
+  } catch(error) {
+    const unavailable=["EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE","EDGE_DEVTOOLS_ENDPOINT_INVALID","EDGE_CDP_UNAVAILABLE"].includes(String(error&&error.code||""));
+    if(!unavailable)throw error;
+    let fallbackUrl=null;
+    if(requestedSite==="current") {
+      fallbackUrl=lastOpenedBrowserUrl;
+    } else if(/^https?:\/\//i.test(String(requestedSite))) {
+      fallbackUrl=String(requestedSite).trim();
+    } else {
+      const domains=siteDomains(requestedSite);
+      if(domains&&domains.length)fallbackUrl="https://"+domains[0]+"/";
+    }
+    if(!fallbackUrl) {
+      const missing=new Error("CDP для интерактивного доступа недоступен, а URL текущей вкладки неизвестен. Передай публичный URL страницы — Cosmos прочитает её по HTTP. Включать Remote debugging не нужно.");
+      missing.code="EDGE_PAGE_READ_NEEDS_URL";
+      throw missing;
+    }
+    try {
+      const page=await fetchWebPage(fallbackUrl);
+      return {...page,links:[],mode:"http",message:"CDP недоступен; публичная страница прочитана по HTTP без управления вкладкой. Для JavaScript-контента, авторизованных разделов и интерактивных действий может потребоваться другой способ доступа."};
+    } catch(fetchError) {
+      const fallbackError=new Error("CDP недоступен; автоматическое HTTP-чтение страницы "+fallbackUrl+" также не удалось: "+String(fetchError&&fetchError.message||fetchError).slice(0,500)+". Если страница публичная, проверь URL; Remote debugging включать не нужно.");
+      fallbackError.code="EDGE_HTTP_FALLBACK_FAILED";
+      fallbackError.details={url:fallbackUrl,cause:fetchError&&fetchError.code||null};
+      throw fallbackError;
+    }
+  }
 }
 async function scrollBrowserPage(site,direction,pixels) {
   if(!["up","down"].includes(direction))throw new Error("Направление прокрутки должно быть up или down.");
@@ -937,7 +983,6 @@ async function scrollBrowserPage(site,direction,pixels) {
 }
 async function waitBrowserPage(site,seconds) {
   const delay=Math.max(1,Math.min(10,Number(seconds)||2));
-  await activeSiteTarget(site||"current");
   await new Promise(resolve=>setTimeout(resolve,delay*1000));
   return await readActiveBrowserPage(site||"current");
 }
