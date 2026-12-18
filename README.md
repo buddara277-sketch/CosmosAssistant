@@ -1,40 +1,46 @@
-# CosmosAssistant — полный проект
+# CosmosAssistant — Windows AI assistant
 
-Единый репозиторий Windows-версии CosmosAssistant и её интеграционных компонентов.
+CosmosAssistant is a desktop AI assistant for Windows. It connects a cloud GigaChat model to a local Windows Bridge, Edge browser automation, document tools and a Mastra orchestration API.
 
-## Состав проекта
+The Android assistant with on-device local models is a separate project and is not part of this repository.
 
-- `windows-bridge/` — локальный Windows Bridge, HTTP API, веб-интерфейс и инструменты для ПК/Edge/Office.
-- `cosmos-mastra-bridge-integration/` — Mastra HTTP API и отдельный CLI для диагностики.
-- `gpt2giga-proxy/` — конфигурация и закреплённая версия внешнего Python-пакета GigaChat Proxy.
-- `cosmos-mastra-slice/` — preflight-проверки среды и цепочки поставки npm-пакетов.
-- `docs/` — архитектура, интерфейсные требования, план подключения, критерии приёмки и [матрица возможностей GigaChat v2](docs/GIGACHAT_V2_CAPABILITIES.md).
-- Android-каркас находится в `app/`; он сохранён в том же репозитории. Текущая интеграционная работа ориентирована на Windows.
+## Components
 
-## Архитектура
+- `windows-bridge/` — local HTTP API, web UI, Windows/Edge/Office tools (`127.0.0.1:47821`).
+- `gpt2giga-proxy/` — GigaChat API adapter (`127.0.0.1:8090`).
+- `cosmos-mastra-bridge-integration/` — Mastra HTTP API, planning and tool orchestration (`127.0.0.1:8091`).
+- `cosmos-mastra-slice/` — environment and npm supply-chain preflight checks.
+- `docs/` — architecture, acceptance criteria, UI roadmap and GigaChat capability notes.
 
-1. Windows Bridge: `127.0.0.1:47821` — локальные инструменты, браузер и UI.
-2. GigaChat Proxy: `127.0.0.1:8090` — локальный адаптер `gpt2giga==0.3.3a1`: `/v1` остаётся основным совместимым каналом, а `/v2` используется для нативных операций GigaChat.
-3. Mastra HTTP API: `127.0.0.1:8091` — диалог, планирование, вызов инструментов и approval.
-4. Веб-интерфейс отправляет сообщения в Mastra. Mastra обращается к Proxy для генерации и к Bridge для локальных инструментов.
+## Architecture
 
-Поиск документов/папок, открытие локальных файлов и GitHub Monitor пока остаются прямыми вызовами Bridge; полный перевод этих функций на единый Mastra маршрут ещё не выполнен.
+1. The web UI sends a user turn to Mastra.
+2. Mastra routes model requests through GigaChat Proxy.
+3. Mastra invokes local capabilities through the authenticated Windows Bridge.
+4. Bridge owns the authoritative confirmation boundary for consequential browser actions.
 
-Подробности: [Архитектура](docs/COSMOS_FULL_STACK_ARCHITECTURE.md), [UI и подключение](docs/COSMOS_UI_AND_CONNECTION_ROADMAP.md), [критерии приёмки](docs/COSMOS_ACCEPTANCE_TESTS.md).
+Some local document discovery/opening and GitHub Monitor operations still use direct Bridge routes; they have not all been migrated through Mastra. See `docs/COSMOS_FULL_STACK_ARCHITECTURE.md` for current boundaries.
 
-## Подготовка
+## Requirements
 
-Проверить Node.js/npm/Python и цепочку поставки:
+- Windows 10/11 x64.
+- Node.js 22.12+ (Node.js 24 recommended).
+- Python 3 and Python Launcher for the GigaChat Proxy and Office dependencies.
+- Microsoft Edge.
+- Valid GigaChat credentials.
+- Network access to npm/PyPI during dependency setup.
+
+## Setup
+
+1. Copy `gpt2giga-proxy/.env.example` to `gpt2giga-proxy/.env`.
+2. Copy `cosmos-mastra-bridge-integration/.env.example` to `cosmos-mastra-bridge-integration/.env`.
+3. Enter credentials locally. Never paste secrets into chat or commit them.
+4. Run the supply-chain preflight and dependency setup below.
 
 ```powershell
 Set-Location .\cosmos-mastra-slice
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-environment.ps1
 npm run supply-chain:preflight
-```
-
-После проверки registry metadata подготовить lock-файл, проверить закреплённые версии и установить зависимости Mastra. Все команды установки выполняются в каталоге интеграции:
-
-```powershell
 Set-Location ..\cosmos-mastra-bridge-integration
 npm install --package-lock-only --ignore-scripts
 Set-Location ..\cosmos-mastra-slice
@@ -46,64 +52,50 @@ npm audit
 npm run check
 ```
 
-Продолжать запуск стека следует только при успешной проверке подписей и отсутствии известных уязвимостей в `npm audit`. Не использовать `npm audit fix --force`: версии зависимостей меняются только согласованным обновлением manifest и lock-файла.
+Continue only if signature verification and `npm audit` succeed. Do not use `npm audit fix --force`; dependency updates must be reviewed and pinned deliberately.
 
-## Быстрый запуск Windows
+## Start and stop
 
-После настройки локальных секретов и зависимостей запусти из корня репозитория START-COSMOS.cmd двойным щелчком или командой:
+From the repository root, run `START-COSMOS.cmd` or:
 
 ```powershell
 .\scripts\start-cosmos.ps1
 ```
 
-При первом запуске скрипт автоматически создаёт `.venv-gpt2giga` (через Python Launcher `py -3`, либо `python` из PATH), проверяет и при необходимости обновляет закреплённый `gpt2giga==0.3.3a1`, затем `python-docx` и `openpyxl`. Для этого требуется установленный Python 3 и доступ к PyPI. При последующих запусках зависимости повторно не устанавливаются, если они уже доступны. Скрипт проверяет Node.js, локальные .env и совпадение ключей Proxy/Mastra, затем запускает отсутствующие Bridge, GigaChat Proxy и Mastra, проверяет их локальные endpoints и открывает UI. Секреты не перезаписываются. Если порт уже занят, второй экземпляр не запускается.
+The launcher prepares the pinned GigaChat Proxy virtual environment if needed, validates local configuration and shared API keys, starts only missing services, checks local endpoints and opens the UI at `http://127.0.0.1:47821`.
 
-Для остановки только процессов, запущенных этим скриптом, используй STOP-COSMOS.cmd или .\scripts\stop-cosmos.ps1. Ранее работавшие процессы не останавливаются.
-
-Логи: cosmos-mastra-bridge-integration/workspace/launcher-logs/ (исключены из Git).
-
-## Ручной запуск
-
-Для отдельной диагностики запускай компоненты в отдельных окнах PowerShell.
+Stop only this stack with `STOP-COSMOS.cmd` or:
 
 ```powershell
-# 1. Windows Bridge + веб-интерфейс
-cd windows-bridge
-node --use-system-ca server.js
-
-# 2. GigaChat Proxy
-cd ..\gpt2giga-proxy
-..\.venv-gpt2giga\Scripts\gpt2giga.exe
-
-# 3. Mastra HTTP API
-cd ..\cosmos-mastra-bridge-integration
-npm run start
+.\scripts\stop-cosmos.ps1
 ```
 
-Для отдельной консольной диагностики вместо третьего шага можно запустить `npm run cli` (не одновременно с HTTP API, если требуется эксклюзивная работа агента).
+The stop script is designed to stop only processes owned by this launcher. Existing unrelated processes are left alone.
 
-Перед запуском локально скопировать:
-- `gpt2giga-proxy/.env.example` → `gpt2giga-proxy/.env`
-- `cosmos-mastra-bridge-integration/.env.example` → `cosmos-mastra-bridge-integration/.env`
+## Diagnostics
 
-В локальном `.env` Mastra указать API key, который принимает GigaChat Proxy. Не отправлять секреты в чат/GitHub. Установку зависимостей Mastra выполнять только после прохождения preflight.
+Run the integrated Windows check after starting the stack:
 
-Открыть UI: http://127.0.0.1:47821
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-cosmos-stack.ps1
+```
 
-## Безопасность
+`-SkipEdge` is a partial check only; it must not be reported as a full pass. The diagnostic script does not perform real GigaChat file uploads.
 
-- Не добавлять API keys, GigaChat credentials, Bridge bearer token, browser profile, cookies, локальные базы и резервные копии в Git.
-- Использовать только loopback binding для локальных сервисов.
-- Записи/отправки/публикации и другие значимые действия должны требовать явного подтверждения.
-- Не выполнять автоматический повтор неизвестных операций записи.
-- Секреты из ранее переданных токенов необходимо ротировать.
+## CI coverage and release status
 
-## Актуальное состояние интеграции
+GitHub Actions checks Bridge JavaScript, UI inline scripts, PowerShell syntax, regression contracts, the Bridge confirmation boundary, and Mastra runtime/attachment behavior against local test doubles.
 
-- Текущая интеграционная ветка: `fix/mastra-version-sync-2026-12-17`.
-- Консолидированный PR #33 объединён 18.12.2026; PR #30 закрыт как заменённый PR #33.
-- Зафиксированные версии: Windows Bridge `0.7.13`, Mastra HTTP API `0.1.5`, GigaChat Proxy `gpt2giga==0.3.3a1`.
-- GitHub Actions для PR #33: 2/2 jobs passed (Bridge/UI/PowerShell regression checks и Mastra runtime smoke с локальными test doubles).
-- Диагностический сценарий Windows: `scripts/test-cosmos-stack.ps1`.
-- **Windows E2E ещё не подтверждён**: Edge Default/CDP, личные credentials GigaChat, реальные загрузки файлов и жизненный цикл процессов необходимо проверить на целевом ПК.
-- Это интеграционная сборка для проверки, а не заявление о production-ready релизе. Android-каркас и его llama.kt submodule остаются отдельным компонентом репозитория.
+These checks do not prove the real GigaChat account, Edge Default/CDP, Windows process lifecycle or real DOCX/XLSX operations on a user's machine. Those require the full Windows E2E test. Until that is completed, this is an integration candidate, not a production-ready release.
+
+Current component versions: Windows Bridge `0.7.13`, Mastra HTTP API `0.1.5`, GigaChat Proxy `gpt2giga==0.3.3a1` (pre-release package).
+
+## Security
+
+- Bind local services to loopback only.
+- Keep API keys, GigaChat credentials, Bridge bearer tokens, browser profiles, cookies, databases and backups out of Git.
+- Consequential browser actions require explicit Bridge-owned confirmation.
+- Do not automatically retry unknown write operations.
+- Rotate any secrets that may have been exposed previously.
+
+Russian documentation: [README_RU.md](README_RU.md).
