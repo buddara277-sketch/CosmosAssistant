@@ -207,3 +207,13 @@ test("browser ref safe-label allowlist permits navigation and read-only actions 
   assert.match(bridge,/const safeReadOnly=!riskyLabel&&!riskyHref&&\(safeLabel\|\|navigationLink/);
   assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
 });
+
+test("Bridge connection status is isolated from Mastra and optional panel failures",()=>{
+  const connect=html.slice(html.indexOf("async function connectBridge()"),html.indexOf('$("connect").onclick=connectBridge'));
+  assert.match(connect,/Bridge недоступен:/);
+  assert.match(connect,/Bridge online · Mastra: ошибка подключения/);
+  assert.match(connect,/await refreshJournal\(\)/);
+  assert.doesNotMatch(connect,/Ошибка DOM \/ Bridge/);
+  assert.match(connect,/try\{await loadRoots\(\)\}catch/);
+  assert.match(connect,/try\{await refreshGitHubMonitor\(\)\}catch/);
+});
