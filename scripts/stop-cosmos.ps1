@@ -7,15 +7,15 @@ catch { Write-Error "Launcher process list is unreadable; preserving it. $($_.Ex
 $remaining = [System.Collections.Generic.List[object]]::new()
 foreach ($serviceName in @('mastra', 'proxy', 'bridge')) {
   foreach ($item in @($items | Where-Object { $_.name -eq $serviceName })) {
-    $processId = 0
-    if (-not [int]::TryParse([string]$item.pid, [ref]$processId) -or $processId -le 0) {
+    $targetPid = 0
+    if (-not [int]::TryParse([string]$item.pid, [ref]$targetPid) -or $targetPid -le 0) {
       Write-Host "$($serviceName): invalid PID record; retained" -ForegroundColor Yellow
       $remaining.Add($item); continue
     }
-    $proc = Get-Process -Id $processId -ErrorAction SilentlyContinue
+    $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
     if (-not $proc) { Write-Host "$($serviceName): already stopped"; continue }
     try {
-      $processInfo = Get-CimInstance -Query "SELECT ProcessId, Name, CommandLine FROM Win32_Process WHERE ProcessId = $processId" -ErrorAction Stop
+      $processInfo = Get-CimInstance -Query "SELECT ProcessId, Name, CommandLine FROM Win32_Process WHERE ProcessId = $targetPid" -ErrorAction Stop
       $cmd = [string]$processInfo.CommandLine
       $processName = [string]$processInfo.Name
       $expected = switch ($serviceName) {
@@ -25,19 +25,19 @@ foreach ($serviceName in @('mastra', 'proxy', 'bridge')) {
         default { $false }
       }
       if (-not $expected -or [string]::IsNullOrWhiteSpace($cmd)) {
-        Write-Host "$($serviceName): PID $processId ownership not confirmed; untouched and retained" -ForegroundColor Yellow
+        Write-Host "$($serviceName): PID $targetPid ownership not confirmed; untouched and retained" -ForegroundColor Yellow
         $remaining.Add($item); continue
       }
-      Stop-Process -Id $processId -Force -ErrorAction Stop
+      Stop-Process -Id $targetPid -Force -ErrorAction Stop
       $stopped = $false
       for ($attempt = 0; $attempt -lt 20; $attempt++) {
-        if (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { $stopped = $true; break }
+        if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { $stopped = $true; break }
         Start-Sleep -Milliseconds 250
       }
-      if ($stopped) { Write-Host "$($serviceName): stopped (PID $processId)" }
-      else { Write-Host "$($serviceName): PID $processId did not exit; record retained" -ForegroundColor Yellow; $remaining.Add($item) }
+      if ($stopped) { Write-Host "$($serviceName): stopped (PID $targetPid)" }
+      else { Write-Host "$($serviceName): PID $targetPid did not exit; record retained" -ForegroundColor Yellow; $remaining.Add($item) }
     } catch {
-      Write-Host "$($serviceName): could not verify or stop PID $processId; record retained. $($_.Exception.Message)" -ForegroundColor Yellow
+      Write-Host "$($serviceName): could not verify or stop PID $targetPid; record retained. $($_.Exception.Message)" -ForegroundColor Yellow
       $remaining.Add($item)
     }
   }
