@@ -106,42 +106,28 @@ if (-not $proxyKey -or $proxyKey -match 'replace-with|your-|placeholder') {
     }
 }
 
-# Edge: exercise the same allow-listed Bridge tools used by the agent.
+# Edge: verify the ordinary Windows URL handoff. This must not depend on CDP.
 if ($SkipEdge) {
-    Add-SkipResult 'Edge Default / CDP' 'Пропущено по параметру -SkipEdge.'
+    Add-SkipResult 'Edge Default URL launch' 'Пропущено по параметру -SkipEdge.'
 } elseif (-not $bridgeToken) {
-    Add-Result 'Edge Default / CDP' $false 'Нельзя выполнить проверку без токена Bridge.'
+    Add-Result 'Edge Default URL launch' $false 'Нельзя выполнить проверку без токена Bridge.'
 } else {
     try {
         $headers = @{ Authorization = "Bearer $bridgeToken" }
         $opened = Invoke-JsonPost "$BridgeBase/api/agent/tools/execute" $headers @{
             name = 'open_website'
             args = @{ url = $EdgeTestUrl }
-        } 110
+        } 30
         $openResult = $opened.result
-        if (-not $openResult -or $openResult.success -ne $true) {
+        if (-not $openResult -or $openResult.success -ne $true -or $openResult.usesRemoteDebugging -ne $false) {
             $detail = if ($openResult.message) { $openResult.message } elseif ($openResult.error) { $openResult.error } else { ($openResult | ConvertTo-Json -Compress -Depth 5) }
-            throw "Bridge не подтвердил открытие страницы: $detail"
+            throw "Bridge не подтвердил обычную передачу URL в Edge без CDP: $detail"
         }
-
-        $read = Invoke-JsonPost "$BridgeBase/api/agent/tools/execute" $headers @{
-            name = 'read_browser_page'
-            args = @{ site = 'current' }
-        } 35
-        $page = $read.result
-        if (-not $page -or -not $page.title -or -not $page.url -or -not $page.text) {
-            throw 'Edge подключён, но чтение активной страницы вернуло неполные данные.'
-        }
-        if ($page.url -notmatch '^https://example\.com/?(?:$|[#?])' -and $EdgeTestUrl -eq 'https://example.com') {
-            throw "Edge открыл неожиданный адрес: $($page.url)"
-        }
-        $pageTitle = ([string]$page.title -replace '[\r\n]+', ' ').Trim()
-        Add-Result 'Edge Default / CDP' $true "Страница открыта и прочитана: '$pageTitle' ($($page.url))."
+        Add-Result 'Edge Default URL launch' $true "URL передан Edge через Windows: $($openResult.url). CDP/Remote debugging не использовались."
     } catch {
-        Add-Result 'Edge Default / CDP' $false $_.Exception.Message
+        Add-Result 'Edge Default URL launch' $false $_.Exception.Message
     }
 }
-
 Write-Host ''
 $Results | Format-Table -AutoSize -Wrap
 Write-Host ''
@@ -150,8 +136,8 @@ if ($Failed) {
     exit 1
 }
 if ($SkipEdge) {
-    Write-Host 'ИТОГ: ПРОВЕРКИ СЕРВИСОВ ПРОЙДЕНЫ; EDGE ПРОПУЩЕН.' -ForegroundColor Yellow
-    Write-Host 'Для полной проверки повтори запуск без -SkipEdge.'
+    Write-Host 'ИТОГ: ПРОВЕРКИ СЕРВИСОВ ПРОЙДЕНЫ; ПЕРЕДАЧА URL В EDGE ПРОПУЩЕН.' -ForegroundColor Yellow
+    Write-Host 'Для проверки передачи URL в Edge повтори запуск без -SkipEdge.'
 } else {
     Write-Host 'ИТОГ: ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ.' -ForegroundColor Green
 }
