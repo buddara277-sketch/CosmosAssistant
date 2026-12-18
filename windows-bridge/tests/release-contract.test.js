@@ -107,31 +107,31 @@ test("Mastra API version and package version stay aligned",()=>{
 
 
 test("Edge navigation uses CDP Page.navigate and recovers replaced targets before timeout",()=>{
-  assert.match(bridge,/edgeCommand\\(target, \"Page\\.navigate\", \\{ url: (?:targetUrl|parsed\\.href) \\}\\)/);
-  assert.doesNotMatch(bridge,/location\\.assign\\(/);
+  assert.match(bridge,/edgeCommand\(target, \"Page\.navigate\", \{ url: (?:targetUrl|parsed\.href) \}\)/);
+  assert.doesNotMatch(bridge,/location\.assign\(/);
   assert.match(bridge,/let selectedId = targetId/);
-  assert.match(bridge,/targets\\.find\\(item => belongsToExpectedSite\\(item\\.url\\)\\)/);
-  assert.match(bridge,/const targets = await edgeTargets\\(\\);[\\s\\S]{0,500}A final observation/);
-  assert.match(bridge,/browserSnapshots\\.clear\\(\\)/);
+  assert.match(bridge,/targets\.find\(item => belongsToExpectedSite\(item\.url\)\)/);
+  assert.match(bridge,/const targets = await edgeTargets\(\);[\s\S]{0,500}A final observation/);
+  assert.match(bridge,/browserSnapshots\.clear\(\)/);
 });
 test("Enter search intent is verified against the active DOM field; form submission remains gated",()=>{
-  assert.match(bridge,/async function pressBrowserKey\\(site,key,confirmed,purpose\\)/);
-  assert.match(bridge,/el\\.matches\\('input\\[type=search\\],\\[role=searchbox\\]'\\)/);
-  assert.match(bridge,/if\\(intent===\"search\"&&!state\\.search\\)throw requireConfirmationError/);
-  assert.match(bridge,/if\\(intent===\"submit\"\\)throw requireConfirmationError/);
-  assert.match(bridge,/pressBrowserKey\\(args\\.site,args\\.key,context\\.confirmed === true,args\\.purpose\\)/);
-  assert.match(bridge,/purpose: \\{ type: \"string\", enum: \\[\"search\", \"submit\", \"other\"\\] \\}/);
+  assert.match(bridge,/async function pressBrowserKey\(site,key,confirmed,purpose\)/);
+  assert.match(bridge,/el\.matches\('input\[type=search\],\[role=searchbox\]'\)/);
+  assert.match(bridge,/if\(intent===\"search\"&&!state\.search\)throw requireConfirmationError/);
+  assert.match(bridge,/if\(intent===\"submit\"\)throw requireConfirmationError/);
+  assert.match(bridge,/pressBrowserKey\(args\.site,args\.key,context\.confirmed === true,args\.purpose\)/);
+  assert.match(bridge,/purpose: \{ type: \"string\", enum: \[\"search\", \"submit\", \"other\"\] \}/);
 });
 test("browser refs are bound to the exact tab URL and expire after two minutes",()=>{
-  assert.match(bridge,/Date\\.now\\(\\)-snapshot\\.createdAt>120000/);
-  assert.match(bridge,/snap\\.targetId!==target\\.id\\|\\|snap\\.url!==target\\.url/);
+  assert.match(bridge,/Date\.now\(\)-snapshot\.createdAt>120000/);
+  assert.match(bridge,/snap\.targetId!==target\.id\|\|snap\.url!==target\.url/);
   assert.match(bridge,/STALE_REF: сигнатура элемента изменилась/);
-  assert.match(bridge,/browserSnapshots\\.delete\\(snapshotId\\)/);
+  assert.match(bridge,/browserSnapshots\.delete\(snapshotId\)/);
 });
 test("risky browser clicks remain Bridge-confirmed while public navigation stays guarded",()=>{
   assert.match(bridge,/const riskyLabel=/);
-  assert.match(bridge,/const navigationLink=el\\.tagName===\"A\"&&!!el\\.href/);
-  assert.match(bridge,/if\\(\\(submit\\|\\|!safeReadOnly\\)&&!approved\\)/);
-  assert.match(bridge,/assertPublicBrowserUrl\\(input\\)/);
-  assert.match(bridge,/registerPendingConfirmation\\(name, args, error\\.message\\)/);
+  assert.match(bridge,/const navigationLink=el\.tagName===\"A\"&&!!el\.href/);
+  assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
+  assert.match(bridge,/assertPublicBrowserUrl\(input\)/);
+  assert.match(bridge,/registerPendingConfirmation\(name, args, error\.message\)/);
 });
