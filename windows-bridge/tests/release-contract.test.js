@@ -51,9 +51,11 @@ test("Bridge exposes only stored confirmation-ID execution, never model-supplied
   assert.match(bridge,/\/api\/agent\/confirmations\/cancel/);
   assert.match(bridge,/confirmationFingerprint\(item\.name, item\.args\)/);
 });
-test("Enter in forms is gated by any visible action control, not button wording",()=>{
+test("Enter is blocked for submit-capable fields unless explicitly confirmed",()=>{
   assert.match(bridge,/if\(value==="Enter"&&confirmed!==true\)/);
-  assert.match(bridge,/form\.querySelectorAll\('button,input\[type=button\],input\[type=submit\],\[role=button\]'\)/);
+  assert.match(bridge,/const state=await edgeEvaluate\(target,/);
+  assert.match(bridge,/if\(intent==="search"&&!state\.search\)throw requireConfirmationError/);
+  assert.match(bridge,/if\(intent==="submit"\)throw requireConfirmationError/);
   assert.match(bridge,/throw requireConfirmationError\("Enter заблокирован/);
 });
 test("browser clicks fail closed except explicit read-only allowlist",()=>{
