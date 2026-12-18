@@ -39,3 +39,19 @@ test("native GigaChat v2 capabilities are registered separately from Bridge tool
   assert.match(mastra, /V2_URL\+"\/chat\/completions"/);
   assert.match(mastra, /V2_URL\+"\/images\/generations"/);
 });
+
+
+test("ordinary Edge URL opening does not require CDP or Remote Debugging", () => {
+  const start = bridge.indexOf("async function openBrowserSite(input) {");
+  const end = bridge.indexOf("\n\nasync function readEdgeDevToolsPort()", start);
+  assert.ok(start >= 0 && end > start, "openBrowserSite must be present");
+  const opener = bridge.slice(start, end);
+  assert.match(opener, /launchDetached\(edge, \[targetUrl\]\)/);
+  assert.match(opener, /usesRemoteDebugging: false/);
+  assert.doesNotMatch(opener, /edgeTargets\(|DevToolsActivePort/i);
+  const catalog = bridge.slice(bridge.indexOf("const LOCAL_FUNCTIONS = ["), bridge.indexOf("\n];", bridge.indexOf("const LOCAL_FUNCTIONS = [")));
+  const openTool = catalog.match(/\{ name: "open_website", description: "([^"]+)"/);
+  assert.ok(openTool, "open_website must remain registered");
+  assert.match(openTool[1], /не требует CDP, Remote debugging, edge:\/\/inspect/i);
+  assert.doesNotMatch(bridge, /debuggingSetupUrl:\s*"edge:\/\/inspect"/);
+});

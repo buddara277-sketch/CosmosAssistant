@@ -86,7 +86,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-cosmos-stack.ps1
 
 GitHub Actions checks Bridge JavaScript, UI inline scripts, PowerShell syntax, regression contracts, the Bridge confirmation boundary, and Mastra runtime/attachment behavior against local test doubles.
 
-These checks do not prove the real GigaChat account, Edge Default/CDP, Windows process lifecycle or real DOCX/XLSX operations on a user's machine. Those require the full Windows E2E test. Until that is completed, this is an integration candidate, not a production-ready release.
+These checks do not prove the real GigaChat account, Windows process lifecycle or real DOCX/XLSX operations on a user's machine. The Edge URL-launch check uses the ordinary Windows handoff to the existing Edge Default profile and does not require CDP or Remote Debugging. Interactive DOM automation remains optional and works only when a CDP endpoint is already available. Until that is completed, this is an integration candidate, not a production-ready release.
 
 Current component versions: Windows Bridge `0.7.13`, Mastra HTTP API `0.1.5`, GigaChat Proxy `gpt2giga==0.3.3a1` (pre-release package).
 
