@@ -85,3 +85,18 @@ test("browser tool descriptions distinguish HTTP reading from CDP-only interacti
   assert.ok(clickTool && /CDP/.test(clickTool[1]));
   assert.match(bridge, /async function waitBrowserPage\(site,seconds\)[\s\S]*?return await readActiveBrowserPage/);
 });
+
+test("Edge page reader attempts Windows UI Automation on the already-open tab before HTTP", () => {
+  assert.match(bridge, /function readEdgePageViaUIA\\(expectedUrl\\)/);
+  assert.match(bridge, /UIAutomationClient/);
+  assert.match(bridge, /addressEditBox/);
+  assert.match(bridge, /spawnSync\\("powershell\\.exe"/);
+  const start = bridge.indexOf("async function readActiveBrowserPage(site) {");
+  const end = bridge.indexOf("\\nasync function scrollBrowserPage", start);
+  const reader = bridge.slice(start, end);
+  assert.ok(reader.indexOf("readEdgePageViaUIA(fallbackUrl)") < reader.indexOf("fetchWebPage(fallbackUrl)"),
+    "UIA must read the live Edge tab before attempting an independent HTTP request");
+  assert.match(reader, /mode:"uia"/);
+  assert.match(reader, /mode:"http"/);
+  assert.match(bridge, /UIA читает доступное содержимое окна Edge без Remote debugging/);
+});
