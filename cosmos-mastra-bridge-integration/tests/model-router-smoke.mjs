@@ -133,6 +133,7 @@ try {
   for (const tool of ["search_pc_files", "read_pc_document", "search_internet", "fetch_web_page", "open_website", "read_browser_page", "get_browser_snapshot", "create_spreadsheet"]) {
     assert.ok(agentRequestText.includes(tool), "Agent model request must receive the Bridge tool: " + tool);
   }
+  for (let attempt = 0; attempt < 40 && fileDeleteCount < 1; attempt++) await delay(25);
   assert.equal(fileDeleteCount, 1, "Uploaded GigaChat files must be deleted after processing");
 
   holdFileUpload = true;
@@ -161,6 +162,7 @@ try {
   const concurrentFirstBody = await concurrentFirstResponse.json();
   assert.equal(concurrentFirstResponse.status, 200, JSON.stringify(concurrentFirstBody));
   assert.equal(concurrentFirstBody.status, "complete", JSON.stringify(concurrentFirstBody));
+  for (let attempt = 0; attempt < 40 && fileDeleteCount < 2; attempt++) await delay(25);
   assert.equal(fileDeleteCount, 2, "Concurrent attachment upload must also be cleaned up");
   holdFileUpload = false;
   fileUploadStartedResolve = null;
