@@ -20,13 +20,18 @@ function Add-Result([string]$Name, [bool]$Ok, [string]$Details) {
 function Read-EnvValue([string]$File, [string]$Name) {
     if (-not (Test-Path -LiteralPath $File)) { return $null }
     $pattern = '^\s*' + [regex]::Escape($Name) + '\s*=\s*(.*)$'
-    $line = Get-Content -LiteralPath $File | Where-Object { $_ -match $pattern } | Select-Object -Last 1
-    if (-not $line -or $line -notmatch $pattern) { return $null }
-    $value = $Matches[1].Trim()
+    $line = Get-Content -LiteralPath $File | Where-Object { [regex]::IsMatch([string]$_, $pattern) } | Select-Object -Last 1
+    if ($null -eq $line) { return $null }
+    $match = [regex]::Match([string]$line, $pattern)
+    if (-not $match.Success) { return $null }
+    $value = $match.Groups[1].Value.Trim()
     if ($value.Length -ge 2 -and (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'")))) {
         $value = $value.Substring(1, $value.Length - 2)
     }
     return $value
+}
+function Add-SkipResult([string]$Name, [string]$Details) {
+    $script:Results.Add([pscustomobject]@{ Check = $Name; Status = 'SKIP'; Details = $Details })
 }
 
 function Invoke-JsonGet([string]$Uri, [hashtable]$Headers = @{}, [int]$TimeoutSec = 10) {
@@ -103,7 +108,7 @@ if (-not $proxyKey -or $proxyKey -match 'replace-with|your-|placeholder') {
 
 # Edge: exercise the same allow-listed Bridge tools used by the agent.
 if ($SkipEdge) {
-    Add-Result 'Edge Default / CDP' $true 'Пропущено по параметру -SkipEdge.'
+    Add-SkipResult 'Edge Default / CDP' 'Пропущено по параметру -SkipEdge.'
 } elseif (-not $bridgeToken) {
     Add-Result 'Edge Default / CDP' $false 'Нельзя выполнить проверку без токена Bridge.'
 } else {
@@ -144,8 +149,10 @@ if ($Failed) {
     Write-Host 'ИТОГ: ОБНАРУЖЕНЫ ПРОБЛЕМЫ. Скопируй таблицу выше целиком.' -ForegroundColor Red
     exit 1
 }
-Write-Host 'ИТОГ: ВСЕ ВЫБРАННЫЕ ПРОВЕРКИ ПРОЙДЕНЫ.' -ForegroundColor Green
 if ($SkipEdge) {
-    Write-Host 'Edge не проверялся: повтори запуск без -SkipEdge для полного теста.' -ForegroundColor Yellow
+    Write-Host 'ИТОГ: ПРОВЕРКИ СЕРВИСОВ ПРОЙДЕНЫ; EDGE ПРОПУЩЕН.' -ForegroundColor Yellow
+    Write-Host 'Для полной проверки повтори запуск без -SkipEdge.'
+} else {
+    Write-Host 'ИТОГ: ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ.' -ForegroundColor Green
 }
 exit 0

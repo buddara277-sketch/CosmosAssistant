@@ -60,9 +60,21 @@ test("Enter is blocked for submit-capable fields unless explicitly confirmed",()
   assert.match(bridge,/throw requireConfirmationError\("Enter заблокирован/);
 });
 test("browser clicks fail closed except explicit read-only allowlist",()=>{
-  assert.match(bridge,/const safeReadOnly=!riskyLabel&&\(safeLabel\|\|navigationLink\|\|el\.getAttribute\("role"\)==="tab"\|\|el\.hasAttribute\("aria-expanded"\)\)/);
+  assert.match(bridge,/const safeReadOnly=!riskyLabel&&!riskyHref&&\(safeLabel\|\|navigationLink\|\|el\.getAttribute\("role"\)==="tab"\|\|el\.hasAttribute\("aria-expanded"\)\)/);
+  assert.match(bridge,/const safeReadOnly=safeAnchor&&!riskyLabel&&!riskyHref&&\(safeLabel\|\|navigationLink\|\|el\.getAttribute\("role"\)==="tab"\|\|el\.hasAttribute\("aria-expanded"\)\)/);
   assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
   assert.match(bridge,/registerPendingConfirmation\(name, args, error\.message\)/);
+});
+test("ref clicks validate anchor URLs before treating navigation as read-only",()=>{
+  assert.match(bridge,/const inspectLink=function\(selector,signature\)/);
+  assert.match(bridge,/const safeHref=inspected\.href\?await assertPublicBrowserUrl\(inspected\.href\):null/);
+  assert.match(bridge,/if\(el\.tagName==="A"&&\(!expectedHref\|\|el\.href!==expectedHref\)\)/);
+  assert.match(bridge,/const safeAnchor=el\.tagName!=="A"\|\|\(!el\.closest\("form"\)&&!!expectedHref\)/);
+});
+test("browser typing excludes password and non-text input controls",()=>{
+  assert.match(bridge,/const allowedInputTypes=\["text","search","email","url","tel","number","date","time","month","week"\]/);
+  assert.match(bridge,/if\(!editable\)return \{ok:false,error:"Этот тип элемента не разрешён для ввода текста\."/);
+  assert.match(bridge,/not\(\[type='password'\]\).*not\(\[type='submit'\]\).*not\(\[type='button'\]\)/);
 });
 test("site controls require confirmation unless their label is explicitly read-only",()=>{
   assert.match(bridge,/async function setBrowserControl\(site,field,value,confirmed\)/);
@@ -134,7 +146,7 @@ test("browser refs are bound to the exact tab URL and expire after two minutes",
 });
 test("risky browser clicks remain Bridge-confirmed while public navigation stays guarded",()=>{
   assert.match(bridge,/const riskyLabel=/);
-  assert.match(bridge,/const navigationLink=el\.tagName===\"A\"&&!!el\.href/);
+  assert.match(bridge,/const navigationLink=el\.tagName===\"A\"&&!!expectedHref/);
   assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
   assert.match(bridge,/assertPublicBrowserUrl\(input\)/);
   assert.match(bridge,/registerPendingConfirmation\(name, args, error\.message\)/);
@@ -192,6 +204,6 @@ test("Mastra reserves the active task before reading history or uploading attach
 
 test("browser ref safe-label allowlist permits navigation and read-only actions only",()=>{
   assert.match(bridge,/const safeLabel=\/\^\(назад\|далее\|впер\[её\]д[\s\S]{0,600}открыть\|перейти\|просмотреть\|читать\|open\|go\|view/);
-  assert.match(bridge,/const safeReadOnly=!riskyLabel&&\(safeLabel\|\|navigationLink/);
+  assert.match(bridge,/const safeReadOnly=!riskyLabel&&!riskyHref&&\(safeLabel\|\|navigationLink/);
   assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
 });
