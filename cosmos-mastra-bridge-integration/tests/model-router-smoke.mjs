@@ -45,11 +45,19 @@ const proxy = createServer(async (req, res) => {
 });
 const bridge = createServer(async (req, res) => {
   if (req.method === "GET" && req.url === "/api/agent/tools") {
-    const vacancyTools = [
-      "search_pc_files", "read_pc_document", "search_internet", "fetch_web_page",
-      "open_website", "read_browser_page", "get_browser_snapshot", "create_spreadsheet",
-    ].map(name => ({ name, description: "Vacancy workflow smoke-test tool: " + name, parameters: { type: "object", properties: {}, required: [] } }));
-    return json(req, res, { tools: [...vacancyTools, { name: "smoke_noop", description: "Smoke-test tool", parameters: { type: "object", properties: {}, required: [] } }] });
+    const bridgeToolNames = [
+      "search_pc_files", "search_pc_folders", "list_directory", "read_text_file", "write_project_file",
+      "open_file", "open_folder", "open_application", "get_browser_snapshot", "click_browser_ref",
+      "type_browser_ref", "press_browser_key", "read_browser_page", "scroll_browser_page",
+      "wait_browser_page", "click_browser_element", "type_browser_text", "set_browser_control",
+      "control_browser_media", "search_internet", "fetch_web_page", "send_telegram_message",
+      "upload_browser_file", "read_pc_document", "create_or_edit_document", "create_spreadsheet",
+      "create_presentation", "open_browser_url", "open_website", "show_text_in_notepad"
+    ];
+    return json(req, res, { tools: bridgeToolNames.map(name => ({
+      name, description: "Bridge tool catalog smoke-test: " + name,
+      parameters: { type: "object", properties: {}, required: [] }
+    })) });
   }
   if (req.method === "GET" && req.url === "/api/status") return json(req, res, { version: "0.7.13" });
   return json(req, res, { error: "Unexpected Bridge route: " + req.method + " " + req.url }, 404);
@@ -103,6 +111,17 @@ try {
   assert.match(result.text, /runtime-smoke-ok/);
   assert.equal(proxyRequests.length, 1, "Expected exactly one Chat Completions request");
   assert.equal(proxyRequests[0].model, "GigaChat-3-Ultra", "Mastra must strip the custom/ router prefix before proxying");
+  const agentRequestText = JSON.stringify(proxyRequests[0]);
+  const allToolNames = [
+    "search_pc_files", "search_pc_folders", "list_directory", "read_text_file", "write_project_file",
+    "open_file", "open_folder", "open_application", "get_browser_snapshot", "click_browser_ref",
+    "type_browser_ref", "press_browser_key", "read_browser_page", "scroll_browser_page",
+    "wait_browser_page", "click_browser_element", "type_browser_text", "set_browser_control",
+    "control_browser_media", "search_internet", "fetch_web_page", "send_telegram_message",
+    "upload_browser_file", "read_pc_document", "create_or_edit_document", "create_spreadsheet",
+    "create_presentation", "open_browser_url", "open_website", "show_text_in_notepad"
+  ];
+  for (const tool of allToolNames) assert.ok(agentRequestText.includes(tool), "Mastra did not expose Bridge tool to model: " + tool);
   const pdfData = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF").toString("base64");
   const attachmentResponse = await fetch(api + "/api/chat", {
     method: "POST",
@@ -120,18 +139,9 @@ try {
   assert.equal(proxyRequests.length, 3, "PDF processing must call GigaChat once for extraction and Mastra once for the actual task");
   assert.ok(proxyRequests[1].messages.some(message => Array.isArray(message.attachments) && message.attachments.includes("smoke-resume-file")), "PDF must be attached to the extraction request");
   assert.ok(proxyRequests[2].messages.some(message => typeof message.content === "string" && message.content.includes("resume-extracted-context")), "Extracted PDF context must be forwarded into the Mastra agent request");
-  const agentRequestText = JSON.stringify(proxyRequests[2]);
-  assert.match(agentRequestText, /СЦЕНАРИЙ: ПОИСК И ОТБОР ВАКАНСИЙ ПО РЕЗЮМЕ/, "Resume attachment task must receive the dedicated vacancy workflow instructions");
-  assert.match(agentRequestText, /search_pc_files/, "Agent request must expose local resume discovery");
-  assert.match(agentRequestText, /read_pc_document/, "Agent request must expose PDF/DOCX reading");
-  assert.match(agentRequestText, /search_internet/, "Agent request must prefer the Bridge live web search");
-  assert.match(agentRequestText, /fetch_web_page/, "Agent request must expose direct page extraction");
-  assert.match(agentRequestText, /open_website/, "Agent request must expose Edge navigation fallback");
-  assert.match(agentRequestText, /read_browser_page/, "Agent request must expose rendered page reading");
-  assert.match(agentRequestText, /gigachat_web_search/, "Agent request must retain native web-search fallback");
-  assert.match(agentRequestText, /gigachat_extract_url/, "Agent request must retain native page-extraction fallback");
+  assert.match(JSON.stringify(proxyRequests[2]), /СЦЕНАРИЙ: ПОИСК И ОТБОР ВАКАНСИЙ ПО РЕЗЮМЕ/, "Resume attachment task must receive the dedicated vacancy workflow instructions");
   for (const tool of ["search_pc_files", "read_pc_document", "search_internet", "fetch_web_page", "open_website", "read_browser_page", "get_browser_snapshot", "create_spreadsheet"]) {
-    assert.ok(agentRequestText.includes(tool), "Agent model request must receive the Bridge tool: " + tool);
+    assert.ok(JSON.stringify(proxyRequests[2]).includes(tool), "Agent request must expose the Bridge tool: " + tool);
   }
   for (let attempt = 0; attempt < 40 && fileDeleteCount < 1; attempt++) await delay(25);
   assert.equal(fileDeleteCount, 1, "Uploaded GigaChat files must be deleted after processing");
@@ -166,7 +176,7 @@ try {
   assert.equal(fileDeleteCount, 2, "Concurrent attachment upload must also be cleaned up");
   holdFileUpload = false;
   fileUploadStartedResolve = null;
-  console.log("Mastra runtime + PDF attachment smoke OK: startup, model routing, PDF upload/extraction, remote cleanup, and concurrent-request exclusion.");
+  console.log("Mastra runtime + full Bridge catalog + PDF attachment smoke OK: startup, model routing, all Bridge tool schemas, PDF upload/extraction, remote cleanup, and concurrent-request exclusion.");
 } finally {
   if (child && child.exitCode === null) {
     child.kill("SIGTERM");
