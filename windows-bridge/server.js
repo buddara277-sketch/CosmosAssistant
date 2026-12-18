@@ -1003,7 +1003,7 @@ async function readActiveBrowserPage(site) {
     if(!unavailable)throw error;
     let fallbackUrl=null;
     if(requestedSite==="current") fallbackUrl=lastOpenedBrowserUrl;
-    else if(/^https?:\\/\\//i.test(String(requestedSite))) fallbackUrl=String(requestedSite).trim();
+    else if(/^https?:\/\//i.test(String(requestedSite))) fallbackUrl=String(requestedSite).trim();
     else {
       const domains=siteDomains(requestedSite);
       if(domains&&domains.length)fallbackUrl="https://"+domains[0]+"/";
