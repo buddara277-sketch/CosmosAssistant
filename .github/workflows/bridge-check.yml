@@ -5,6 +5,8 @@ on:
     branches:
       - cosmos-pc-bridge
       - release/cosmosassistant-2026-12-15
+      - fix/mastra-version-sync-2026-12-17
+      - audit/**
     paths:
       - "windows-bridge/**"
       - "cosmos-mastra-bridge-integration/**"
