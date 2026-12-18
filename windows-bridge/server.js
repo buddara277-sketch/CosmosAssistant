@@ -975,10 +975,17 @@ function readEdgePageViaUIA(expectedUrl) {
   let expectedHost;
   try { expectedHost = new URL(expectedUrl).hostname.toLowerCase().replace(/^www\./, ""); } catch { return null; }
   const pages = Array.isArray(payload.pages) ? payload.pages : payload.pages ? [payload.pages] : [];
+  const hostAliases = [
+    new Set(["vk.com", "vk.ru", "m.vk.ru"]),
+    new Set(["hh.ru", "m.hh.ru"]),
+    new Set(["ozon.ru", "www.ozon.ru"])
+  ];
   const page = pages.find(item => {
     try {
-      const actualHost = new URL(item.url).hostname.toLowerCase().replace(/^www\./, "");
-      return actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
+      const actualHost = new URL(item.url).hostname.toLowerCase().replace(/^www\\./, "");
+      const sameHost = actualHost === expectedHost || actualHost.endsWith("." + expectedHost);
+      const knownAlias = hostAliases.some(group => group.has(actualHost) && group.has(expectedHost));
+      return sameHost || knownAlias;
     } catch { return false; }
   });
   if (!page || String(page.text || "").trim().length <= 30) return null;
