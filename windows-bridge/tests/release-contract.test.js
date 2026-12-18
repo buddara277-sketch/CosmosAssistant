@@ -60,7 +60,8 @@ test("Enter is blocked for submit-capable fields unless explicitly confirmed",()
   assert.match(bridge,/throw requireConfirmationError\("Enter заблокирован/);
 });
 test("browser clicks fail closed except explicit read-only allowlist",()=>{
-  assert.match(bridge,/const safeReadOnly=!riskyLabel&&\(safeLabel\|\|navigationLink\|\|el\.getAttribute\("role"\)==="tab"\|\|el\.hasAttribute\("aria-expanded"\)\)/);
+  assert.match(bridge,/const safeReadOnly=!riskyLabel&&!riskyHref&&\(safeLabel\|\|navigationLink\|\|el\.getAttribute\("role"\)==="tab"\|\|el\.hasAttribute\("aria-expanded"\)\)/);
+  assert.match(bridge,/const safeReadOnly=safeAnchor&&!riskyLabel&&!riskyHref&&\(safeLabel\|\|navigationLink\|\|el\.getAttribute\("role"\)==="tab"\|\|el\.hasAttribute\("aria-expanded"\)\)/);
   assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
   assert.match(bridge,/registerPendingConfirmation\(name, args, error\.message\)/);
 });
