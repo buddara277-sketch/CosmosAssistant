@@ -217,3 +217,18 @@ test("Bridge connection status is isolated from Mastra and optional panel failur
   assert.match(connect,/try\{await loadRoots\(\)\}catch/);
   assert.match(connect,/try\{await refreshGitHubMonitor\(\)\}catch/);
 });
+
+test("browser snapshot falls back to read-only UIA page text when CDP is unavailable",()=>{
+  const start=bridge.indexOf("async function getBrowserSnapshot(site)");
+  const end=bridge.indexOf("\\nfunction getSnapshotEntry",start);
+  assert.ok(start>=0&&end>start,"browser snapshot implementation must exist");
+  const snapshot=bridge.slice(start,end);
+  assert.match(snapshot,/EDGE_CDP_UNAVAILABLE/);
+  assert.match(snapshot,/readActiveBrowserPage\\(site\\|\\|fallbackUrl\\)/);
+  assert.match(snapshot,/pageText:String\\(page\\.text\\)/);
+  assert.match(snapshot,/interactive:false/);
+  assert.match(snapshot,/mode:page\\.mode/);
+  assert.match(bridge,/BROWSER_SNAPSHOT_READ_ONLY/);
+  assert.match(bridge,/readOnly:true/);
+  assert.match(bridge,/Не проси включать Remote debugging или edge:\/\/inspect/);
+});
