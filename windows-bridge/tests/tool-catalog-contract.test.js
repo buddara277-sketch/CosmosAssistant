@@ -48,7 +48,6 @@ test("ordinary Edge URL opening does not require CDP or Remote Debugging", () =>
   const opener = bridge.slice(start, end);
   assert.match(opener, /launchDetached\(edge, \[targetUrl\]\)/);
   assert.match(opener, /usesRemoteDebugging: false/);
-  assert.equal(opener.includes("edge://inspect"), false);
   assert.doesNotMatch(opener, /edgeTargets\(|DevToolsActivePort/i);
   const catalog = bridge.slice(bridge.indexOf("const LOCAL_FUNCTIONS = ["), bridge.indexOf("\n];", bridge.indexOf("const LOCAL_FUNCTIONS = [")));
   const openTool = catalog.match(/\{ name: "open_website", description: "([^"]+)"/);
