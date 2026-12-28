@@ -10,6 +10,7 @@ const net = require("node:net");
 const dns = require("node:dns").promises;
 const https = require("node:https");
 const githubMonitor = require("./github-monitor");
+const visionRuntime = require("./vision-runtime");
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
@@ -320,6 +321,8 @@ const LOCAL_FUNCTIONS = [
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
   { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
   { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, переиспользуй активную вкладку; не создавай новые окна или вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
+  { name: "open_default_browser_url", description: "Открыть публичный URL в обычном профиле Microsoft Edge без DevTools/CDP и без создания отдельного профиля.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
+  { name: "desktop_action", description: "Управлять активным рабочим столом Windows по последнему кадру экрана: click по координатам, press_key из безопасного списка или type_text. Клик требует подтверждения; отправка форм и сообщений запрещена этим инструментом.", parameters: { type: "object", properties: { action: { type: "string", enum: ["click", "press_key", "type_text"] }, x: { type: "integer" }, y: { type: "integer" }, key: { type: "string" }, text: { type: "string" } }, required: ["action"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
 
@@ -1330,6 +1333,9 @@ async function uploadBrowserFile(site,inputPath,selector){const target=await act
 async function sendTelegramMessage(recipient,message,confirmed){const who=String(recipient||"").trim(),body=String(message||"");if(!who||!body.trim()||body.length>12000)throw new Error("Укажи получателя и текст сообщения.");if(confirmed!==true)throw requireConfirmationError("Отправка Telegram требует отдельного подтверждения пользователя.");const target=await activeSiteTarget("telegram"),fn=function(who,body){const norm=x=>String(x||"").replace(/\s+/g," ").trim().toLowerCase(),header=[...document.querySelectorAll("header,[class*='chat-info'],[class*='ChatInfo']")].map(x=>x.innerText||"").join(" ")+document.title;if(!norm(header).includes(norm(who)))return {ok:false,error:"Заголовок открытого чата не совпадает с получателем."};const vis=x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return s.display!=="none"&&s.visibility!=="hidden"&&r.width>0&&r.height>0;},fields=[...document.querySelectorAll(".input-message-input,[contenteditable='true'],textarea")].filter(vis).filter(x=>!/(search|поиск)/i.test((x.getAttribute("placeholder")||"")+" "+(x.getAttribute("aria-label")||"")+" "+x.className));if(fields.length!==1)return {ok:false,error:"Поле сообщения не найдено однозначно."};const field=fields[0];field.focus();if(field.isContentEditable){field.textContent=body;field.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:body}));}else{const proto=field.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,set=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(set)set.call(field,body);else field.value=body;field.dispatchEvent(new Event("input",{bubbles:true}));}const buttons=[...document.querySelectorAll("button,[role='button']")].filter(vis).filter(x=>/^(send|отправить)$/i.test((x.getAttribute("aria-label")||x.title||x.innerText||"").trim()));if(buttons.length!==1)return {ok:false,error:"Кнопка отправки не найдена однозначно; сообщение не отправлено."};buttons[0].click();return {ok:true,message:"Сообщение отправлено контакту "+who};};const result=await edgeEvaluate(target,"("+fn.toString()+")("+JSON.stringify(who)+","+JSON.stringify(body)+")");if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось отправить сообщение.");return result;}
 
 async function executeAgentTool(name, args) {
+  if (name === "desktop_action" && String(args.action || "") === "click") {
+    return registerPendingConfirmation(name, args, "Клик по рабочему столу может изменить состояние внешнего сайта. Подтверди координаты перед нажатием.");
+  }
   if (name === "send_telegram_message" || name === "upload_browser_file") {
     return registerPendingConfirmation(name, args, "Внешняя отправка или передача файла требует одобрения пользователя.");
   }
@@ -1457,6 +1463,17 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
   if (name === "open_browser_url") return await openBrowserUrl(args.url);
   if (name === "open_website") return await openBrowserSite(args.url);
+  if (name === "open_default_browser_url") {
+    const targetUrl = await assertPublicBrowserUrl(args.url);
+    const executable = findEdgeExecutable();
+    if (!executable) throw new Error("Microsoft Edge не найден.");
+    await launchDetached(executable, [targetUrl]);
+    return { success: true, url: targetUrl, profile: "обычный профиль Edge", accessMode: "no-cdp" };
+  }
+  if (name === "desktop_action") {
+    if (String(args.action || "") === "click" && context.confirmed !== true) throw requireConfirmationError("Клик по рабочему столу требует подтверждения пользователя.");
+    return await visionRuntime.performDesktopAction(args);
+  }
   if (name === "show_text_in_notepad") {
     if (process.platform !== "win32") throw new Error("Блокнот доступен только в Windows.");
     const content = String(args.text || "");
@@ -1644,6 +1661,13 @@ const server = http.createServer(async (req, res) => {
       const result = await executeAgentTool(name, body.args || {});
       return send(res, 200, { result });
     }
+    if (req.method === "GET" && url.pathname === "/api/vision/status") return send(res, 200, visionRuntime.status());
+    if (req.method === "GET" && url.pathname === "/api/vision/frame") return send(res, 200, visionRuntime.getFrame());
+    if (req.method === "POST" && url.pathname === "/api/vision/frame") {
+      const frame = await readJson(req, 3 * 1024 * 1024);
+      return send(res, 200, visionRuntime.setFrame(frame));
+    }
+    if (req.method === "POST" && url.pathname === "/api/vision/stop") return send(res, 200, visionRuntime.clearFrame());
     if (req.method === "GET" && url.pathname === "/api/status") {
       return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.13",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
