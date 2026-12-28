@@ -291,6 +291,13 @@ async function fetchModelList(provider) {
 
 
 
+const LIVE_VISION_DISABLED_TOOLS = new Set([
+  "open_website", "open_browser_url", "click_browser_ref", "type_browser_ref",
+  "press_browser_key", "read_browser_page", "scroll_browser_page", "wait_browser_page",
+  "click_browser_element", "type_browser_text", "set_browser_control",
+  "get_browser_snapshot", "get_browser_state", "browser_snapshot", "control_browser_media"
+]);
+
 const LOCAL_FUNCTIONS = [
   { name: "search_pc_files", description: "Найти файлы на локальных дисках Windows по части имени. Только поиск, без изменения файлов.", parameters: { type: "object", properties: { query: { type: "string", description: "Часть имени файла, например резюме или договор" } }, required: ["query"] } },
   { name: "search_pc_folders", description: "Найти папки на локальных дисках Windows по точному имени.", parameters: { type: "object", properties: { name: { type: "string", description: "Имя папки, например 1" } }, required: ["name"] } },
@@ -1651,11 +1658,12 @@ const server = http.createServer(async (req, res) => {
     }
     // Mastra integration: expose only the existing allow-listed local tools.
     if (req.method === "GET" && url.pathname === "/api/agent/tools") {
-      return send(res, 200, { tools: LOCAL_FUNCTIONS.filter(tool => !tool.name.endsWith('_confirmed')) });
+      return send(res, 200, { tools: LOCAL_FUNCTIONS.filter(tool => !tool.name.endsWith("_confirmed") && !LIVE_VISION_DISABLED_TOOLS.has(tool.name)), disabledTools: [...LIVE_VISION_DISABLED_TOOLS] });
     }
     if (req.method === "POST" && url.pathname === "/api/agent/tools/execute") {
       const body = await readJson(req, MAX_WRITE_BYTES);
       const name = String(body.name || "").trim();
+      if (LIVE_VISION_DISABLED_TOOLS.has(name)) return send(res, 409, { error: "Этот инструмент отключён в режиме Live Vision. Используй обычный Edge и desktop_action.", code: "CDP_DISABLED_LIVE_VISION", tool: name });
       const definition = LOCAL_FUNCTIONS.find(tool => tool.name === name);
       if (!definition) return send(res, 400, { error: "Инструмент не разрешён." });
       const result = await executeAgentTool(name, body.args || {});
@@ -1669,7 +1677,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/vision/stop") return send(res, 200, visionRuntime.clearFrame());
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.13",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.14",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
