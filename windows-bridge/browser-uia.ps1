@@ -11,7 +11,7 @@ try {
   Get-Process -Name msedge -ErrorAction SilentlyContinue|ForEach-Object{[void]$edgeIds.Add([int]$_.Id)}
   $windows=New-Object System.Collections.Generic.List[object]
   $top=$root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
-  foreach($w in $top){try{$pid=[int]$w.Current.ProcessId;if($edgeIds.Contains($pid)-and -not $w.Current.IsOffscreen){$windows.Add([pscustomobject]@{Element=$w;Pid=$pid;Title=[string]$w.Current.Name;Hwnd=[IntPtr]$w.Current.NativeWindowHandle})}}catch{}}
+  foreach($w in $top){try{$procId=[int]$w.Current.ProcessId;if($edgeIds.Contains($procId) -and -not $w.Current.IsOffscreen){$windows.Add([pscustomobject]@{Element=$w;Pid=$procId;Title=[string]$w.Current.Name;Hwnd=[IntPtr]$w.Current.NativeWindowHandle})}}catch{}}
   if($windows.Count -eq 0){throw 'Не найдено видимое окно Microsoft Edge. Открой Edge и повтори команду.'}
   $wanted=[string]$p.args.windowTitle
   $window=$null
@@ -35,7 +35,7 @@ try {
       $tabs=@($all|Where-Object{(Get-Type $_)-eq'ControlType.TabItem'})
       $title=[string]$p.args.tabTitle;$idx=-1
       if($title){$hits=@($tabs|Where-Object{(Get-Name $_).IndexOf($title,[StringComparison]::OrdinalIgnoreCase)-ge 0});if($hits.Count-ne 1){throw "Вкладка '$title' не найдена однозначно."};$tab=$hits[0]}
-      else{$idx=[int]$p.args.tabIndex;if($idx-lt 0-or$idx-ge$tabs.Count){throw 'Укажи tabTitle или действующий tabIndex из списка вкладок.'};$tab=$tabs[$idx]}
+      else{if($null -eq $p.args.tabIndex){throw 'Укажи tabTitle или tabIndex из списка вкладок.'};$idx=[int]$p.args.tabIndex;if($idx -lt 0 -or $idx -ge $tabs.Count){throw 'Укажи действующий tabIndex из списка вкладок.'};$tab=$tabs[$idx]}
       try{$sel=$tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$sel.Select()}catch{try{$inv=$tab.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$inv.Invoke()}catch{throw 'Windows UI Automation не смог переключить эту вкладку.'}}
       Start-Sleep -Milliseconds 350
       @{ok=$true;title=(Get-Name $tab);message='Переключение вкладки выполнено через UI Automation.'}|ConvertTo-Json -Compress
