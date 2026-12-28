@@ -36,14 +36,14 @@ foreach ($serviceName in @('mastra', 'proxy', 'bridge')) {
 
         $pidValues = @(Get-ScalarValues -Value $item.pid)
         if ($pidValues.Count -eq 0) {
-            Write-Host "$serviceName: no PID recorded; skipped" -ForegroundColor Yellow
+            Write-Host "${serviceName}: no PID recorded; skipped" -ForegroundColor Yellow
             continue
         }
 
         foreach ($pidValue in $pidValues) {
             $processId = 0
             if (-not [int]::TryParse([string]$pidValue, [ref]$processId) -or $processId -le 0) {
-                Write-Host "$serviceName: invalid PID value; skipped" -ForegroundColor Yellow
+                Write-Host "${serviceName}: invalid PID value; skipped" -ForegroundColor Yellow
                 continue
             }
 
