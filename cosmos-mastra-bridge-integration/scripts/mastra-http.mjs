@@ -59,7 +59,7 @@ async function ensureAgent(){const catalog=(await bridge("/api/agent/tools")).to
  const cdpOnlyTools=new Set(["open_website","open_browser_url","click_browser_ref","type_browser_ref","press_browser_key","read_browser_page","scroll_browser_page","wait_browser_page","click_browser_element","type_browser_text","set_browser_control","get_browser_snapshot","get_browser_state","browser_snapshot","control_browser_media"]);
  const activeCatalog=catalog.filter(def=>!cdpOnlyTools.has(def.name));
  const nextCatalogHash=hash(activeCatalog.map(x=>({name:x.name,parameters:x.parameters||{}})).sort((a,b)=>a.name.localeCompare(b.name)));
- if(agent&&toolsReady&&agentCatalogHash===nextCatalogHash)return agent;
+ if(agent&&toolsReady&&agentToolCatalogHash===nextCatalogHash)return agent;
  await log("agent_tool_catalog_loaded",{model:modelId,bridgeCatalogCount:catalog.length,toolsCount:activeCatalog.length,toolNames:activeCatalog.map(x=>x.name).sort(),blockedToolNames:[...cdpOnlyTools].filter(name=>catalog.some(def=>def.name===name)),catalogSchemaHash:nextCatalogHash,maxSteps:MAX_STEPS,maxCalls:MAX_CALLS,bridgeUrl:BRIDGE_URL});
  await log("cdp_browser_tools_disabled",{tools:[...cdpOnlyTools].filter(name=>catalog.some(def=>def.name===name)),reason:"Live Vision mode: legacy CDP and DOM browser tools are excluded before Agent construction."});
  const tools=Object.fromEntries(activeCatalog.map(def=>[def.name,createTool({id:def.name,description:def.description,inputSchema:toZod(def.parameters||{}),execute:async input=>{
