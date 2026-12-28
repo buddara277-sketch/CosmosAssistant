@@ -113,5 +113,6 @@ test("Live Vision excludes legacy CDP tools at both Bridge and Mastra boundaries
   assert.match(mastra,/const activeCatalog=catalog\.filter\(def=>!cdpOnlyTools\.has\(def\.name\)\)/);
   assert.match(mastra,/open_default_browser_url/);
   assert.match(mastra,/gigachat_analyze_screen/);
+  assert.match(mastra,/gigachat_find_music/);
   assert.match(mastra,/desktop_action/);
 });
