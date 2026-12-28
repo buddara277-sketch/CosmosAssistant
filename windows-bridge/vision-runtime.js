@@ -14,7 +14,7 @@ function setFrame(input={}){
 }
 function consume(chunk){
  captureBuffer+=chunk.toString("utf8");if(captureBuffer.length>5*1024*1024)captureBuffer=captureBuffer.slice(-1024*1024);
- let i;while((i=captureBuffer.indexOf("\n"))>=0){const line=captureBuffer.slice(0,i).trim();captureBuffer=captureBuffer.slice(i+1);if(!line.startsWith(PREFIX))continue;try{setFrame({dataUrl:"data:image/jpeg;base64,"+line.slice(PREFIX.length),capturedAt:Date.now()})}catch(e){captureError=e.message}}
+ let i;while((i=captureBuffer.indexOf("\n"))>=0){const line=captureBuffer.slice(0,i).trim();captureBuffer=captureBuffer.slice(i+1);if(!line.startsWith(PREFIX))continue;const f=line.slice(PREFIX.length).split(":");if(f.length!==5)continue;try{setFrame({sourceWidth:Number(f[0]),sourceHeight:Number(f[1]),width:Number(f[2]),height:Number(f[3]),dataUrl:"data:image/jpeg;base64,"+f[4],capturedAt:Date.now()})}catch(e){captureError=e.message}}
 }
 function startCapture(){
  if(process.platform!=="win32"||captureProcess||stopping)return status();
