@@ -41,7 +41,7 @@ function safeLogValue(value,key="",seen=new WeakSet(),depth=0){
  }
  return String(value);
 }
-const BUILD_ID="livevision-native-capture-2026-12-29.1", PROCESS_STARTED_AT=new Date().toISOString();
+const BUILD_ID="livevision-uia-browser-2026-12-29.2", PROCESS_STARTED_AT=new Date().toISOString();
 let agentToolNames=[], agentToolCatalogHash="";
 let bridgeToken="", modelId=normalizeModelId(env.GPT2GIGA_MODEL||"gpt2giga/GigaChat-3-Ultra"), agent=null, mastraRuntime=null, toolsReady=false, activeTask=null;
 let debugEnabled=/^(1|true|on)$/i.test(env.COSMOS_DEBUG||"");
