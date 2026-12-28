@@ -1794,8 +1794,10 @@ const server = http.createServer(async (req, res) => {
 });
 
 githubMonitor.start();
+process.once("exit", visionRuntime.stopCapture);
 
 server.listen(PORT, HOST, () => {
+  if (process.platform === "win32") visionRuntime.startCapture();
   console.log("");
   console.log("Cosmos PC Bridge запущен: http://" + HOST + ":" + PORT);
   console.log("Токен доступа (не публикуйте и не отправляйте его): " + token);
