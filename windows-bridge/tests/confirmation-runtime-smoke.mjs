@@ -41,6 +41,19 @@ try {
   const catalog = await catalogResponse.json();
   assert.ok(catalog.tools.length > 0);
   assert.ok(catalog.tools.every(tool => !tool.name.endsWith("_confirmed")));
+  assert.ok(!catalog.tools.some(tool => tool.name === "open_website"), "Legacy CDP navigation must not be advertised");
+  assert.ok(!catalog.tools.some(tool => tool.name === "open_browser_url"), "Legacy CDP navigation must not be advertised");
+  assert.ok(!catalog.tools.some(tool => tool.name === "control_browser_media"), "Legacy CDP media control must not be advertised");
+  assert.ok(catalog.tools.some(tool => tool.name === "open_default_browser_url"), "Ordinary Edge navigation must remain available");
+  assert.ok(catalog.tools.some(tool => tool.name === "desktop_action"), "Windows desktop input must remain available");
+
+  const blockedLegacyCall = await fetch(base + "/api/agent/tools/execute", {
+    method: "POST", headers,
+    body: JSON.stringify({ name: "open_website", args: { url: "https://vk.com" } }),
+  });
+  assert.equal(blockedLegacyCall.status, 409);
+  const blockedLegacyResult = await blockedLegacyCall.json();
+  assert.equal(blockedLegacyResult.code, "CDP_DISABLED_LIVE_VISION");
   const telegram = catalog.tools.find(tool => tool.name === "send_telegram_message");
   assert.ok(telegram, "Telegram tool should be available");
   assert.ok(!Object.hasOwn(telegram.parameters?.properties || {}, "confirmed"), "Model schema must not expose confirmed flag");
