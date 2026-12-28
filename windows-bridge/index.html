@@ -241,7 +241,7 @@ async function startVision(){
    const scale=Math.min(1,1280/video.videoWidth),width=Math.max(1,Math.round(video.videoWidth*scale)),height=Math.max(1,Math.round(video.videoHeight*scale));
    canvas.width=width;canvas.height=height;canvas.getContext("2d",{alpha:false}).drawImage(video,0,0,width,height);
    const dataUrl=canvas.toDataURL("image/jpeg",0.55);
-   await api("/api/vision/frame",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dataUrl,width,height,capturedAt:Date.now()})});
+   await api("/api/vision/frame",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dataUrl,width,height,sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,capturedAt:Date.now()})});
    $("visionToggle").title="Зрение включено · "+width+"×"+height+" · кадр обновляется";
   }catch(e){$("visionToggle").title="Ошибка потока экрана: "+e.message}
   finally{visionBusy=false}
