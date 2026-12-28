@@ -233,7 +233,7 @@ async function startVision(){
  const video=document.createElement("video");video.muted=true;video.playsInline=true;video.srcObject=stream;visionVideo=video;
  await video.play();
  const canvas=document.createElement("canvas");visionCanvas=canvas;
- const track=stream.getVideoTracks()[0];track.addEventListener("ended",()=>stopVision(false),{once:true});
+ const track=stream.getVideoTracks()[0];track.addEventListener("ended",()=>stopVision(true),{once:true});
  const sample=async()=>{
   if(!visionStream||visionBusy||video.readyState<2||!video.videoWidth)return;
   visionBusy=true;
