@@ -83,7 +83,7 @@ if(-not(Wait-Port 8091 'Mastra API')){Fail 'Mastra не запустился. С
 $headers=@{Authorization="Bearer $token"};$health=$null
 for($i=0;$i -lt 15;$i++){try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/health' -Headers $headers -TimeoutSec 4;break}catch{Start-Sleep -Seconds 1}}
 if(-not $health){Fail 'Mastra API не прошёл авторизованную проверку /health.'}
-if($health.bridge.version -ne '0.7.14'){Fail "На порту 47821 обнаружен Bridge версии '$($health.bridge.version)', ожидалась 0.7.14. Проверь версию запущенного Bridge."}
+if($health.bridge.version -ne '0.7.13'){Fail "На порту 47821 обнаружен Bridge версии '$($health.bridge.version)', ожидалась 0.7.13. Проверь версию запущенного Bridge."}
 if($health.mastra.version -ne '0.1.4'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.4. Проверь версию запущенного Mastra."}
 $runtime=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/api/runtime' -Headers $headers -TimeoutSec 20
 if($runtime.build -ne 'livevision-install-2026-12-28.1'){Fail 'Runtime diagnostic build ID does not match the installed archive.'}
