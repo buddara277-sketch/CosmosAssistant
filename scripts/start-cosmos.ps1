@@ -75,7 +75,8 @@ if($pk -cne $mk){Fail 'GPT2GIGA_API_KEY в двух .env-файлах не со�
 # This prevents an old Mastra instance from surviving an in-place archive update.
 if(Test-Path -LiteralPath $ProcessFile){
   Write-Host 'Останавливаю предыдущий стек Cosmos перед обновлением...' -ForegroundColor Yellow
-  & (Join-Path $PSScriptRoot 'stop-cosmos.ps1')
+  $stopper=Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'stop-cosmos.ps1')) -Wait -PassThru -NoNewWindow
+  if($stopper.ExitCode -ne 0){Fail 'Не удалось корректно остановить предыдущий стек Cosmos.'}
 }
 foreach($port in @(47821,8090,8091)){
   if(Test-Port $port){Fail "Порт $port занят процессом, который не принадлежит предыдущему запуску Cosmos. Он не будет остановлен автоматически. Освободи порт после проверки процесса и запусти снова."}
