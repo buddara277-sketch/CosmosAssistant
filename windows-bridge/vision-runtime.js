@@ -10,7 +10,7 @@ const MAX_FRAME_AGE_MS = 15000;
 
 function setFrame(input = {}) {
   const dataUrl = String(input.dataUrl || "");
-  const match = dataUrl.match(/^data:image\\/jpeg;base64,([A-Za-z0-9+/=]+)$/);
+  const match = dataUrl.match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/);
   if (!match) throw new Error("Кадр должен быть JPEG в формате data URL.");
   const bytes = Buffer.from(match[1], "base64");
   if (!bytes.length || bytes.length > MAX_FRAME_BYTES) throw new Error("Кадр пуст или превышает 2 МБ.");
