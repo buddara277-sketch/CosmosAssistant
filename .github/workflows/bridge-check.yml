@@ -5,6 +5,7 @@ on:
     branches:
       - cosmos-pc-bridge
       - release/cosmosassistant-2026-12-15
+      - feature/cosmos-live-vision
     paths:
       - "windows-bridge/**"
       - "cosmos-mastra-bridge-integration/**"
@@ -36,6 +37,7 @@ jobs:
       - name: Check Bridge JavaScript
         run: |
           node --check windows-bridge/server.js
+          node --check windows-bridge/vision-runtime.js
           node --check windows-bridge/github-monitor.js
       - name: Check package.json
         run: node -e "JSON.parse(require('fs').readFileSync('windows-bridge/package.json','utf8')); console.log('package.json OK')"
@@ -51,7 +53,7 @@ jobs:
       - name: Check PowerShell launchers
         shell: pwsh
         run: |
-          $files = @('scripts/start-cosmos.ps1', 'scripts/stop-cosmos.ps1')
+          $files = @('scripts/start-cosmos.ps1', 'scripts/stop-cosmos.ps1', 'windows-bridge/desktop-input.ps1')
           foreach ($file in $files) {
             $tokens = $null
             $errors = $null
