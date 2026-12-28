@@ -122,7 +122,9 @@ try {
     }),
   });
   const attachmentResult = await attachmentResponse.json();
-  assert.equal(attachmentResponse.status, 200, JSON.stringify(attachmentResult));
+  const journalResponse = await fetch(api + "/api/journal?limit=60", { headers: { authorization: "Bearer smoke-bridge-token" } });
+  const journal = journalResponse.ok ? await journalResponse.json() : null;
+  assert.equal(attachmentResponse.status, 200, JSON.stringify({ attachmentResult, journal: journal?.events, stdout, stderr }));
   assert.equal(attachmentResult.status, "complete", JSON.stringify(attachmentResult));
   assert.match(attachmentResult.text, /attachment-agent-smoke-ok/);
   assert.equal(proxyRequests.length, 3, "PDF processing must call GigaChat once for extraction and Mastra once for the actual task");
