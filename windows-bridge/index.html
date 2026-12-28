@@ -253,7 +253,7 @@ $("visionToggle").onclick=async()=>{
  const button=$("visionToggle");button.disabled=true;
  try{
   if(visionStream){await stopVision(true);addMessage("ai","Зрение экрана выключено.");}
-  else{await startVision();addMessage("ai","Зрение включено. Выбери весь экран или окно браузера в системном диалоге. Кадры передаются локальному Bridge; GigaChat анализирует их по запросу.");}
+  else{await startVision();addMessage("ai","Зрение включено. Выбери основной монитор целиком для Web Vision + Desktop Vision. Если выбрать окно, Cosmos будет видеть только его. Кадры передаются локальному Bridge; GigaChat анализирует их по запросу.");}
  }catch(e){await stopVision(true);addMessage("ai","Не удалось включить зрение: "+e.message)}
  finally{button.disabled=false}
 };
