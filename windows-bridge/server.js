@@ -10,6 +10,7 @@ const net = require("node:net");
 const dns = require("node:dns").promises;
 const https = require("node:https");
 const githubMonitor = require("./github-monitor");
+const visionRuntime = require("./vision-runtime");
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
@@ -318,8 +319,10 @@ const LOCAL_FUNCTIONS = [
   { name: "create_or_edit_document", description: "Создать или полностью обновить TXT, MD или DOCX документ в рабочей папке. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "create_spreadsheet", description: "Создать XLSX-книгу с листом, заголовками и строками данных. Проверить файл после создания. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheetName: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } }, required: ["path", "headers", "rows"] } },
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
-  { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в авторизованном Microsoft Edge Default. При первом подключении автоматически открыть edge://inspect и дождаться разрешения Remote debugging; затем использовать текущую вкладку. Не создавать второй профиль.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
-  { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в авторизованном Microsoft Edge Default. При первом подключении автоматически открыть edge://inspect и дождаться разрешения Remote debugging; затем переиспользовать активную вкладку. Не создавать второй профиль или новые вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
+  { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
+  { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, переиспользуй активную вкладку; не создавай новые окна или вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
+  { name: "open_default_browser_url", description: "Открыть публичный URL в обычном профиле Microsoft Edge без DevTools/CDP и без создания отдельного профиля.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
+  { name: "desktop_action", description: "Управлять активным рабочим столом Windows по последнему кадру экрана: click по координатам, press_key из безопасного списка или type_text. Клик требует подтверждения; отправка форм и сообщений запрещена этим инструментом.", parameters: { type: "object", properties: { action: { type: "string", enum: ["click", "press_key", "type_text"] }, x: { type: "integer" }, y: { type: "integer" }, key: { type: "string" }, text: { type: "string" } }, required: ["action"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
 
@@ -585,8 +588,8 @@ async function openBrowserSite(input) {
   if (process.platform !== "win32") throw new Error("Управление Edge Default доступно только в Windows.");
   const targetUrl = await assertPublicBrowserUrl(input);
 
-  // Reuse the signed-in Default profile. Edge requires the user to enable
-  // remote debugging for this running instance from edge://inspect.
+  // The supported way to expose CDP for the real Default profile is Edge's
+  // edge://inspect > Remote debugging > Allow remote debugging for this browser instance.
   let existing = [];
   let cdpError = null;
   try { existing = await edgeTargets(); } catch (error) { cdpError = error; }
@@ -601,7 +604,7 @@ async function openBrowserSite(input) {
     return {
       success: true, tabId: target.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
       reusedTab: true, profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
-      message: "Переход выполнен в авторизованной вкладке Edge Default."
+      message: "Переход выполнен в авторизованной вкладке обычного Edge (Default). Новое окно и новый профиль не создавались."
     };
   }
 
@@ -612,56 +615,27 @@ async function openBrowserSite(input) {
     throw error;
   }
   const owners = findEdgeProcessesUsingDefaultProfile(running);
-
-  // Always bring the setup page to the foreground, including when Edge is
-  // already running. Launching the edge:// URL reuses the existing profile.
-  const edge = findEdgeExecutable();
-  try { await launchDetached(edge, ["edge://inspect"]); }
-  catch (error) {
-    error.details = { ...(error.details || {}), edgeRunning: owners.length > 0 };
-    throw error;
+  if (!owners.length) {
+    // Open the built-in setup page without command-line debugging switches.
+    // The user explicitly enables remote debugging for this Edge instance.
+    const edge = findEdgeExecutable();
+    await launchDetached(edge, ["edge://inspect"]);
   }
-
-  // Give the user time to enable the documented checkbox. As soon as Edge
-  // publishes DevToolsActivePort, reconnect and continue this same request.
-  const deadline = Date.now() + 90000;
-  let lastConnectError = cdpError;
-  while (Date.now() < deadline) {
-    try {
-      const targets = await edgeTargets();
-      if (targets.length) {
-        const target = targets.find(item => item.id === activeBrowserTargetId) ||
-          targets.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || targets[0];
-        activeBrowserTargetId = target.id;
-        const previousUrl = target.url || "about:blank";
-        await edgeEvaluate(target, "location.assign(" + JSON.stringify(targetUrl) + ")");
-        const loaded = await waitForBrowserNavigation(target.id, targetUrl, previousUrl, 20000);
-        browserSnapshots.clear();
-        return {
-          success: true, tabId: target.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
-          reusedTab: true, profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
-          remoteDebuggingEnabledDuringRequest: true,
-          message: "Удалённая отладка Edge включена; переход выполнен в авторизованном профиле."
-        };
-      }
-    } catch (error) { lastConnectError = error; }
-    await new Promise(resolve => setTimeout(resolve, 750));
-  }
-
   const error = new Error(
-    "Edge открыл edge://inspect в существующем авторизованном профиле Default. На странице Remote debugging включи Allow remote debugging for this browser instance. Если Edge показал отдельный диалог подтверждения удалённой отладки, подтверди его. Bridge ожидает появления DevToolsActivePort и доступности вкладок до 90 секунд; после истечения времени повтори команду. Браузер не закрывался, профиль не копировался и второй профиль не создавался."
+    "Для подключения к авторизованному профилю Edge Default включи удалённую отладку в самом браузере: открой edge://inspect, слева выбери Remote debugging и отметь Allow remote debugging for this browser instance. После появления DevToolsActivePort повтори команду. Bridge не закрывает Edge, не запускает второй профиль и не использует отдельный EdgeProfile."
   );
   error.code = "EDGE_REMOTE_DEBUGGING_SETUP_REQUIRED";
   error.details = {
     profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
-    edgeRunning: owners.length > 0, setupUrl: "edge://inspect",
-    setupSteps: ["На открытой странице выбрать Remote debugging", "Включить Allow remote debugging for this browser instance"],
-    waitMs: 90000, devToolsActivePort: EDGE_DEVTOOLS_ACTIVE_PORT,
-    cdpError: String(lastConnectError && lastConnectError.message || lastConnectError || "").slice(0, 300),
-    duplicateLaunchPrevented: true
+    edgeRunning: owners.length > 0,
+    cdpError: String(cdpError && cdpError.message || cdpError || "").slice(0, 300),
+    setupUrl: "edge://inspect",
+    setupSteps: ["Open edge://inspect", "Select Remote debugging", "Enable Allow remote debugging for this browser instance"],
+    duplicateLaunchPrevented: owners.length > 0
   };
   throw error;
 }
+
 
 async function readEdgeDevToolsPort() {
   let raw;
@@ -682,96 +656,62 @@ async function readEdgeDevToolsPort() {
   return port;
 }
 
-function edgeDevToolsFile() {
-  const pathMod = require("path");
-  return pathMod.join(process.env.LOCALAPPDATA || "", "Microsoft", "Edge", "User Data", "DevToolsActivePort");
-}
-
-function edgeBrowserWsUrl() {
-  const fsMod = require("fs");
-  const raw = fsMod.readFileSync(edgeDevToolsFile(), "utf8");
-  const lines = raw.split(/\r?\n/).map(s => (s || "").trim()).filter(Boolean);
-  if (lines.length < 2) throw new Error("EDGE_CDP_UNAVAILABLE: DevToolsActivePort пуст или неполон.");
-  return "ws://127.0.0.1:" + lines[0] + lines[1];
-}
-
-function edgeCdpRequest(ws, message, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { try { ws.close(); } catch {} reject(new Error("Истекло время ожидания ответа Edge.")); }, timeoutMs || 10000);
-    const onData = event => {
-      let packet;
-      try { packet = JSON.parse(String(event.data)); } catch { return; }
-      if (packet.id !== message.id) return;
-      clearTimeout(timer);
-      ws.removeEventListener("message", onData);
-      if (packet.error) return reject(new Error(packet.error.message || "Ошибка DevTools."));
-      resolve(packet.result || {});
-    };
-    ws.addEventListener("message", onData);
-    ws.send(JSON.stringify(message));
-  });
-}
-
-async function edgeCdpConnect(timeoutMs) {
-  const ws = new WebSocket(edgeBrowserWsUrl());
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { try { ws.close(); } catch {} reject(new Error("EDGE_CDP_UNAVAILABLE: не удалось подключиться к отладочному WebSocket Edge.")); }, timeoutMs || 10000);
-    ws.addEventListener("open", () => { clearTimeout(timer); resolve(); });
-    ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error("EDGE_CDP_UNAVAILABLE: не удалось подключиться к отладочному WebSocket Edge.")); });
-  });
-  return ws;
-}
-
 async function edgeTargets() {
-  const ws = await edgeCdpConnect(10000);
-  try {
-    const result = await edgeCdpRequest(ws, { id: 1, method: "Target.getTargets", params: {} }, 10000);
-    return (result.targetInfos || [])
-      .filter(t => t.type === "page")
-      .map(t => ({ id: t.targetId, url: t.url, title: t.title, type: t.type }));
-  } finally {
-    try { ws.close(); } catch {}
+  const port = await readEdgeDevToolsPort();
+  const response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(3000) });
+  if (!response.ok) {
+    const error = new Error("CDP Edge Default недоступен на порту из DevToolsActivePort.");
+    error.code = "EDGE_CDP_UNAVAILABLE";
+    error.details = { port };
+    throw error;
   }
-}
-
-async function edgeCdpCall(target, method, params, timeoutMs) {
-  const ws = await edgeCdpConnect(10000);
-  let sessionId = null;
-  try {
-    if (target && target.id) {
-      const attach = await edgeCdpRequest(ws, { id: 1, method: "Target.attachToTarget", params: { targetId: target.id, flatten: true } }, 10000);
-      sessionId = attach.sessionId;
-    }
-    const result = await edgeCdpRequest(ws, sessionId
-      ? { id: 2, sessionId, method, params: params || {} }
-      : { id: 2, method, params: params || {} }, timeoutMs || 10000);
-    if (sessionId) {
-      try { await edgeCdpRequest(ws, { id: 3, method: "Target.detachFromTarget", params: { sessionId } }, 3000); } catch {}
-    }
-    return result;
-  } finally {
-    try { ws.close(); } catch {}
-  }
+  const targets = await response.json();
+  return targets.filter(t => t.type === "page" && t.webSocketDebuggerUrl);
 }
 
 async function edgeEvaluate(target, expression) {
   const guardedExpression = "(async()=>{try{return {__cosmosEvalOk:true,value:await (" + expression + ")}}catch(error){return {__cosmosEvalOk:false,name:error&&error.name||\"Error\",message:error&&error.message||String(error),stack:error&&error.stack?String(error.stack).slice(0,4000):null}}})()";
-  const result = await edgeCdpCall(target, "Runtime.evaluate", { expression: guardedExpression, returnByValue: true, awaitPromise: true }, 10000);
-  const evaluated = result && result.result;
-  if (evaluated && evaluated.subtype === "error") throw new Error(evaluated.description || "Ошибка выполнения скрипта Edge.");
-  const envelope = evaluated && evaluated.value;
-  if (envelope && envelope.__cosmosEvalOk === false) {
-    const error = new Error("INTERNAL_ERROR: " + envelope.name + ": " + envelope.message);
-    error.code = "INTERNAL_ERROR";
-    error.details = { name: envelope.name, message: envelope.message, stack: envelope.stack, targetId: target.id, url: target.url };
-    throw error;
-  }
-  return envelope && envelope.__cosmosEvalOk === true ? envelope.value : envelope;
+  return await new Promise((resolve, reject) => {
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    const id = 1;
+    const timer = setTimeout(() => { try { ws.close(); } catch {} reject(new Error("Истекло время ожидания ответа Edge.")); }, 10000);
+    ws.addEventListener("open", () => ws.send(JSON.stringify({
+      id, method: "Runtime.evaluate",
+      params: { expression: guardedExpression, returnByValue: true, awaitPromise: true }
+    })));
+    ws.addEventListener("message", event => {
+      let packet;
+      try { packet = JSON.parse(String(event.data)); } catch { return; }
+      if (packet.id !== id) return;
+      clearTimeout(timer);
+      ws.close();
+      if (packet.error) return reject(new Error(packet.error.message || "Ошибка DevTools."));
+      const result = packet.result?.result;
+      if (result?.subtype === "error") return reject(new Error(result.description || "Ошибка выполнения скрипта Edge."));
+      const envelope = result?.value;
+      if (envelope && envelope.__cosmosEvalOk === false) {
+        const error = new Error("INTERNAL_ERROR: " + envelope.name + ": " + envelope.message);
+        error.code = "INTERNAL_ERROR";
+        error.details = { name: envelope.name, message: envelope.message, stack: envelope.stack, targetId: target.id, url: target.url };
+        return reject(error);
+      }
+      resolve(envelope && envelope.__cosmosEvalOk === true ? envelope.value : envelope);
+    });
+    ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error("Не удалось подключиться к вкладке Edge.")); });
+  });
 }
 
-async function edgeCommand(target, method, params = {}) {
-  return await edgeCdpCall(target, method, params, 15000);
+
+async function edgeCommand(target,method,params={}) {
+  return await new Promise((resolve,reject)=>{
+    const ws=new WebSocket(target.webSocketDebuggerUrl),id=1;
+    const timer=setTimeout(()=>{try{ws.close();}catch{}reject(new Error("Истекло время ожидания команды Edge."));},15000);
+    ws.addEventListener("open",()=>ws.send(JSON.stringify({id,method,params})));
+    ws.addEventListener("message",event=>{let packet;try{packet=JSON.parse(String(event.data));}catch{return;}if(packet.id!==id)return;clearTimeout(timer);ws.close();if(packet.error)return reject(new Error(packet.error.message||"Ошибка DevTools."));resolve(packet.result||{});});
+    ws.addEventListener("error",()=>{clearTimeout(timer);reject(new Error("Не удалось подключиться к Edge."));});
+  });
 }
+
 
 async function getBrowserSnapshot(site) {
   const target=await activeSiteTarget(site||"current");
@@ -891,7 +831,7 @@ async function clickBrowserRef(site,snapshotId,ref,confirmed){
     if(!top||!(top===el||el.contains(top)||top.contains(el)))return {ok:false,error:"CLICK_BLOCKED: точка клика перекрыта другим элементом."};
     const label=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
     const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(label)||/^(ок|готово)$/i.test(label);
-    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|воспроизвести|проиграть|пауза|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
+    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(label);
     const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(el.href||"");
     const navigationLink=el.tagName==="A"&&!!el.href&&!el.closest("form")&&!riskyLabel&&!riskyHref;
     const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
@@ -1043,21 +983,9 @@ async function activeSiteTarget(site) {
   const domains=siteDomains(site);
   if(site!=="current"&&!domains)throw new Error("Укажи current или домен открытой вкладки.");
   const deadline=Date.now()+12000;
-  let lastTabs=[],lastError=null,attempt=0;
+  let lastTabs=[];
   while(Date.now()<=deadline){
-    try{
-      lastTabs=await edgeTargets();
-      lastError=null;
-    }catch(error){
-      const retryable=error instanceof TypeError||error.name==="AbortError"||error.name==="TimeoutError"||error.code==="EDGE_CDP_UNAVAILABLE"||error.code==="ECONNREFUSED"||error.code==="ECONNRESET";
-      if(!retryable)throw error;
-      lastError=error;
-      attempt++;
-      const remaining=deadline-Date.now();
-      if(remaining<=0)break;
-      await new Promise(resolve=>setTimeout(resolve,Math.min(1000,250*Math.min(attempt,4),remaining)));
-      continue;
-    }
+    lastTabs=await edgeTargets();
     const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
     if(site==="current"){
       const target=tracked||lastTabs.find(x=>{try{return ["http:","https:"].includes(new URL(x.url).protocol);}catch{return false;}});
@@ -1068,13 +996,6 @@ async function activeSiteTarget(site) {
       if(target){activeBrowserTargetId=target.id;return target;}
     }
     await new Promise(resolve=>setTimeout(resolve,250));
-  }
-  if(lastError){
-    const error=new Error("Не удалось получить список вкладок Edge через CDP за 12 секунд: "+(lastError.message||String(lastError)));
-    error.code="EDGE_CDP_DISCOVERY_FAILED";
-    error.retryable=true;
-    error.details={causeCode:lastError.code||null,causeName:lastError.name||"Error",attempts:attempt};
-    throw error;
   }
   if(site==="current")throw new Error("Не найдена активная вкладка Edge Cosmos. Открой сайт и повтори действие.");
   const tracked=lastTabs.find(x=>x.id===activeBrowserTargetId);
@@ -1143,7 +1064,7 @@ async function clickBrowserElement(site,text,confirmed) {
     const el=ranked[0].el,txt=[el.innerText,el.getAttribute("aria-label"),el.title,el.value].filter(Boolean).join(" ");
     if(el.tagName==="A"&&el.href!==expectedHref)return {ok:false,error:"Адрес ссылки изменился после проверки; нажатие отменено."};
     const riskyLabel=/(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|отклик|заказать|заказ|оформ|подпис|лайк|сохран|измен|обнов|добав|корзин|избран|активир|включ|выключ|присоедин|поделиться|приглас|регист|готов|заверш|принять|соглас|отказ|войти|выход|применить|подтверд|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|submit|confirm|accept|approve|reject|decline|agree|consent|login|logout|sign in|sign out|subscribe|follow|like|save|change|update|add|cart|favorite|wishlist|activate|enable|disable|join|share|invite|register|done|complete|finish|okay|ok)/i.test(txt)||/^(ок|готово)$/i.test(txt);
-    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|воспроизвести|проиграть|пауза|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(txt);
+    const safeLabel=/^(назад|далее|впер[её]д|предыдущ(ая|ий)|следующ(ая|ий)|back|next|previous|close|закрыть|отмена|cancel|play|pause|поиск|search|фильтр|filter|сортир|sort|показать|show|скрыть|hide|развернуть|свернуть|expand|collapse)(?:\s|$|[.:!])/i.test(txt);
     const riskyHref=/(?:add|cart|checkout|buy|purchase|payment|pay|delete|remove|unsubscribe|subscribe|follow|like|save|bookmark|share|invite|join|order|apply|submit|confirm|accept|approve|reject|decline|agree|consent|activate|disable|enable|update|change|edit|create|send|publish|upload|login|logout|register|отправ|оплат|корзин|купить|удал|заказ|оформ|подпис|отклик|сохран|измен|создат|добав|активир|включ|выключ)/i.test(expectedHref||"");
     const navigationLink=el.tagName==="A"&&!!expectedHref&&!el.closest("form")&&!riskyLabel&&!riskyHref;
     const safeReadOnly=!riskyLabel&&(safeLabel||navigationLink||el.getAttribute("role")==="tab"||el.hasAttribute("aria-expanded"));
@@ -1412,6 +1333,9 @@ async function uploadBrowserFile(site,inputPath,selector){const target=await act
 async function sendTelegramMessage(recipient,message,confirmed){const who=String(recipient||"").trim(),body=String(message||"");if(!who||!body.trim()||body.length>12000)throw new Error("Укажи получателя и текст сообщения.");if(confirmed!==true)throw requireConfirmationError("Отправка Telegram требует отдельного подтверждения пользователя.");const target=await activeSiteTarget("telegram"),fn=function(who,body){const norm=x=>String(x||"").replace(/\s+/g," ").trim().toLowerCase(),header=[...document.querySelectorAll("header,[class*='chat-info'],[class*='ChatInfo']")].map(x=>x.innerText||"").join(" ")+document.title;if(!norm(header).includes(norm(who)))return {ok:false,error:"Заголовок открытого чата не совпадает с получателем."};const vis=x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return s.display!=="none"&&s.visibility!=="hidden"&&r.width>0&&r.height>0;},fields=[...document.querySelectorAll(".input-message-input,[contenteditable='true'],textarea")].filter(vis).filter(x=>!/(search|поиск)/i.test((x.getAttribute("placeholder")||"")+" "+(x.getAttribute("aria-label")||"")+" "+x.className));if(fields.length!==1)return {ok:false,error:"Поле сообщения не найдено однозначно."};const field=fields[0];field.focus();if(field.isContentEditable){field.textContent=body;field.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:body}));}else{const proto=field.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,set=Object.getOwnPropertyDescriptor(proto,"value")?.set;if(set)set.call(field,body);else field.value=body;field.dispatchEvent(new Event("input",{bubbles:true}));}const buttons=[...document.querySelectorAll("button,[role='button']")].filter(vis).filter(x=>/^(send|отправить)$/i.test((x.getAttribute("aria-label")||x.title||x.innerText||"").trim()));if(buttons.length!==1)return {ok:false,error:"Кнопка отправки не найдена однозначно; сообщение не отправлено."};buttons[0].click();return {ok:true,message:"Сообщение отправлено контакту "+who};};const result=await edgeEvaluate(target,"("+fn.toString()+")("+JSON.stringify(who)+","+JSON.stringify(body)+")");if(!result||!result.ok)throw new Error(result&&result.error||"Не удалось отправить сообщение.");return result;}
 
 async function executeAgentTool(name, args) {
+  if (name === "desktop_action" && String(args.action || "") === "click") {
+    return registerPendingConfirmation(name, args, "Клик по рабочему столу может изменить состояние внешнего сайта. Подтверди координаты перед нажатием.");
+  }
   if (name === "send_telegram_message" || name === "upload_browser_file") {
     return registerPendingConfirmation(name, args, "Внешняя отправка или передача файла требует одобрения пользователя.");
   }
@@ -1537,8 +1461,19 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "type_browser_text") return await typeBrowserText(args.site, args.field, args.text);
   if (name === "set_browser_control") return await setBrowserControl(args.site, args.field, args.value, context.confirmed === true);
   if (name === "control_browser_media") return await controlBrowserMedia(args.site, args.action);
-  if (name === "open_browser_url") return await openBrowserSite(args.url);
+  if (name === "open_browser_url") return await openBrowserUrl(args.url);
   if (name === "open_website") return await openBrowserSite(args.url);
+  if (name === "open_default_browser_url") {
+    const targetUrl = await assertPublicBrowserUrl(args.url);
+    const executable = findEdgeExecutable();
+    if (!executable) throw new Error("Microsoft Edge не найден.");
+    await launchDetached(executable, [targetUrl]);
+    return { success: true, url: targetUrl, profile: "обычный профиль Edge", accessMode: "no-cdp" };
+  }
+  if (name === "desktop_action") {
+    if (String(args.action || "") === "click" && context.confirmed !== true) throw requireConfirmationError("Клик по рабочему столу требует подтверждения пользователя.");
+    return await visionRuntime.performDesktopAction(args);
+  }
   if (name === "show_text_in_notepad") {
     if (process.platform !== "win32") throw new Error("Блокнот доступен только в Windows.");
     const content = String(args.text || "");
@@ -1726,6 +1661,13 @@ const server = http.createServer(async (req, res) => {
       const result = await executeAgentTool(name, body.args || {});
       return send(res, 200, { result });
     }
+    if (req.method === "GET" && url.pathname === "/api/vision/status") return send(res, 200, visionRuntime.status());
+    if (req.method === "GET" && url.pathname === "/api/vision/frame") return send(res, 200, visionRuntime.getFrame());
+    if (req.method === "POST" && url.pathname === "/api/vision/frame") {
+      const frame = await readJson(req, 3 * 1024 * 1024);
+      return send(res, 200, visionRuntime.setFrame(frame));
+    }
+    if (req.method === "POST" && url.pathname === "/api/vision/stop") return send(res, 200, visionRuntime.clearFrame());
     if (req.method === "GET" && url.pathname === "/api/status") {
       return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.13",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),

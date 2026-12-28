@@ -1,1 +1,1 @@
-gpt2giga==0.3.2
+gpt2giga==0.3.3a1
