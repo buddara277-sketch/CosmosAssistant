@@ -108,6 +108,7 @@ try {
   assert.ok(firstTools.includes("open_default_browser_url"), "The ordinary Edge URL tool must be exposed to the model");
   assert.ok(firstTools.includes("desktop_action"), "Windows desktop input must be exposed to the model");
   assert.ok(firstTools.includes("gigachat_analyze_screen"), "Live Vision analysis must be exposed to the model");
+  assert.ok(firstTools.includes("gigachat_find_music"), "Deterministic VK music search must be exposed to the model");
   for (const legacyName of ["open_website", "open_browser_url", "control_browser_media", "click_browser_ref", "read_browser_page"]) {
     assert.ok(!firstTools.includes(legacyName), "Legacy CDP tool must not be exposed: " + legacyName);
   }
