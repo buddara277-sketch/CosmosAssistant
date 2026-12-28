@@ -14,7 +14,7 @@ while($true){
   $bmp=New-Object System.Drawing.Bitmap($w,$h);$gfx=[System.Drawing.Graphics]::FromImage($bmp)
   $gfx.CopyFromScreen($b.Left,$b.Top,0,0,(New-Object System.Drawing.Size($b.Width,$b.Height)),[System.Drawing.CopyPixelOperation]::SourceCopy)
   $mem=New-Object System.IO.MemoryStream;$bmp.Save($mem,$encoder,$params)
-  [Console]::Out.WriteLine('COSMOS_FRAME:'+[Convert]::ToBase64String($mem.ToArray()));[Console]::Out.Flush()
+  [Console]::Out.WriteLine('COSMOS_FRAME:'+$b.Width+':'+$b.Height+':'+$w+':'+$h+':'+[Convert]::ToBase64String($mem.ToArray()));[Console]::Out.Flush()
  }catch{[Console]::Error.WriteLine($_.Exception.Message);[Console]::Error.Flush()}
  finally{if($mem){$mem.Dispose()};if($gfx){$gfx.Dispose()};if($bmp){$bmp.Dispose()}}
  Start-Sleep -Milliseconds 1200
