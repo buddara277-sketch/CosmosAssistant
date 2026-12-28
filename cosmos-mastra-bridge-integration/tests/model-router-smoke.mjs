@@ -109,7 +109,7 @@ try {
   assert.ok(firstTools.includes("desktop_action"), "Windows desktop input must be exposed to the model");
   assert.ok(firstTools.includes("gigachat_analyze_screen"), "Live Vision analysis must be exposed to the model");
   assert.ok(firstTools.includes("gigachat_find_music"), "Deterministic VK music search must be exposed to the model");
-  for (const legacyName of ["open_website", "open_browser_url", "control_browser_media", "click_browser_ref", "read_browser_page"]) {
+  for (const legacyName of ["open_website", "open_browser_url", "control_browser_media", "upload_browser_file", "send_telegram_message", "click_browser_ref", "read_browser_page"]) {
     assert.ok(!firstTools.includes(legacyName), "Legacy CDP tool must not be exposed: " + legacyName);
   }
   const pdfData = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF").toString("base64");
