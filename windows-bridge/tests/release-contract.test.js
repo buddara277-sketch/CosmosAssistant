@@ -78,11 +78,11 @@ test("Mastra approval is attached only to Bridge confirmation tool and shows sto
 test("launcher safely detects an absent gpt2giga package and checks current component versions",()=>{
   assert.match(launcher,/function Get-InstalledGpt2Giga/);
   assert.match(launcher,/m\.distributions\(\)/);
-  assert.match(launcher,/health\.bridge\.version -ne '0\.7\.13'/);
-  assert.match(launcher,/health\.mastra\.version -ne '0\.1\.3'/);
-  assert.equal(bridgePkg.version,"0.7.13");
+  assert.match(launcher,/health\\.bridge\\.version -ne '0\\.7\\.14'/);
+  assert.match(launcher,/health\\.mastra\\.version -ne '0\\.1\\.4'/);
+  assert.equal(bridgePkg.version,"0.7.14");
   assert.match(bridge,/version: "0\.7\.13"/);
-  assert.equal(mastraPkg.version,"0.1.3");
+  assert.equal(mastraPkg.version,"0.1.4");
   assert.match(mastra,/APP_VERSION="0\.1\.3"/);
 });
 
@@ -101,6 +101,17 @@ test("Mastra journal serialization tolerates cyclic details and Error objects",(
   assert.match(mastra,/const safe=safeLogValue\(data\)/);
 });
 test("Mastra API version and package version stay aligned",()=>{
-  assert.equal(mastraPkg.version,"0.1.3");
+  assert.equal(mastraPkg.version,"0.1.4");
   assert.match(mastra,/APP_VERSION="0\.1\.3"/);
+});
+
+
+test("Live Vision excludes legacy CDP tools at both Bridge and Mastra boundaries",()=>{
+  assert.match(bridge,/const LIVE_VISION_DISABLED_TOOLS = new Set/);
+  assert.match(bridge,/code: "CDP_DISABLED_LIVE_VISION"/);
+  assert.match(mastra,/const cdpOnlyTools=new Set/);
+  assert.match(mastra,/const activeCatalog=catalog\.filter\(def=>!cdpOnlyTools\.has\(def\.name\)\)/);
+  assert.match(mastra,/open_default_browser_url/);
+  assert.match(mastra,/gigachat_analyze_screen/);
+  assert.match(mastra,/desktop_action/);
 });
