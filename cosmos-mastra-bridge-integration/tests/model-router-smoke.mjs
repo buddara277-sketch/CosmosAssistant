@@ -42,9 +42,16 @@ const proxy = createServer(async (req, res) => {
 });
 const bridge = createServer(async (req, res) => {
   if (req.method === "GET" && req.url === "/api/agent/tools") {
-    return json(req, res, { tools: [{ name: "smoke_noop", description: "Smoke-test tool", parameters: { type: "object", properties: {}, required: [] } }] });
+    return json(req, res, { tools: [
+      { name: "smoke_noop", description: "Smoke-test tool", parameters: { type: "object", properties: {}, required: [] } },
+      { name: "open_website", description: "Legacy CDP tool must be filtered", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
+      { name: "open_browser_url", description: "Legacy CDP tool must be filtered", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
+      { name: "control_browser_media", description: "Legacy CDP tool must be filtered", parameters: { type: "object", properties: {}, required: [] } },
+      { name: "open_default_browser_url", description: "Open ordinary Edge without CDP", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
+      { name: "desktop_action", description: "Windows desktop input", parameters: { type: "object", properties: { action: { type: "string" } }, required: ["action"] } }
+    ] });
   }
-  if (req.method === "GET" && req.url === "/api/status") return json(req, res, { version: "0.7.13" });
+  if (req.method === "GET" && req.url === "/api/status") return json(req, res, { version: "0.7.14" });
   return json(req, res, { error: "Unexpected Bridge route: " + req.method + " " + req.url }, 404);
 });
 let child;
@@ -84,7 +91,8 @@ try {
     await delay(250);
   }
   assert.ok(health, `Mastra HTTP API did not become ready.\n${stdout}\n${stderr}`);
-  assert.equal(health.mastra?.version, "0.1.3");
+  assert.equal(health.mastra?.version, "0.1.4");
+  assert.equal(health.mastra?.build, "livevision-install-2026-12-28.1");
   const response = await fetch(api + "/api/chat", {
     method: "POST",
     headers: { authorization: "Bearer smoke-bridge-token", "content-type": "application/json" },
@@ -96,6 +104,13 @@ try {
   assert.match(result.text, /runtime-smoke-ok/);
   assert.equal(proxyRequests.length, 1, "Expected exactly one Chat Completions request");
   assert.equal(proxyRequests[0].model, "GigaChat-3-Ultra", "Mastra must strip the custom/ router prefix before proxying");
+  const firstTools = (proxyRequests[0].tools || []).map(tool => tool.function?.name || tool.name).filter(Boolean);
+  assert.ok(firstTools.includes("open_default_browser_url"), "The ordinary Edge URL tool must be exposed to the model");
+  assert.ok(firstTools.includes("desktop_action"), "Windows desktop input must be exposed to the model");
+  assert.ok(firstTools.includes("gigachat_analyze_screen"), "Live Vision analysis must be exposed to the model");
+  for (const legacyName of ["open_website", "open_browser_url", "control_browser_media", "click_browser_ref", "read_browser_page"]) {
+    assert.ok(!firstTools.includes(legacyName), "Legacy CDP tool must not be exposed: " + legacyName);
+  }
   const pdfData = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF").toString("base64");
   const attachmentResponse = await fetch(api + "/api/chat", {
     method: "POST",
