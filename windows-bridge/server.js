@@ -11,6 +11,7 @@ const dns = require("node:dns").promises;
 const https = require("node:https");
 const githubMonitor = require("./github-monitor");
 const visionRuntime = require("./vision-runtime");
+const browserUia = require("./browser-uia");
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
@@ -330,6 +331,13 @@ const LOCAL_FUNCTIONS = [
   { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, переиспользуй активную вкладку; не создавай новые окна или вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
   { name: "open_default_browser_url", description: "Открыть публичный URL в обычном профиле Microsoft Edge без DevTools/CDP и без создания отдельного профиля.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
   { name: "desktop_action", description: "Управлять активным рабочим столом Windows по последнему кадру экрана: click по координатам, press_key из безопасного списка или type_text. Клик требует подтверждения; отправка форм и сообщений запрещена этим инструментом.", parameters: { type: "object", properties: { action: { type: "string", enum: ["click", "press_key", "type_text"] }, x: { type: "integer" }, y: { type: "integer" }, key: { type: "string" }, text: { type: "string" } }, required: ["action"] } },
+  { name: "get_browser_tabs", description: "Получить список открытых вкладок Microsoft Edge через Windows UI Automation, без CDP и без переключения вкладок. Возвращает заголовки, адреса и индексы.", parameters: { type: "object", properties: { windowTitle: { type: "string" } } } },
+  { name: "switch_browser_tab", description: "Переключиться на открытую вкладку Edge по её точному/частичному заголовку или индексу из get_browser_tabs. Использует UI Automation, не CDP.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, tabTitle: { type: "string" }, tabIndex: { type: "integer", minimum: 0 } } } },
+  { name: "get_browser_controls", description: "Найти доступные элементы текущей страницы Edge через UI Automation: кнопки, ссылки, поля, вкладки, флажки и списки. Можно фильтровать по подписи.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, query: { type: "string" } } } },
+  { name: "click_browser_control", description: "Найти и нажать один элемент страницы Edge по подписи через UI Automation. Для отправки, публикации, удаления, оплаты, покупки, заказов и других внешних действий требуется подтверждение.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, text: { type: "string" }, controlType: { type: "string" } }, required: ["text"] } },
+  { name: "type_browser_control", description: "Найти поле ввода Edge по подписи/placeholder/AutomationId, ввести текст через UI Automation ValuePattern и проверить значение. Пароли и отправка формы не поддерживаются.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, field: { type: "string" }, text: { type: "string" } }, required: ["field", "text"] } },
+  { name: "press_browser_key_uia", description: "Отправить безопасную клавишу активной вкладке Edge через Windows UI Automation/SendKeys. Enter для отправки формы требует подтверждения.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, key: { type: "string" }, purpose: { type: "string", enum: ["search", "submit", "other"] } }, required: ["key"] } },
+  { name: "scroll_browser_control", description: "Прокрутить текущую страницу Edge через UI Automation ScrollPattern либо PageUp/PageDown.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, direction: { type: "string", enum: ["up", "down"] }, pixels: { type: "integer", minimum: 100, maximum: 1800 } }, required: ["direction"] } },
   { name: "show_text_in_notepad", description: "Создать временный текстовый файл в папке Cosmos Assistant и открыть его в Блокноте. Подходит для демонстрации ввода текста без управления клавиатурой.", parameters: { type: "object", properties: { text: { type: "string", description: "Текст для отображения в Блокноте, не более 12000 символов" } }, required: ["text"] } }
 ];
 
@@ -1389,6 +1397,13 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "create_or_edit_document") return await createOrEditDocument(args.path, args.title, args.content);
   if (name === "create_spreadsheet") return await createSpreadsheet(args.path,args.title,args.sheetName,args.headers,args.rows);
   if (name === "create_presentation") return await createPresentation(args.path, args.title, args.slides);
+  if (name === "get_browser_tabs") return await browserUia.run("list_tabs", args);
+  if (name === "switch_browser_tab") return await browserUia.run("switch_tab", args, context);
+  if (name === "get_browser_controls") return await browserUia.run("snapshot", args);
+  if (name === "click_browser_control") return await browserUia.run("click", args, context);
+  if (name === "type_browser_control") return await browserUia.run("type", args, context);
+  if (name === "press_browser_key_uia") return await browserUia.run("press_key", args, context);
+  if (name === "scroll_browser_control") return await browserUia.run("scroll", args, context);
   if (name === "upload_browser_file") { if (context.confirmed !== true) throw requireConfirmationError("Прикрепление файла требует подтверждения пользователя."); return await uploadBrowserFile(args.site, args.path, args.selector); }
   if (name === "send_telegram_message") return await sendTelegramMessage(args.recipient, args.text, context.confirmed === true);
   if (name === "read_text_file") {
