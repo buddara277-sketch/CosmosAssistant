@@ -295,7 +295,7 @@ const LIVE_VISION_DISABLED_TOOLS = new Set([
   "open_website", "open_browser_url", "click_browser_ref", "type_browser_ref",
   "press_browser_key", "read_browser_page", "scroll_browser_page", "wait_browser_page",
   "click_browser_element", "type_browser_text", "set_browser_control",
-  "get_browser_snapshot", "get_browser_state", "browser_snapshot", "control_browser_media"
+  "get_browser_snapshot", "get_browser_state", "browser_snapshot", "control_browser_media", "upload_browser_file", "send_telegram_message"
 ]);
 
 const LOCAL_FUNCTIONS = [
