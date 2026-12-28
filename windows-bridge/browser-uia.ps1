@@ -28,8 +28,15 @@ try {
   switch([string]$p.action){
     'list_tabs' {
       $tabs=New-Object System.Collections.Generic.List[object];$windex=0
-      foreach($w in $windows){$items=$w.Element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition);$n=0;for($i=0;$i-lt$items.Count;$i++){try{$e=$items.Item($i);if($e.Current.ControlType-eq[System.Windows.Automation.ControlType]::TabItem){$sel=$false;try{$sp=$e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$sel=[bool]$sp.Current.IsSelected}catch{};$tabs.Add([pscustomobject]@{windowIndex=$windex;windowTitle=$w.Title;processId=$w.Pid;tabIndex=$n;title=(Get-Name $e);selected=$sel;enabled=[bool]$e.Current.IsEnabled});$n++}}catch{}};$windex++}
-      @{ok=$true;windows=@($windows|ForEach-Object{@{title=$_.Title;processId=$_.Pid}});tabs=@($tabs.ToArray());message='Список вкладок Edge получен через Windows UI Automation.'}|ConvertTo-Json -Depth 6 -Compress
+      $windowInfo=New-Object System.Collections.Generic.List[object]
+      foreach($w in $windows){
+        $items=$w.Element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+        $n=0;$activeUrl=''
+        for($i=0;$i -lt $items.Count;$i++){try{$e=$items.Item($i);if($e.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and $e.Current.AutomationId -eq 'addressEditBox'){$activeUrl=Get-Value $e;break}}catch{}}
+        for($i=0;$i -lt $items.Count;$i++){try{$e=$items.Item($i);if($e.Current.ControlType -eq [System.Windows.Automation.ControlType]::TabItem){$sel=$false;try{$sp=$e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$sel=[bool]$sp.Current.IsSelected}catch{};$tabs.Add([pscustomobject]@{windowIndex=$windex;windowTitle=$w.Title;processId=$w.Pid;tabIndex=$n;title=(Get-Name $e);selected=$sel;enabled=[bool]$e.Current.IsEnabled});$n++}}catch{}}
+        $windowInfo.Add([pscustomobject]@{title=$w.Title;processId=$w.Pid;activeUrl=$activeUrl});$windex++
+      }
+      @{ok=$true;windows=@($windowInfo.ToArray());tabs=@($tabs.ToArray());message='Список вкладок Edge получен через Windows UI Automation; URL доступен для активной вкладки каждого окна.'}|ConvertTo-Json -Depth 6 -Compress
     }
     'switch_tab' {
       $tabs=@($all|Where-Object{(Get-Type $_)-eq'ControlType.TabItem'})
@@ -51,8 +58,8 @@ try {
       $hits=@($all|Where-Object{try{$name=Get-Name $_;$type=Get-Type $_;(-not $_.Current.IsOffscreen)-and $_.Current.IsEnabled-and $name-and $name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0-and(-not$typeFilter-or$type -like ('*'+$typeFilter+'*'))}catch{$false}})
       if($hits.Count-ne 1){throw "Элемент '$q' найден не однозначно (совпадений: $($hits.Count)). Сначала вызови get_browser_controls с фильтром."}
       $el=$hits[0];$label=Get-Name $el
-      $risky='(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|отклик|подпис|лайк|сохран|добав|корзин|регист|войти|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|subscribe|like|save|add|cart|register|login)'
-      if($label-match$risky-and-not$p.confirmed){@{ok=$false;code='CONFIRMATION_REQUIRED';error="Нажатие '$label' может выполнить внешнее действие и требует подтверждения."}|ConvertTo-Json -Compress;exit 0}
+      $risky='(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|отклик|подпис|лайк|сохран|добав|корзин|регист|войти|вход|авторизац|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|subscribe|like|save|add|cart|register|login|sign\\s?in|follow|invite|share)'
+      if($label -match $risky -and -not $p.confirmed){@{ok=$false;code='CONFIRMATION_REQUIRED';error="Нажатие '$label' может выполнить внешнее действие и требует подтверждения."}|ConvertTo-Json -Compress;exit 0}
       $done=$false
       foreach($pattern in @([System.Windows.Automation.InvokePattern]::Pattern,[System.Windows.Automation.SelectionItemPattern]::Pattern,[System.Windows.Automation.ExpandCollapsePattern]::Pattern)){try{$pat=$el.GetCurrentPattern($pattern);if($pattern-eq[System.Windows.Automation.InvokePattern]::Pattern){$pat.Invoke()}elseif($pattern-eq[System.Windows.Automation.SelectionItemPattern]::Pattern){$pat.Select()}else{$pat.Expand()};$done=$true;break}catch{}}
       if(-not$done){throw 'Для найденного элемента нет доступного Invoke/SelectionItem/ExpandCollapse pattern.'}
@@ -61,7 +68,7 @@ try {
     'type' {
       $q=[string]$p.args.field;$value=[string]$p.args.text
       if(-not$q-or$value.Length-gt12000){throw 'Поле обязательно; текст не должен превышать 12000 символов.'}
-      $hits=@($all|Where-Object{try{$type=Get-Type $_;$name=Get-Name $_;$aid=[string]$_.Current.AutomationId;($type-eq'ControlType.Edit')-and(-not $_.Current.IsOffscreen)-and $_.Current.IsEnabled-and(($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0))}catch{$false}})
+      $hits=@($all|Where-Object{try{$type=Get-Type $_;$name=Get-Name $_;$aid=[string]$_.Current.AutomationId;($type -eq 'ControlType.Edit') -and (-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and (-not $_.Current.IsPassword)-and(($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0))}catch{$false}})
       if($hits.Count-ne 1){throw "Поле '$q' не найдено однозначно (совпадений: $($hits.Count))."}
       $el=$hits[0];try{$pat=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);if($pat.Current.IsReadOnly){throw 'Поле только для чтения.'};$pat.SetValue($value);$read=[string]$pat.Current.Value;if($read-ne$value){throw 'Проверка введённого текста не пройдена.'}}catch{throw "Не удалось ввести текст через UI Automation: $($_.Exception.Message)"}
       @{ok=$true;field=(Get-Name $el);verified=$true;value=$read;message='Текст введён и проверен чтением обратно.'}|ConvertTo-Json -Depth 4 -Compress
