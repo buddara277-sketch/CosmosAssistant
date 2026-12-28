@@ -71,20 +71,36 @@ if(-not $pk -or $pk -match 'replace-with|your-|placeholder'){Fail "Заполн�
 if(-not $gc -or $gc -match 'replace-with|your-|placeholder'){Fail "Заполни GIGACHAT_CREDENTIALS в $ProxyEnv."}
 if(-not $mk -or $mk -match 'replace-with|your-|placeholder'){Fail "Заполни GPT2GIGA_API_KEY в $MastraEnv."}
 if($pk -cne $mk){Fail 'GPT2GIGA_API_KEY в двух .env-файлах не совпадают. Значения не выводятся.'}
+# Stop only the processes recorded by this project's previous launcher run.
+# This prevents an old Mastra instance from surviving an in-place archive update.
+if(Test-Path -LiteralPath $ProcessFile){
+  Write-Host 'Останавливаю предыдущий стек Cosmos перед обновлением...' -ForegroundColor Yellow
+  & (Join-Path $PSScriptRoot 'stop-cosmos.ps1')
+}
+foreach($port in @(47821,8090,8091)){
+  if(Test-Port $port){Fail "Порт $port занят процессом, который не принадлежит предыдущему запуску Cosmos. Он не будет остановлен автоматически. Освободи порт после проверки процесса и запусти снова."}
+}
 $script:Started=@()
-if(-not(Test-Port 47821)){Start-LocalProcess 'bridge' (Get-Command node).Source @('--use-system-ca','server.js') $BridgeDir}
+Start-LocalProcess 'bridge' (Get-Command node).Source @('--use-system-ca','server.js') $BridgeDir
 if(-not(Wait-Port 47821 'Windows Bridge')){Fail 'Bridge не запустился. См. launcher-logs\bridge.err.log.'}
-if(-not(Test-Port 8090)){Start-LocalProcess 'proxy' $pythonExe @() $ProxyDir}
+Start-LocalProcess 'proxy' $pythonExe @() $ProxyDir
 if(-not(Wait-Port 8090 'GigaChat Proxy')){Fail 'Proxy не запустился. Проверь credentials и launcher-logs\proxy.err.log.'}
 $tokenPath=Join-Path $env:USERPROFILE '.cosmos-pc-bridge\access-token';for($i=0;$i -lt 10 -and -not(Test-Path $tokenPath);$i++){Start-Sleep -Milliseconds 500}
 if(-not(Test-Path $tokenPath)){Fail "Не найден токен Bridge: $tokenPath"};$token=(Get-Content -Raw -LiteralPath $tokenPath).Trim();if(-not $token){Fail 'Файл токена Bridge пуст.'}
-if(-not(Test-Port 8091)){Start-LocalProcess 'mastra' (Get-Command node).Source @('--env-file=.env','scripts/mastra-http.mjs') $MastraDir}
+Start-LocalProcess 'mastra' (Get-Command node).Source @('--env-file=.env','scripts/mastra-http.mjs') $MastraDir
 if(-not(Wait-Port 8091 'Mastra API')){Fail 'Mastra не запустился. См. launcher-logs\mastra.err.log.'}
 $headers=@{Authorization="Bearer $token"};$health=$null
 for($i=0;$i -lt 15;$i++){try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/health' -Headers $headers -TimeoutSec 4;break}catch{Start-Sleep -Seconds 1}}
 if(-not $health){Fail 'Mastra API не прошёл авторизованную проверку /health.'}
-if($health.bridge.version -ne '0.7.13'){Fail "На порту 47821 обнаружен Bridge версии '$($health.bridge.version)', ожидалась 0.7.13. Останови старый процесс и запусти этот комплект заново."}
-if($health.mastra.version -ne '0.1.3'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.3. Останови старый процесс и запусти этот комплект заново."}
+if($health.bridge.version -ne '0.7.14'){Fail "На порту 47821 обнаружен Bridge версии '$($health.bridge.version)', ожидалась 0.7.14."}
+if($health.mastra.version -ne '0.1.4'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.4."}
+if($health.mastra.build -ne 'livevision-install-2026-12-28.1'){Fail "Загружена неожиданная сборка Mastra '$($health.mastra.build)'. Ожидалась livevision-install-2026-12-28.1."}
+$runtime=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/api/runtime' -Headers $headers -TimeoutSec 20
+if($runtime.build -ne 'livevision-install-2026-12-28.1'){Fail 'Runtime diagnostic build ID does not match the installed archive.'}
+if($runtime.tools -notcontains 'open_default_browser_url' -or $runtime.tools -notcontains 'desktop_action' -or $runtime.tools -notcontains 'gigachat_analyze_screen'){Fail 'Mastra не загрузил полный набор Live Vision tools.'}
+$forbidden=@('open_website','open_browser_url','click_browser_ref','click_browser_element','read_browser_page','control_browser_media')
+$leaked=@($forbidden|Where-Object{$runtime.tools -contains $_})
+if($leaked.Count){Fail ('В модель попали запрещённые CDP-инструменты: '+($leaked -join ', '))}
 $bo=[bool]$health.bridge.online;$po=[bool]$health.proxy.online
 Write-Host '';Write-Host 'Проверка соединений:' -ForegroundColor Cyan
 Write-Host "  Bridge: $(if($bo){'ONLINE'}else{'OFFLINE'})";Write-Host "  Proxy:  $(if($po){'ONLINE'}else{'OFFLINE'})";Write-Host "  Mastra: $(if($health.mastra.online){'ONLINE'}else{'OFFLINE'})"
