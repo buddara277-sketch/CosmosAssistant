@@ -81,9 +81,9 @@ test("launcher safely detects an absent gpt2giga package and checks current comp
   assert.match(launcher,/health\\.bridge\\.version -ne '0\\.7\\.14'/);
   assert.match(launcher,/health\\.mastra\\.version -ne '0\\.1\\.4'/);
   assert.equal(bridgePkg.version,"0.7.14");
-  assert.match(bridge,/version: "0\.7\.13"/);
+  assert.match(bridge,/version: "0\.7\.14"/);
   assert.equal(mastraPkg.version,"0.1.4");
-  assert.match(mastra,/APP_VERSION="0\.1\.3"/);
+  assert.match(mastra,/APP_VERSION="0\.1\.4"/);
 });
 
 
@@ -102,7 +102,7 @@ test("Mastra journal serialization tolerates cyclic details and Error objects",(
 });
 test("Mastra API version and package version stay aligned",()=>{
   assert.equal(mastraPkg.version,"0.1.4");
-  assert.match(mastra,/APP_VERSION="0\.1\.3"/);
+  assert.match(mastra,/APP_VERSION="0\.1\.4"/);
 });
 
 
