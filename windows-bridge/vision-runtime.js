@@ -22,6 +22,8 @@ function setFrame(input = {}) {
     bytes: bytes.length,
     width: Math.max(0, Math.min(10000, Number(input.width) || 0)),
     height: Math.max(0, Math.min(10000, Number(input.height) || 0)),
+    sourceWidth: Math.max(0, Math.min(20000, Number(input.sourceWidth) || Number(input.width) || 0)),
+    sourceHeight: Math.max(0, Math.min(20000, Number(input.sourceHeight) || Number(input.height) || 0)),
     capturedAt: Number(input.capturedAt) || Date.now(),
     receivedAt: Date.now()
   };
@@ -39,6 +41,8 @@ function getFrame() {
     mimeType: "image/jpeg",
     width: latestFrame.width,
     height: latestFrame.height,
+    sourceWidth: latestFrame.sourceWidth,
+    sourceHeight: latestFrame.sourceHeight,
     capturedAt: new Date(latestFrame.capturedAt).toISOString(),
     ageMs: Date.now() - latestFrame.receivedAt
   };
@@ -69,7 +73,10 @@ async function performDesktopAction(args = {}) {
     if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 10000 || y > 10000) {
       throw new Error("Для клика нужны целые экранные координаты от 0 до 10000.");
     }
-    payload.action = action; payload.x = x; payload.y = y;
+    const frame = getFrame();
+    payload.action = action;
+    payload.x = Math.round(x * (frame.sourceWidth || frame.width) / Math.max(1, frame.width));
+    payload.y = Math.round(y * (frame.sourceHeight || frame.height) / Math.max(1, frame.height));
   } else if (action === "press_key") {
     const key = String(args.key || "").toUpperCase();
     const allowed = new Set(["SPACE", "TAB", "ESC", "UP", "DOWN", "LEFT", "RIGHT", "CTRL+L", "CTRL+F", "MEDIA_PLAY_PAUSE", "MEDIA_NEXT_TRACK", "MEDIA_PREV_TRACK"]);
