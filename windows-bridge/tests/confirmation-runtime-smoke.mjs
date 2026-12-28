@@ -44,6 +44,8 @@ try {
   assert.ok(!catalog.tools.some(tool => tool.name === "open_website"), "Legacy CDP navigation must not be advertised");
   assert.ok(!catalog.tools.some(tool => tool.name === "open_browser_url"), "Legacy CDP navigation must not be advertised");
   assert.ok(!catalog.tools.some(tool => tool.name === "control_browser_media"), "Legacy CDP media control must not be advertised");
+  assert.ok(!catalog.tools.some(tool => tool.name === "upload_browser_file"), "CDP file upload must not be advertised");
+  assert.ok(!catalog.tools.some(tool => tool.name === "send_telegram_message"), "CDP Telegram automation must not be advertised");
   assert.ok(catalog.tools.some(tool => tool.name === "open_default_browser_url"), "Ordinary Edge navigation must remain available");
   assert.ok(catalog.tools.some(tool => tool.name === "desktop_action"), "Windows desktop input must remain available");
 
@@ -54,24 +56,28 @@ try {
   assert.equal(blockedLegacyCall.status, 409);
   const blockedLegacyResult = await blockedLegacyCall.json();
   assert.equal(blockedLegacyResult.code, "CDP_DISABLED_LIVE_VISION");
-  const telegram = catalog.tools.find(tool => tool.name === "send_telegram_message");
-  assert.ok(telegram, "Telegram tool should be available");
-  assert.ok(!Object.hasOwn(telegram.parameters?.properties || {}, "confirmed"), "Model schema must not expose confirmed flag");
+  for (const name of ["send_telegram_message", "upload_browser_file"]) {
+    const blocked = await fetch(base + "/api/agent/tools/execute", {
+      method: "POST", headers, body: JSON.stringify({ name, args: {} }),
+    });
+    assert.equal(blocked.status, 409, name + " must be blocked at the Bridge boundary");
+  }
 
   const execute = await fetch(base + "/api/agent/tools/execute", {
     method: "POST", headers,
-    body: JSON.stringify({ name: "send_telegram_message", args: { recipient: "test-recipient", text: "must-not-send", confirmed: true } }),
+    body: JSON.stringify({ name: "desktop_action", args: { action: "click", x: 320, y: 240 } }),
   });
   assert.equal(execute.status, 200);
   const pending = (await execute.json()).result;
-  assert.equal(pending.confirmationRequired, true, "Model-supplied confirmed=true must still create a pending confirmation");
+  assert.equal(pending.confirmationRequired, true, "A desktop click must create a pending confirmation");
   assert.match(pending.confirmationId, /^[a-f0-9]{64}$/);
 
   const detailResponse = await fetch(base + "/api/agent/confirmations/" + pending.confirmationId, { headers });
   assert.equal(detailResponse.status, 200);
   const detail = await detailResponse.json();
-  assert.equal(detail.toolName, "send_telegram_message");
-  assert.equal(detail.args.text, "must-not-send");
+  assert.equal(detail.toolName, "desktop_action");
+  assert.equal(detail.args.x, 320);
+  assert.equal(detail.args.y, 240);
 
   const cancel = await fetch(base + "/api/agent/confirmations/cancel", {
     method: "POST", headers, body: JSON.stringify({ confirmationId: pending.confirmationId }),
@@ -83,7 +89,7 @@ try {
     method: "POST", headers, body: JSON.stringify({ confirmationId: pending.confirmationId }),
   });
   assert.equal(replay.status, 410, "Cancelled confirmation must never execute or be replayable");
-  console.log("Bridge confirmation runtime smoke OK: catalog excludes confirmed aliases, model-supplied confirmed=true is ignored, pending details are retrievable, cancellation blocks execution.");
+  console.log("Bridge confirmation runtime smoke OK: legacy CDP tools are blocked, desktop clicks require approval, pending details are retrievable, and cancellation blocks execution.");
 } finally {
   if (child && child.exitCode === null) {
     child.kill("SIGTERM");
