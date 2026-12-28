@@ -101,7 +101,7 @@ if($health.mastra.build -ne 'livevision-install-2026-12-28.1'){Fail "Загру�
 $runtime=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/api/runtime' -Headers $headers -TimeoutSec 20
 if($runtime.build -ne 'livevision-install-2026-12-28.1'){Fail 'Runtime diagnostic build ID does not match the installed archive.'}
 if($runtime.tools -notcontains 'open_default_browser_url' -or $runtime.tools -notcontains 'desktop_action' -or $runtime.tools -notcontains 'gigachat_analyze_screen'){Fail 'Mastra не загрузил полный набор Live Vision tools.'}
-$forbidden=@('open_website','open_browser_url','click_browser_ref','click_browser_element','read_browser_page','control_browser_media')
+$forbidden=@('open_website','open_browser_url','click_browser_ref','click_browser_element','read_browser_page','control_browser_media','upload_browser_file','send_telegram_message')
 $leaked=@($forbidden|Where-Object{$runtime.tools -contains $_})
 if($leaked.Count){Fail ('В модель попали запрещённые CDP-инструменты: '+($leaked -join ', '))}
 $bo=[bool]$health.bridge.online;$po=[bool]$health.proxy.online
