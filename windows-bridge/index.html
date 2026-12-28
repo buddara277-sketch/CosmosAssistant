@@ -44,7 +44,7 @@ button,input,select,textarea{font:inherit}.shell{height:100dvh;max-width:1700px;
  <section class="workspace">
   <div id="bridgeStatus" class="status" style="display:none"><span class="dot"></span><span id="statusText">Проверка Bridge…</span></div>
   <div id="chat" class="chat"><div class="msg ai">Привет! Я Cosmos. Работаю с файлами и приложениями Windows, документами и презентациями, интернетом и активной вкладкой Edge: могу искать информацию, заполнять формы, управлять VK и Telegram и выполнять многошаговые задачи с подтверждением важных отправок.</div></div>
-  <div class="compose"><div class="compose-entry"><div class="compose-label">Команда агенту</div><textarea id="prompt" rows="1" placeholder="Напиши команду…"></textarea><div id="attachmentList" class="attachment-list" aria-live="polite"></div></div><div class="compose-actions"><input id="filePicker" type="file" multiple hidden accept=".jpg,.jpeg,.png,.tif,.tiff,.bmp,.pdf,.doc,.docx,.ppt,.pptx,.xlsx,.epub,.txt,.md,.csv,.json,.xml,.html,.htm,.js,.cjs,.mjs,.css,.yml,.yaml,.log,.ps1,.bat,.py,.ts"><button id="attachFiles" class="tts" type="button" title="Добавить файлы" aria-label="Добавить файлы">📎</button><button id="visionToggle" class="tts" type="button" title="Включить непрерывное зрение экрана" aria-label="Включить зрение">◉</button><button id="voice" class="voice" title="Голосовой ввод" aria-label="Голосовой ввод">🎙</button><button id="ttsToggle" class="tts" title="Отключить озвучивание ответов" aria-label="Озвучивание ответов включено">🔊</button><button id="send" class="sendbtn" title="Отправить" aria-label="Отправить">➤</button></div></div>
+  <div class="compose"><div class="compose-entry"><div class="compose-label">Команда агенту</div><textarea id="prompt" rows="1" placeholder="Напиши команду…"></textarea><div id="attachmentList" class="attachment-list" aria-live="polite"></div></div><div class="compose-actions"><input id="filePicker" type="file" multiple hidden accept=".jpg,.jpeg,.png,.tif,.tiff,.bmp,.pdf,.doc,.docx,.ppt,.pptx,.xlsx,.epub,.txt,.md,.csv,.json,.xml,.html,.htm,.js,.cjs,.mjs,.css,.yml,.yaml,.log,.ps1,.bat,.py,.ts"><button id="attachFiles" class="tts" type="button" title="Добавить файлы" aria-label="Добавить файлы">📎</button><span id="visionStatus" class="hint" role="status">Зрение: запуск…</span><button id="voice" class="voice" title="Голосовой ввод" aria-label="Голосовой ввод">🎙</button><button id="ttsToggle" class="tts" title="Отключить озвучивание ответов" aria-label="Озвучивание ответов включено">🔊</button><button id="send" class="sendbtn" title="Отправить" aria-label="Отправить">➤</button></div></div>
   <section class="tools">
    <div class="tools-head"><h2>Быстрый доступ</h2><span class="hint">Папки · сайты · инструменты</span></div>
    <div id="workspaceRoots" class="rootrow"><span class="hint">Подключи Bridge, чтобы загрузить рабочие папки.</span></div>
@@ -235,48 +235,9 @@ $("journalClose").onclick=()=>$("journalPanel").classList.remove("open");
 $("journalRefresh").onclick=refreshJournal;
 $("debugToggle").onchange=async()=>{try{await mastraApi("/api/debug",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:$("debugToggle").checked})});await refreshJournal()}catch(e){$("journalEvents").textContent=e.message}};
 
-let visionStream=null,visionTimer=null,visionVideo=null,visionCanvas=null,visionBusy=false;
-async function stopVision(clearRemote=true){
- if(visionTimer){clearInterval(visionTimer);visionTimer=null}
- const stream=visionStream;visionStream=null;
- if(stream)for(const track of stream.getTracks())try{track.stop()}catch{}
- if(visionVideo){visionVideo.pause();visionVideo.srcObject=null;visionVideo=null}
- visionCanvas=null;
- const button=$("visionToggle");button.textContent="◉";button.classList.remove("listening");button.title="Включить непрерывное зрение экрана";
- if(clearRemote&&accessToken)try{await api("/api/vision/stop",{method:"POST"})}catch{}
-}
-async function startVision(){
- if(!navigator.mediaDevices?.getDisplayMedia)throw Error("Захват экрана недоступен в этом браузере.");
- const stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:1,max:2}},audio:false});
- visionStream=stream;
- const video=document.createElement("video");video.muted=true;video.playsInline=true;video.srcObject=stream;visionVideo=video;
- await video.play();
- const canvas=document.createElement("canvas");visionCanvas=canvas;
- const track=stream.getVideoTracks()[0];track.addEventListener("ended",()=>stopVision(true),{once:true});
- const sample=async()=>{
-  if(!visionStream||visionBusy||video.readyState<2||!video.videoWidth)return;
-  visionBusy=true;
-  try{
-   const scale=Math.min(1,1280/video.videoWidth),width=Math.max(1,Math.round(video.videoWidth*scale)),height=Math.max(1,Math.round(video.videoHeight*scale));
-   canvas.width=width;canvas.height=height;canvas.getContext("2d",{alpha:false}).drawImage(video,0,0,width,height);
-   const dataUrl=canvas.toDataURL("image/jpeg",0.55);
-   await api("/api/vision/frame",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dataUrl,width,height,sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,capturedAt:Date.now()})});
-   $("visionToggle").title="Зрение включено · "+width+"×"+height+" · кадр обновляется";
-  }catch(e){$("visionToggle").title="Ошибка потока экрана: "+e.message}
-  finally{visionBusy=false}
- };
- await sample();visionTimer=setInterval(sample,1400);
- const button=$("visionToggle");button.textContent="◉";button.classList.add("listening");button.title="Зрение включено · нажми, чтобы остановить";
-}
-$("visionToggle").onclick=async()=>{
- const button=$("visionToggle");button.disabled=true;
- try{
-  if(visionStream){await stopVision(true);addMessage("ai","Зрение экрана выключено.");}
-  else{await startVision();addMessage("ai","Зрение включено. Выбери основной монитор целиком для Web Vision + Desktop Vision. Если выбрать окно, Cosmos будет видеть только его. Кадры передаются локальному Bridge; GigaChat анализирует их по запросу.");}
- }catch(e){await stopVision(true);addMessage("ai","Не удалось включить зрение: "+e.message)}
- finally{button.disabled=false}
-};
-window.addEventListener("beforeunload",()=>{if(visionStream)for(const track of visionStream.getTracks())track.stop()});
+async function refreshVisionStatus(){const host=$("visionStatus");if(!host||!accessToken)return;try{const s=await api("/api/vision/status");host.textContent=s.active?"Зрение активно · "+s.width+"×"+s.height:"Зрение: "+(s.error||"запуск захвата…");host.style.color=s.active?"#16a34a":""}catch(e){host.textContent="Зрение недоступно"}}
+refreshVisionStatus();setInterval(refreshVisionStatus,2500);
+
 const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(SpeechRecognition){recognition=new SpeechRecognition();recognition.lang="ru-RU";recognition.interimResults=false;recognition.continuous=false;
  recognition.onstart=()=>{listening=true;$("voice").classList.add("listening");$("voice").textContent="⏹";$("voice").title="Остановить запись"};
