@@ -24,7 +24,7 @@ try {
   function Get-Name($el){try{return ([string]$el.Current.Name -replace '\s+',' ').Trim()}catch{return ''}}
   function Get-Type($el){try{return [string]$el.Current.ControlType.ProgrammaticName}catch{return ''}}
   function Get-Tabs(){ $list=New-Object System.Collections.Generic.List[object];$idx=0;foreach($el in $all){try{if((Get-Type $el)-eq 'ControlType.TabItem'){$list.Add([pscustomobject]@{index=$idx;title=(Get-Name $el);selected=[bool]$el.Current.IsKeyboardFocusable -and ((Get-Name $el)-eq (Get-Name $el));enabled=[bool]$el.Current.IsEnabled});$idx++}}catch{}};return @($list.ToArray()) }
-  function Focus-Window(){if($window.Hwnd -ne [IntPtr]::Zero){$sig='[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);';try{$type=Add-Type -MemberDefinition $sig -Name CosmosForeground -Namespace Cosmos -PassThru -ErrorAction SilentlyContinue;$null=$type::SetForegroundWindow($window.Hwnd)}catch{}}}
+  function Focus-Window(){try{$shell=New-Object -ComObject WScript.Shell;$null=$shell.AppActivate($window.Title)}catch{}}
   switch([string]$p.action){
     'list_tabs' {
       $tabs=New-Object System.Collections.Generic.List[object];$windex=0
@@ -69,7 +69,14 @@ try {
     'press_key' {
       $key=[string]$p.args.key;$allowed=@('ENTER','TAB','ESC','ESCAPE','UP','DOWN','LEFT','RIGHT','SPACE','CTRL+A','CTRL+L','CTRL+F','PAGEDOWN','PAGEUP')
       if($key.ToUpperInvariant()-notin$allowed){throw 'Клавиша не входит в разрешённый список.'}
-      if($key.ToUpperInvariant()-eq'ENTER'-and-not$p.confirmed-and[string]$p.args.purpose-ne'search'){@{ok=$false;code='CONFIRMATION_REQUIRED';error='Enter может отправить форму. Укажи purpose=search для поискового поля или подтверди отправку.'}|ConvertTo-Json -Compress;exit 0}
+      if($key.ToUpperInvariant() -eq 'ENTER' -and -not $p.confirmed){
+        $focused=@($all | Where-Object { try { $_.Current.HasKeyboardFocus } catch { $false } } | Select-Object -First 1)
+        $hint=''
+        if($focused.Count -gt 0){$hint=(Get-Name $focused[0])+' '+[string]$focused[0].Current.AutomationId+' '+[string]$focused[0].Current.HelpText}
+        if([string]$p.args.purpose -ne 'search' -or $hint -notmatch '(?i)search|поиск'){
+          @{ok=$false;code='CONFIRMATION_REQUIRED';error='Enter может отправить форму. Для безопасного поиска фокус должен быть на распознанном поисковом поле; иначе требуется подтверждение.'}|ConvertTo-Json -Compress;exit 0
+        }
+      }
       Focus-Window
       $map=@{'ENTER'='{ENTER}';'TAB'='{TAB}';'ESC'='{ESC}';'ESCAPE'='{ESC}';'UP'='{UP}';'DOWN'='{DOWN}';'LEFT'='{LEFT}';'RIGHT'='{RIGHT}';'SPACE'=' ';'CTRL+A'='^a';'CTRL+L'='^l';'CTRL+F'='^f';'PAGEDOWN'='{PGDN}';'PAGEUP'='{PGUP}'}
       [System.Windows.Forms.SendKeys]::SendWait($map[$key.ToUpperInvariant()])
