@@ -100,8 +100,8 @@ test("Edge UI Automation is isolated in the dedicated module and uses the existi
   assert.match(browserUia, /-STA/);
   assert.match(browserUia, /browser-uia\.ps1/);
   assert.match(browserUiaPs, /UIAutomationClient/);
+  assert.match(browserUiaPs, /GetForegroundWindow/);
   assert.match(browserUiaPs, /Get-Process -Name msedge/);
-  assert.match(browserUiaPs, /Default/);
 });
 
 test("public HTTP reader validates public destinations, limits response size, and extracts static HTML", () => {
