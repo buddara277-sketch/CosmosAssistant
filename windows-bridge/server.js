@@ -294,7 +294,7 @@ async function fetchModelList(provider) {
 
 const LIVE_VISION_DISABLED_TOOLS = new Set([
   "open_website", "open_browser_url", "click_browser_ref", "type_browser_ref",
-  "press_browser_key", "read_browser_page", "scroll_browser_page", "wait_browser_page",
+  "press_browser_key", "scroll_browser_page", "wait_browser_page",
   "click_browser_element", "type_browser_text", "set_browser_control",
   "get_browser_snapshot", "get_browser_state", "browser_snapshot", "control_browser_media", "upload_browser_file", "send_telegram_message"
 ]);
@@ -1476,7 +1476,7 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "click_browser_ref") return await clickBrowserRef(args.site,args.snapshotId,args.ref,context.confirmed === true);
   if (name === "type_browser_ref") return await typeBrowserRef(args.site,args.snapshotId,args.ref,args.text);
   if (name === "press_browser_key") return await pressBrowserKey(args.site,args.key,context.confirmed === true);
-  if (name === "read_browser_page") return await readActiveBrowserPage(args.site || "current");
+  if (name === "read_browser_page") return await browserUia.run("read_page", args);
   if (name === "scroll_browser_page") return await scrollBrowserPage(args.site || "current", args.direction, args.pixels);
   if (name === "wait_browser_page") return await waitBrowserPage(args.site || "current", args.seconds);
   if (name === "click_browser_element") return await clickBrowserElement(args.site, args.text, context.confirmed === true);
