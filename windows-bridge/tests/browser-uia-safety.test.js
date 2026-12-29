@@ -55,6 +55,7 @@ test("desktop input dispatch is never reported as a verified UI result", async (
   const input = await read("desktop-input.ps1");
   const vision = await read("vision-runtime.js");
   const mastra = await readMastra();
+  const server = await read("server.js");
   assert.match(input, /code='DESKTOP_ACTION_UNVERIFIED'/);
   assert.match(input, /verified=\$false/);
   assert.match(input, /dispatchComplete=/);
@@ -62,4 +63,7 @@ test("desktop input dispatch is never reported as a verified UI result", async (
   assert.match(vision, /parsed\.error\|\|/);
   assert.match(mastra, /result\.verified===false/);
   assert.match(mastra, /result\.dispatchAttempted===true&&result\.verified!==true/);
+  assert.match(mastra, /КРИТИЧЕСКИ ВАЖНО О ДОСТОВЕРНОСТИ/);
+  assert.match(mastra, /результат не подтверждён/);
+  assert.match(server, /не подтверждает изменение интерфейса/);
 });
