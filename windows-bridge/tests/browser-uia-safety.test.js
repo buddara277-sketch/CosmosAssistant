@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = relative => readFile(path.join(root, relative), "utf8");
 const readMastra = () => readFile(path.join(root, "..", "cosmos-mastra-bridge-integration", "scripts", "mastra-http.mjs"), "utf8");
+const readExecutionAudit = () => readFile(path.join(root, "..", "cosmos-mastra-bridge-integration", "scripts", "mastra-execution-audit.mjs"), "utf8");
 
 test("browser UI mutations require the target Edge window to remain foreground", async () => {
   const script = await read("browser-uia.ps1");
@@ -56,13 +57,15 @@ test("desktop input dispatch is never reported as a verified UI result", async (
   const vision = await read("vision-runtime.js");
   const mastra = await readMastra();
   const server = await read("server.js");
+  const audit = await readExecutionAudit();
   assert.match(input, /code='DESKTOP_ACTION_UNVERIFIED'/);
   assert.match(input, /verified=\$false/);
   assert.match(input, /dispatchComplete=/);
   assert.match(vision, /parsed\.code\|\|"DESKTOP_ACTION_UNVERIFIED"/);
   assert.match(vision, /parsed\.error\|\|/);
-  assert.match(mastra, /result\.verified===false/);
-  assert.match(mastra, /result\.dispatchAttempted===true&&result\.verified!==true/);
+  assert.match(mastra, /failed=isToolFailure\(result\)/);
+  assert.match(audit, /result\.verified === false/);
+  assert.match(audit, /result\.dispatchAttempted === true && result\.verified !== true/);
   assert.match(mastra, /КРИТИЧЕСКИ ВАЖНО О ДОСТОВЕРНОСТИ/);
   assert.match(mastra, /результат не подтверждён/);
   assert.match(server, /не подтверждает изменение интерфейса/);
