@@ -93,3 +93,21 @@ jobs:
       - name: Exercise Mastra runtime and PDF attachment chain with local test doubles
         working-directory: cosmos-mastra-bridge-integration
         run: npm run smoke-test
+
+
+  source-archive:
+    runs-on: ubuntu-latest
+    needs: [bridge-syntax, mastra-runtime-smoke]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create clean source ZIP
+        run: git archive --format=zip --output=CosmosAssistant-source.zip HEAD
+      - name: Upload verified source ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: CosmosAssistant-source
+          path: CosmosAssistant-source.zip
+          if-no-files-found: error
+          retention-days: 14
