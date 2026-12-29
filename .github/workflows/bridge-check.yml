@@ -2,7 +2,7 @@ name: Windows Bridge checks
 
 on:
   push:
-    branches: [main, 'integration/**', 'work/**']
+    branches: [main, 'integration/**', 'work/**', 'fix/**']
     paths:
       - 'windows-bridge/**'
       - 'cosmos-mastra-bridge-integration/**'
