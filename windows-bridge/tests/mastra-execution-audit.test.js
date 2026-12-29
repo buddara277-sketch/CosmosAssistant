@@ -26,6 +26,9 @@ test("browser search is verified only when the same foreground result container 
   const snapshot = (rowName, query = "кино") => ({
     foregroundWindow: true,
     windowPid: 10692,
+    windowHwnd: "0x100",
+    foregroundHwnd: "0x100",
+    foregroundPid: 10692,
     windowTitle: "Edge",
     controls: [
       { runtimeId: "field", controlType: "ControlType.Edit", value: query, bounds: [10, 10, 300, 30] },
@@ -44,6 +47,10 @@ test("browser search is verified only when the same foreground result container 
   const missingQuery = compareBrowserSearchSnapshots(snapshot("Старый"), snapshot("Новый", "другое"), "results", "кино");
   assert.equal(missingQuery.verified, false);
   assert.equal(missingQuery.code, "SEARCH_QUERY_NOT_CONFIRMED");
+  const otherWindow = snapshot("Другой результат"); otherWindow.windowHwnd = "0x200"; otherWindow.foregroundHwnd = "0x200";
+  const wrongWindow = compareBrowserSearchSnapshots(snapshot("Старый результат"), otherWindow, "results", "кино");
+  assert.equal(wrongWindow.verified, false);
+  assert.equal(wrongWindow.code, "SEARCH_WINDOW_CHANGED");
 });
 
 test("an actionable task with zero tool calls cannot return the model's success claim", () => {
