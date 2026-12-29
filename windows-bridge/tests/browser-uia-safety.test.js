@@ -20,6 +20,9 @@ test("browser UI mutations require the target Edge window to remain foreground",
     assert.match(block, /Assert-TargetWindowForeground/, action+" must recheck foreground");
   }
   assert.match(script, /TARGET_WINDOW_NOT_FOREGROUND/);
+  assert.match(script, /windowHwnd=\[string\]\$window\.Hwnd/);
+  assert.match(script, /foregroundHwnd=\[string\]\$currentForeground\.Hwnd/);
+  assert.match(script, /foregroundPid=\$currentForeground\.Pid/);
   assert.match(script, /\$processId/);
   assert.doesNotMatch(script, /\$pid\s*=/i, "must not overwrite PowerShell automatic $PID");
   assert.doesNotMatch(script, /AppActivate/);
