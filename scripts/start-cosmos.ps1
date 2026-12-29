@@ -37,7 +37,23 @@ function Stop-TrackedStaleMastra([string]$Token,[string]$ProcessList){
 
   if($isMastraProcess -and $knownHealth -and $health.mastra.version -eq '0.1.4'){
     Write-Host "Обнаружен устаревший Cosmos Mastra API версии 0.1.4 (PID $pidOnPort). Процесс подтверждён командной строкой, локальным портом и авторизованным /health; останавливаю его перед запуском версии 0.1.5." -ForegroundColor Yellow
-    Stop-Process -Id $pidOnPort -Force
+    try {
+      Stop-Process -Id $pidOnPort -Force -ErrorAction Stop
+    } catch {
+      $stopError=$_.Exception.Message
+      $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+      $principal=[Security.Principal.WindowsPrincipal]::new($identity)
+      $isAdmin=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+      if($stopError -match '(?i)access is denied|отказано в доступе' -and -not $isAdmin){
+        Write-Host "Windows запретила остановку PID $pidOnPort из-за уровня прав. Повторяю запуск с запросом прав администратора (UAC)." -ForegroundColor Yellow
+        $hostExe=(Get-Process -Id $PID).Path
+        $args=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + $PSCommandPath + '"'))
+        if($NoBrowser){$args+='-NoBrowser'}
+        try { Start-Process -FilePath $hostExe -Verb RunAs -ArgumentList $args | Out-Null; exit 0 }
+        catch { Fail "Не удалось запросить права администратора для остановки подтверждённого Cosmos Mastra PID $pidOnPort. Процесс не изменён. $($_.Exception.Message)" }
+      }
+      Fail "Не удалось остановить подтверждённый Cosmos Mastra PID $pidOnPort. Процесс не изменён. Причина: $stopError"
+    }
     for($i=0;$i -lt 20 -and (Test-Port 8091);$i++){Start-Sleep -Milliseconds 250}
     if(Test-Port 8091){Fail "Старый Mastra PID $pidOnPort не освободил порт 8091."}
     if(Test-Path -LiteralPath $ProcessList){
