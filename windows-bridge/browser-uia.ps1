@@ -57,9 +57,9 @@ public static class CosmosKeyboardInput {
   function Get-PatternNames($el){$names=New-Object System.Collections.Generic.List[string];$checks=@(@('Invoke',[System.Windows.Automation.InvokePattern]::Pattern),@('Value',[System.Windows.Automation.ValuePattern]::Pattern),@('SelectionItem',[System.Windows.Automation.SelectionItemPattern]::Pattern),@('ExpandCollapse',[System.Windows.Automation.ExpandCollapsePattern]::Pattern),@('Scroll',[System.Windows.Automation.ScrollPattern]::Pattern),@('Text',[System.Windows.Automation.TextPattern]::Pattern));foreach($item in $checks){try{$null=$el.GetCurrentPattern($item[1]);$names.Add([string]$item[0])}catch{}};return @($names.ToArray())}
   function Get-Tabs(){ $list=New-Object System.Collections.Generic.List[object];$idx=0;foreach($el in $all){try{if((Get-Type $el)-eq 'ControlType.TabItem'){$list.Add([pscustomobject]@{index=$idx;title=(Get-Name $el);selected=[bool]$el.Current.IsKeyboardFocusable -and ((Get-Name $el)-eq (Get-Name $el));enabled=[bool]$el.Current.IsEnabled});$idx++}}catch{}};return @($list.ToArray()) }
   function Get-ForegroundIdentity(){
-    $hwnd=[CosmosWindowProbe]::GetForegroundWindow();[uint32]$pid=0
-    [void][CosmosWindowProbe]::GetWindowThreadProcessId($hwnd,[ref]$pid)
-    return [pscustomobject]@{Hwnd=$hwnd;Pid=[int]$pid}
+    $hwnd=[CosmosWindowProbe]::GetForegroundWindow();[uint32]$processId=0
+    [void][CosmosWindowProbe]::GetWindowThreadProcessId($hwnd,[ref]$processId)
+    return [pscustomobject]@{Hwnd=$hwnd;Pid=[int]$processId}
   }
   function Assert-TargetWindowForeground([string]$action){
     $current=Get-ForegroundIdentity
