@@ -104,12 +104,13 @@ test("Edge UI Automation is isolated in the dedicated module and uses the existi
   assert.match(browserUiaPs, /Default/);
 });
 
-test("public HTTP reader sends browser-like headers and rejects anti-bot stubs as page content", () => {
-  assert.match(bridge, /Chrome\/120\.0\.0\.0 Safari\/537\.36/);
-  assert.match(bridge, /Accept-Language": "ru-RU,ru;q=0\.9,en;q=0\.8/);
-  assert.match(bridge, /браузер\.\{0,40\}устарел/);
-  assert.match(bridge, /const javascriptPrompt = \/javascript\/i\.test\(fetched\.body\)/);
-  assert.match(bridge, /blocked: true/);
-  assert.match(bridge, /НЕ делай выводов об авторизации/);
-  assert.match(bridge, /if\(page\.blocked===true\)/);
+test("public HTTP reader validates public destinations, limits response size, and extracts static HTML", () => {
+  assert.match(bridge, /async function requestPublicPage\(input, redirects = 0\)/);
+  assert.match(bridge, /dns\.lookup\(host, \{ all: true, verbatim: true \}\)/);
+  assert.match(bridge, /addresses\.some\(item => !isPublicIp\(item\.address\)\)/);
+  assert.match(bridge, /Mozilla\/5\.0 \(compatible; CosmosAssistant\/0\.7\.6\)/);
+  assert.match(bridge, /redirects > 5/);
+  assert.match(bridge, /bytes > 1024 \* 1024/);
+  assert.match(bridge, /async function fetchWebPage\(input\)/);
+  assert.match(bridge, /Текст публичной страницы извлечён без запуска JavaScript/);
 });
