@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$PayloadBase64)
+﻿param([Parameter(Mandatory=$true)][string]$PayloadBase64)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)
 try {
