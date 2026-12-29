@@ -1,12 +1,12 @@
-const ACTION_VERB = /(?:^|[^\\p{L}])(?:найди|найти|открой|открыть|прочитай|прочитать|проверь|проверить|покажи|показать|введи|ввести|нажми|нажать|выгрузи|выгрузить|запусти|запустить|создай|создать|сохрани|сохранить|удали|удалить|отправь|отправить|опубликуй|опубликовать|скачай|скачать|загрузи|загрузить|сгенерируй|сгенерировать|переключи|переключить|посмотри|посмотреть|получи|получить|кликни|выполни|выполнить|поищи|поискать|find|open|read|check|show|enter|click|search|launch|create|save|delete|send|publish|download|upload|generate|switch)(?=$|[^\\p{L}])/iu;
-const ACTION_TARGET = /(?:браузер|edge|вкладк|страниц|сайт|интернет|веб|поиск|файл|папк|документ|исходн|код|репозитор|github|компьютер|\\bпк\\b|windows|bridge|интерфейс|окно|элемент|изображ|картин|фото|ваканс|резюме|работодател|товар|цен|заказ|загрузк|telegram|vk|проект)/iu;
+const ACTION_VERB = /(?:^|[\s,;:])(?:найди|открой|прочитай|проверь|покажи|введи|нажми|выгрузи|запусти|создай|сохрани|удали|отправь|опубликуй|скачай|загрузи|сгенерируй|переключи|посмотри|получи|кликни|выполни|поищи|сделай\s+(?:поиск|запрос|скриншот)|find|open|read|check|show|enter|click|search|launch|create|save|delete|send|publish|download|upload|generate|switch)(?=$|[\s,;:.!?])/i;
+const ACTION_TARGET = /браузер|edge|вкладк|страниц|сайт|интернет|веб|поиск|файл|папк|документ|исходн|репозитор|github|компьютер|(?:^|[\s,;:])пк(?:$|[\s,;:.!?])|windows|bridge|интерфейс|окно|элемент|изображ|картин|фото|ваканс|резюме|работодател|товар|цен|заказ|загрузк|telegram|vk|проект|excel|таблиц|ссылк|приложен|программ/i;
+const DELEGATED_ACTION = /(?:нужно|надо|помоги|можешь|сможешь|прошу|пожалуйста|давай|можно)\s+(?:мне\s+)?(?:найти|открыть|прочитать|проверить|показать|ввести|нажать|выгрузить|запустить|создать|сохранить|удалить|отправить|опубликовать|скачать|загрузить|сгенерировать|переключить|посмотреть|получить|выполнить|поискать|find|open|read|check|show|search|create|generate)(?=$|[\s,;:.!?])/i;
 
 export function requiresToolExecution(prompt) {
   const value = String(prompt || "").trim();
-  if (!value) return false;
-  const directAction = ACTION_VERB.test(value);
-  const delegatedAction = /(?:нужно|надо|помоги|можешь|сможешь|прошу|пожалуйста)\\s+(?:мне\\s+)?(?:найти|открыть|прочитать|проверить|показать|ввести|нажать|выгрузить|запустить|создать|сохранить|удалить|отправить|опубликовать|скачать|загрузить|сгенерировать|переключить|посмотреть|получить|выполнить|поискать|find|open|read|check|show|search|create|generate)(?=$|[^\\p{L}])/iu.test(value);
-  return ACTION_TARGET.test(value) && (directAction || delegatedAction);
+  if (!value || !ACTION_TARGET.test(value)) return false;
+  if (/^(?:как|почему|зачем|что такое|объясни|расскажи)\s/i.test(value) && !ACTION_VERB.test(value)) return false;
+  return ACTION_VERB.test(value) || DELEGATED_ACTION.test(value);
 }
 
 export function isToolFailure(result) {
@@ -26,14 +26,14 @@ export function recordToolFailure(task, tool, code) {
 function failureSummary(task) {
   const failures = Array.isArray(task?.toolFailures) ? task.toolFailures : [];
   return failures.map(item => "- " + String(item.tool || "unknown_tool") + ": " +
-    String(item.code || "TOOL_ERROR") + " — Bridge не подтвердил выполнение операции.").join("\\n");
+    String(item.code || "TOOL_ERROR") + " — Bridge не подтвердил выполнение операции.").join("\n");
 }
 
 export function appendToolAudit(answer, task) {
   const failures = Array.isArray(task?.toolFailures) ? task.toolFailures : [];
   if (!failures.length) return String(answer || "");
-  return String(answer || "") + "\\n\\nПроверка исполнения по ответам Bridge:\\n" + failureSummary(task) +
-    "\\nЭто журнал неуспешных попыток; он не подтверждает последующее состояние интерфейса.";
+  return String(answer || "") + "\n\nПроверка исполнения по ответам Bridge:\n" + failureSummary(task) +
+    "\nЭто журнал неуспешных попыток; он не подтверждает последующее состояние интерфейса.";
 }
 
 export function finalizeTaskAnswer(answer, task) {
@@ -43,8 +43,8 @@ export function finalizeTaskAnswer(answer, task) {
   }
   const failures = Array.isArray(task?.toolFailures) ? task.toolFailures : [];
   if (task?.requiresExecution && failures.length) {
-    return "Действие не подтверждено. Во время выполнения инструменты сообщили об ошибках, поэтому результат нельзя считать выполненным.\\n\\nПричины:\\n" +
-      failureSummary(task) + "\\n\\nТекстовый ответ модели не используется как доказательство успешного выполнения.";
+    return "Действие не подтверждено. Во время выполнения инструменты сообщили об ошибках, поэтому результат нельзя считать выполненным.\n\nПричины:\n" +
+      failureSummary(task) + "\n\nТекстовый ответ модели не используется как доказательство успешного выполнения.";
   }
   return appendToolAudit(text, task);
 }
