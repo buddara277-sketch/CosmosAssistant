@@ -13,6 +13,25 @@ const githubMonitor = require("./github-monitor");
 const visionRuntime = require("./vision-runtime");
 const browserUia = require("./browser-uia");
 
+function sourceFingerprint(filePath) {
+  try {
+    const bytes = fs.readFileSync(filePath);
+    return { path: filePath, sha256: crypto.createHash("sha256").update(bytes).digest("hex") };
+  } catch {
+    return { path: filePath, sha256: null };
+  }
+}
+
+const BRIDGE_RUNTIME_INFO = Object.freeze({
+  entrypoint: __filename,
+  workingDirectory: process.cwd(),
+  sourceFiles: {
+    server: sourceFingerprint(__filename),
+    browserUia: sourceFingerprint(path.join(__dirname, "browser-uia.js")),
+    browserUiaPowerShell: sourceFingerprint(path.join(__dirname, "browser-uia.ps1"))
+  }
+});
+
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.COSMOS_BRIDGE_PORT || 47821);
 const DATA_DIR = path.join(os.homedir(), ".cosmos-pc-bridge");
@@ -1693,7 +1712,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/vision/stop") return send(res, 200, visionRuntime.stopCapture());
     if (req.method === "GET" && url.pathname === "/api/status") {
       return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.15",
-        platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(),
+        platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(), runtime: BRIDGE_RUNTIME_INFO,
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
     if (req.method === "GET" && url.pathname === "/api/drives") return send(res, 200, { drives: localRoots(), searchRoots: searchRoots() });
