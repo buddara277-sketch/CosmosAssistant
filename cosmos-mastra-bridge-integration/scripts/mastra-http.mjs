@@ -81,7 +81,7 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
   if(!reserveToolCall(activeTask))return{ok:false,code:"TOOL_BUDGET_EXCEEDED",error:"Достигнут лимит вызовов инструментов."};
   activeTask.seen.add(sig);activeTask.duplicateCalls=0;
   const started=Date.now();await log("tool_start",{taskId:activeTask.id,tool:def.name,args,call:activeTask.calls});
-  try{const out=await bridge("/api/agent/tools/execute",{method:"POST",body:JSON.stringify({name:def.name,args})}),result=out.result,failed=result&&typeof result==="object"&&(result.ok===false||result.success===false||Boolean(result.error));
+  try{const out=await bridge("/api/agent/tools/execute",{method:"POST",body:JSON.stringify({name:def.name,args})}),result=out.result,failed=result&&typeof result==="object"&&(result.ok===false||result.success===false||Boolean(result.error)||result.verified===false||(result.dispatchAttempted===true&&result.verified!==true));
    if(result?.confirmationRequired){await log("tool_confirmation_required",{taskId:activeTask.id,tool:def.name,args,confirmationId:result.confirmationId,label:result.label,expiresAt:result.expiresAt});return{ok:true,result}}
    await log(failed?"tool_failure":"tool_success",{taskId:activeTask.id,tool:def.name,args,durationMs:Date.now()-started,result});
    if(failed)return{ok:false,code:result.code||"TOOL_FAILED",error:result.error||result.message||"Действие не выполнено.",retryable:Boolean(result.retryable)};if(browserMutationTools.has(def.name))activeTask.browserEpoch=(activeTask.browserEpoch||0)+1;return{ok:true,result}
