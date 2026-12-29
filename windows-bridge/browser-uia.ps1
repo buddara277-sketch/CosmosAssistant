@@ -13,6 +13,26 @@ public static class CosmosWindowProbe {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 }
+public static class CosmosKeyboardInput {
+  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION U; }
+  [StructLayout(LayoutKind.Explicit)] public struct INPUTUNION {
+    [FieldOffset(0)] public KEYBDINPUT ki;
+  }
+  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT {
+    public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public UIntPtr dwExtraInfo;
+  }
+  [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, INPUT[] inputs, int size);
+  public static int[] SendUnicodeText(string value) {
+    INPUT[] items = new INPUT[value.Length * 2];
+    for (int i = 0; i < value.Length; i++) {
+      items[i * 2].type = 1; items[i * 2].U.ki.wScan = value[i]; items[i * 2].U.ki.dwFlags = 4;
+      items[i * 2 + 1].type = 1; items[i * 2 + 1].U.ki.wScan = value[i]; items[i * 2 + 1].U.ki.dwFlags = 6;
+    }
+    uint sent = SendInput((uint)items.Length, items, Marshal.SizeOf(typeof(INPUT)));
+    int error = sent == items.Length ? 0 : Marshal.GetLastWin32Error();
+    return new int[] { items.Length, (int)sent, error };
+  }
+}
 '@
   $foregroundHwnd=[CosmosWindowProbe]::GetForegroundWindow();[uint32]$foregroundPid=0
   [void][CosmosWindowProbe]::GetWindowThreadProcessId($foregroundHwnd,[ref]$foregroundPid)
@@ -36,7 +56,28 @@ public static class CosmosWindowProbe {
   function Get-RuntimeId($el){try{return (@($el.GetRuntimeId()) -join '.') }catch{return ''}}
   function Get-PatternNames($el){$names=New-Object System.Collections.Generic.List[string];$checks=@(@('Invoke',[System.Windows.Automation.InvokePattern]::Pattern),@('Value',[System.Windows.Automation.ValuePattern]::Pattern),@('SelectionItem',[System.Windows.Automation.SelectionItemPattern]::Pattern),@('ExpandCollapse',[System.Windows.Automation.ExpandCollapsePattern]::Pattern),@('Scroll',[System.Windows.Automation.ScrollPattern]::Pattern),@('Text',[System.Windows.Automation.TextPattern]::Pattern));foreach($item in $checks){try{$null=$el.GetCurrentPattern($item[1]);$names.Add([string]$item[0])}catch{}};return @($names.ToArray())}
   function Get-Tabs(){ $list=New-Object System.Collections.Generic.List[object];$idx=0;foreach($el in $all){try{if((Get-Type $el)-eq 'ControlType.TabItem'){$list.Add([pscustomobject]@{index=$idx;title=(Get-Name $el);selected=[bool]$el.Current.IsKeyboardFocusable -and ((Get-Name $el)-eq (Get-Name $el));enabled=[bool]$el.Current.IsEnabled});$idx++}}catch{}};return @($list.ToArray()) }
-  function Focus-Window(){try{$shell=New-Object -ComObject WScript.Shell;$null=$shell.AppActivate($window.Title)}catch{}}
+  function Get-ForegroundIdentity(){
+    $hwnd=[CosmosWindowProbe]::GetForegroundWindow();[uint32]$pid=0
+    [void][CosmosWindowProbe]::GetWindowThreadProcessId($hwnd,[ref]$pid)
+    return [pscustomobject]@{Hwnd=$hwnd;Pid=[int]$pid}
+  }
+  function Assert-TargetWindowForeground([string]$action){
+    $current=Get-ForegroundIdentity
+    if($current.Hwnd -ne $window.Hwnd -or $current.Pid -ne $window.Pid){
+      throw "TARGET_WINDOW_NOT_FOREGROUND: действие '$action' отменено. Целевое окно Edge HWND=$($window.Hwnd), PID=$($window.Pid); активное HWND=$($current.Hwnd), PID=$($current.Pid). Переключись на нужное окно Edge и повтори."
+    }
+  }
+  function Assert-ElementBelongsToTarget($el){
+    try{$elementPid=[int]$el.Current.ProcessId}catch{throw 'Не удалось проверить PID UIA-элемента.'}
+    if($elementPid -ne $window.Pid){throw "UIA_ELEMENT_WRONG_PROCESS: элемент принадлежит PID=$elementPid, целевое окно Edge PID=$($window.Pid)."}
+  }
+  function Find-CurrentElementByRuntimeId([string]$runtimeId){
+    $fresh=$window.Element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+    $matches=New-Object System.Collections.Generic.List[object]
+    foreach($candidate in $fresh){try{if((Get-RuntimeId $candidate) -eq $runtimeId){$matches.Add($candidate)}}catch{}}
+    if($matches.Count -ne 1){throw "UIA_ELEMENT_STALE: после действия элемент runtimeId=$runtimeId не найден однозначно в обновлённом дереве."}
+    return $matches[0]
+  }
   switch([string]$p.action){
     'list_tabs' {
       $tabs=New-Object System.Collections.Generic.List[object];$windex=0
@@ -123,20 +164,37 @@ public static class CosmosWindowProbe {
       $hits=@($all|Where-Object{try{$name=Get-Name $_;$type=Get-Type $_;$aid=[string]$_.Current.AutomationId;$help=[string]$_.Current.HelpText;$rid=Get-RuntimeId $_;$match=if($runtimeId){$rid -eq $runtimeId}else{($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -ge 0) -or ($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -ge 0) -or ($help.IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -ge 0)};(-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and $match -and (-not $typeFilter -or $type -like ('*'+$typeFilter+'*'))}catch{$false}})
       if($hits.Count-ne 1){throw "Элемент '$q' найден не однозначно (совпадений: $($hits.Count)). Сначала вызови get_browser_controls с фильтром."}
       $el=$hits[0];$label=Get-Name $el
+      Assert-TargetWindowForeground 'click';Assert-ElementBelongsToTarget $el
       $risky='(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|отклик|подпис|лайк|сохран|добав|корзин|регист|войти|вход|авторизац|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|subscribe|like|save|add|cart|register|login|sign\s?in|follow|invite|share)'
       if($label -match $risky -and -not $p.confirmed){@{ok=$false;code='CONFIRMATION_REQUIRED';error="Нажатие '$label' может выполнить внешнее действие и требует подтверждения."}|ConvertTo-Json -Compress;exit 0}
       $done=$false
       foreach($pattern in @([System.Windows.Automation.InvokePattern]::Pattern,[System.Windows.Automation.SelectionItemPattern]::Pattern,[System.Windows.Automation.ExpandCollapsePattern]::Pattern)){try{$pat=$el.GetCurrentPattern($pattern);if($pattern-eq[System.Windows.Automation.InvokePattern]::Pattern){$pat.Invoke()}elseif($pattern-eq[System.Windows.Automation.SelectionItemPattern]::Pattern){$pat.Select()}else{$pat.Expand()};$done=$true;break}catch{}}
       if(-not$done){throw 'Для найденного элемента нет доступного Invoke/SelectionItem/ExpandCollapse pattern.'}
-      @{ok=$true;label=$label;controlType=(Get-Type $el);message="Нажат элемент '$label' через Windows UI Automation."}|ConvertTo-Json -Compress
+      Assert-TargetWindowForeground 'click post-action'
+      @{ok=$false;code='ACTION_SENT_UNVERIFIED';actionSent=$true;verified=$false;label=$label;controlType=(Get-Type $el);error="Команда нажатия '$label' отправлена, но изменение интерфейса не подтверждено. Не повторяй клик; сначала получи новый снимок страницы и проверь результат."}|ConvertTo-Json -Compress
     }
     'type' {
       $q=[string]$p.args.field;$value=[string]$p.args.text;$runtimeId=[string]$p.args.runtimeId
       if((-not$q -and -not$runtimeId) -or $value.Length -gt 12000){throw 'Укажи field или runtimeId; текст не должен превышать 12000 символов.'}
-      $hits=@($all|Where-Object{try{$type=Get-Type $_;$name=Get-Name $_;$aid=[string]$_.Current.AutomationId;$help=[string]$_.Current.HelpText;$rid=Get-RuntimeId $_;$match=if($runtimeId){$rid -eq $runtimeId}else{($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($help.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)};($type -eq 'ControlType.Edit') -and (-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and (-not $_.Current.IsPassword) -and $match}catch{$false}})
+      $hits=@($all|Where-Object{try{$type=Get-Type $_;$name=Get-Name $_;$aid=[string]$_.Current.AutomationId;$help=[string]$_.Current.HelpText;$rid=Get-RuntimeId $_;$match=if($runtimeId){$rid -eq $runtimeId}else{($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($help.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)};($type -eq 'ControlType.Edit') -and (-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and (-not $_.Current.IsPassword) -and $match}catch{$false}})}
       if($hits.Count-ne 1){throw "Поле '$q' не найдено однозначно (совпадений: $($hits.Count))."}
-      $el=$hits[0];try{$pat=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);if($pat.Current.IsReadOnly){throw 'Поле только для чтения.'};$pat.SetValue($value);$read=[string]$pat.Current.Value;if($read-ne$value){throw 'Проверка введённого текста не пройдена.'}}catch{throw "Не удалось ввести текст через UI Automation: $($_.Exception.Message)"}
-      @{ok=$true;field=(Get-Name $el);verified=$true;value=$read;message='Текст введён и проверен чтением обратно.'}|ConvertTo-Json -Depth 4 -Compress
+      $el=$hits[0];Assert-TargetWindowForeground 'type';Assert-ElementBelongsToTarget $el
+      $runtimeId=Get-RuntimeId $el
+      $el.SetFocus()
+      Start-Sleep -Milliseconds 100
+      Assert-TargetWindowForeground 'type after focus'
+      if(-not [bool]$el.Current.HasKeyboardFocus){throw 'UIA_FOCUS_NOT_CONFIRMED: целевое поле не получило клавиатурный фокус.'}
+      [System.Windows.Forms.SendKeys]::SendWait('^a')
+      $stats=[CosmosKeyboardInput]::SendUnicodeText($value)
+      if($stats[0] -ne $stats[1]){throw "SENDINPUT_PARTIAL: отправлено $($stats[1]) из $($stats[0]) событий; Win32 error=$($stats[2])."}
+      Start-Sleep -Milliseconds 120
+      Assert-TargetWindowForeground 'type post-input'
+      $afterEl=Find-CurrentElementByRuntimeId $runtimeId
+      Assert-ElementBelongsToTarget $afterEl
+      if(-not [bool]$afterEl.Current.HasKeyboardFocus){throw 'UIA_FOCUS_LOST: после ввода целевое поле потеряло клавиатурный фокус.'}
+      $read=Get-Value $afterEl
+      if($read -ne $value){throw "INPUT_READBACK_MISMATCH: физический ввод отправлен, но значение поля не совпало. Получено: '$read'."}
+      @{ok=$true;field=(Get-Name $afterEl);verified=$true;verification='foreground_sendinput_value_readback';requestedEvents=$stats[0];sentEvents=$stats[1];value=$read;message='Текст отправлен как реальные клавиатурные события в активное окно; фокус и значение поля проверены повторным чтением UIA.'}|ConvertTo-Json -Depth 4 -Compress
     }
     'press_key' {
       $key=[string]$p.args.key;$allowed=@('ENTER','TAB','ESC','ESCAPE','UP','DOWN','LEFT','RIGHT','SPACE','CTRL+A','CTRL+L','CTRL+F','PAGEDOWN','PAGEUP')
@@ -149,18 +207,21 @@ public static class CosmosWindowProbe {
           @{ok=$false;code='CONFIRMATION_REQUIRED';error='Enter может отправить форму. Для безопасного поиска фокус должен быть на распознанном поисковом поле; иначе требуется подтверждение.'}|ConvertTo-Json -Compress;exit 0
         }
       }
-      Focus-Window
+      Assert-TargetWindowForeground 'press_key'
       $map=@{'ENTER'='{ENTER}';'TAB'='{TAB}';'ESC'='{ESC}';'ESCAPE'='{ESC}';'UP'='{UP}';'DOWN'='{DOWN}';'LEFT'='{LEFT}';'RIGHT'='{RIGHT}';'SPACE'=' ';'CTRL+A'='^a';'CTRL+L'='^l';'CTRL+F'='^f';'PAGEDOWN'='{PGDN}';'PAGEUP'='{PGUP}'}
       [System.Windows.Forms.SendKeys]::SendWait($map[$key.ToUpperInvariant()])
-      @{ok=$true;key=$key;message='Клавиша отправлена активному окну Edge.'}|ConvertTo-Json -Compress
+      Assert-TargetWindowForeground 'press_key post-action'
+      @{ok=$false;code='KEY_DISPATCH_UNVERIFIED';dispatchAttempted=$true;verified=$false;key=$key;error="Клавиша $key передана в активное окно Edge, но изменение страницы не подтверждено. Не повторяй клавишу; сначала получи новый снимок UIA и сравни состояние."}|ConvertTo-Json -Compress
     }
     'scroll' {
+      Assert-TargetWindowForeground 'scroll'
       $direction=[string]$p.args.direction;if($direction-notin@('up','down')){throw 'Направление должно быть up или down.'}
       $docs=@($all|Where-Object{(Get-Type $_)-eq'ControlType.Document'-and-not $_.Current.IsOffscreen})
       $done=$false
       foreach($doc in $docs){try{$sp=$doc.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern);if($sp.Current.VerticallyScrollable){$amount=if($direction-eq'down'){[System.Windows.Automation.ScrollAmount]::LargeIncrement}else{[System.Windows.Automation.ScrollAmount]::LargeDecrement};$sp.Scroll($amount,[System.Windows.Automation.ScrollAmount]::NoAmount);$done=$true;break}}catch{}}
-      if(-not$done){Focus-Window;$send=if($direction-eq'down'){'{PGDN}'}else{'{PGUP}'};[System.Windows.Forms.SendKeys]::SendWait($send)}
-      @{ok=$true;direction=$direction;message='Прокрутка страницы выполнена.'}|ConvertTo-Json -Compress
+      if(-not$done){Assert-TargetWindowForeground 'scroll fallback';$send=if($direction-eq'down'){'{PGDN}'}else{'{PGUP}'};[System.Windows.Forms.SendKeys]::SendWait($send)}
+      Assert-TargetWindowForeground 'scroll post-action'
+      @{ok=$false;code='SCROLL_DISPATCH_UNVERIFIED';dispatchAttempted=$true;verified=$false;direction=$direction;error='Прокрутка отправлена, но изменение видимой области не подтверждено. Получи новый снимок страницы; не повторяй действие автоматически.'}|ConvertTo-Json -Compress
     }
     default {throw 'Неизвестное действие UI Automation.'}
   }
