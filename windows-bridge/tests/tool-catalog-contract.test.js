@@ -95,15 +95,18 @@ test("vision capture can restart after stop and exposes a bounded first-frame wa
   assert.match(vision, /module\.exports=\{setFrame,getFrame,waitForFrame,clearFrame,status,startCapture,stopCapture,performDesktopAction\}/);
 });
 
-test("GigaChat image generation uses supported parameters and detects the returned image format", () => {
+test("GigaChat images are always normalized to JPEG and saved under Downloads", () => {
+  const imageJpeg = readFileSync(new URL("../../cosmos-mastra-bridge-integration/scripts/image-jpeg.mjs", import.meta.url), "utf8");
   assert.match(mastra, /body:JSON\.stringify\(\{model:"gpt-image-1",prompt,n:1,response_format:"b64_json"\}\)/);
-  assert.doesNotMatch(mastra, /output_format:/, "The GigaChat image route does not support output_format");
-  assert.match(mastra, /mimeType="image\/jpeg";extension="jpg"/);
-  assert.match(mastra, /mimeType="image\/png";extension="png"/);
-  assert.match(mastra, /mimeType="image\/webp";extension="webp"/);
+  assert.doesNotMatch(mastra, /output_format:/);
+  assert.match(mastra, /const bytes=await ensureJpeg\(sourceBytes\)/);
+  assert.match(mastra, /const mimeType="image\/jpeg",extension="jpg"/);
+  assert.match(mastra, /path\.join\(OUTPUT_DIR,"gigachat-images"\)/);
   assert.match(mastra, /createHash\("sha256"\)\.update\(bytes\)\.digest\("hex"\)/);
   assert.match(mastra, /flag:"wx"/);
-  assert.match(mastra, /fileName="gigachat-"\+digest\.slice\(0,24\)\+"\."\+extension/);
+  assert.match(imageJpeg, /image\/jpeg/);
+  assert.match(imageJpeg, /EncoderParameter/);
+  assert.match(imageJpeg, /JPEG_CONVERSION_PLATFORM_UNSUPPORTED/);
 });
 
 test("agent instructions use the available UIA tool names and do not direct the model to CDP tools", () => {
