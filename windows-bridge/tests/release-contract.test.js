@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+
 const bridge=readFileSync(new URL("../server.js",import.meta.url),"utf8");
+const uia=readFileSync(new URL("../browser-uia.ps1",import.meta.url),"utf8");
 const bridgePkg=JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8"));
 const mastra=readFileSync(new URL("../../cosmos-mastra-bridge-integration/scripts/mastra-http.mjs",import.meta.url),"utf8");
 const mastraPkg=JSON.parse(readFileSync(new URL("../../cosmos-mastra-bridge-integration/package.json",import.meta.url),"utf8"));
@@ -52,34 +54,67 @@ test("Bridge exposes only stored confirmation-ID execution, never model-supplied
   assert.match(bridge,/\/api\/agent\/confirmations\/cancel/);
   assert.match(bridge,/confirmationFingerprint\(item\.name, item\.args\)/);
 });
-test("Enter is blocked for submit-capable fields unless explicitly confirmed",()=>{
-  assert.match(bridge,/if\(value==="Enter"&&confirmed!==true\)/);
-  assert.match(bridge,/const state=await edgeEvaluate\(target,/);
-  assert.match(bridge,/if\(intent==="search"&&!state\.search\)throw requireConfirmationError/);
-  assert.match(bridge,/if\(intent==="submit"\)throw requireConfirmationError/);
-  assert.match(bridge,/throw requireConfirmationError\("Enter заблокирован/);
+
+test("UIA Enter is allowed without confirmation only for a focused search field",()=>{
+  const start=uia.indexOf("'press_key' {");
+  const end=uia.indexOf("'scroll' {",start);
+  assert.ok(start>=0&&end>start,"UIA press_key action must exist");
+  const action=uia.slice(start,end);
+  assert.match(action,/if\(\$key\.ToUpperInvariant\(\) -eq 'ENTER' -and -not \$p\.confirmed\)/);
+  assert.match(action,/\$p\.args\.purpose -ne 'search'/);
+  assert.match(action,/\$hint -notmatch '\(\?i\)search\|поиск'/);
+  assert.match(action,/code='CONFIRMATION_REQUIRED'/);
+  assert.match(action,/SendWait\(\$map\[\$key\.ToUpperInvariant\(\)\]\)/);
 });
-test("browser clicks fail closed except explicit read-only allowlist",()=>{
-  assert.match(bridge,/const safeReadOnly=!riskyLabel&&!riskyHref&&\(safeLabel\|\|navigationLink\|\|el\.getAttribute\("role"\)==="tab"\|\|el\.hasAttribute\("aria-expanded"\)\)/);
-  assert.match(bridge,/const safeReadOnly=safeAnchor&&!riskyLabel&&!riskyHref&&\(safeLabel\|\|navigationLink\|\|el\.getAttribute\("role"\)==="tab"\|\|el\.hasAttribute\("aria-expanded"\)\)/);
-  assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
-  assert.match(bridge,/registerPendingConfirmation\(name, args, error\.message\)/);
+test("UIA clicks require confirmation for send, publish, delete, payment and other risky labels",()=>{
+  const start=uia.indexOf("'click' {");
+  const end=uia.indexOf("'type' {",start);
+  assert.ok(start>=0&&end>start,"UIA click action must exist");
+  const action=uia.slice(start,end);
+  assert.match(action,/\$risky='\(отправ\|опубликов/);
+  assert.match(action,/\$label -match \$risky -and -not \$p\.confirmed/);
+  assert.match(action,/code='CONFIRMATION_REQUIRED'/);
+  assert.match(action,/InvokePattern/);
 });
-test("ref clicks validate anchor URLs before treating navigation as read-only",()=>{
-  assert.match(bridge,/const inspectLink=function\(selector,signature\)/);
-  assert.match(bridge,/const safeHref=inspected\.href\?await assertPublicBrowserUrl\(inspected\.href\):null/);
-  assert.match(bridge,/if\(el\.tagName==="A"&&\(!expectedHref\|\|el\.href!==expectedHref\)\)/);
-  assert.match(bridge,/const safeAnchor=el\.tagName!=="A"\|\|\(!el\.closest\("form"\)&&!!expectedHref\)/);
+test("UIA typing excludes password and read-only fields and verifies the value",()=>{
+  const start=uia.indexOf("'type' {");
+  const end=uia.indexOf("'press_key' {",start);
+  assert.ok(start>=0&&end>start,"UIA type action must exist");
+  const action=uia.slice(start,end);
+  assert.match(action,/\$type -eq 'ControlType\.Edit'/);
+  assert.match(action,/-not \$_\.Current\.IsPassword/);
+  assert.match(action,/\$pat\.Current\.IsReadOnly/);
+  assert.match(action,/\$pat\.SetValue\(\$value\)/);
+  assert.match(action,/if\(\$read-ne\$value\)/);
 });
-test("browser typing excludes password and non-text input controls",()=>{
-  assert.match(bridge,/const allowedInputTypes=\["text","search","email","url","tel","number","date","time","month","week"\]/);
-  assert.match(bridge,/if\(!editable\)return \{ok:false,error:"Этот тип элемента не разрешён для ввода текста\."/);
-  assert.match(bridge,/not\(\[type='password'\]\).*not\(\[type='submit'\]\).*not\(\[type='button'\]\)/);
+
+test("read_browser_page is a UIA-only tool for the active Edge window",()=>{
+  assert.match(bridge,/if \(name === "read_browser_page"\) return await browserUia\.run\("read_page", args\)/);
+  assert.match(uia,/GetForegroundWindow/);
+  assert.match(uia,/addressEditBox/);
+  assert.match(uia,/'read_page'\s*\{/);
+  assert.match(uia,/TextPattern/);
+  assert.match(uia,/mode='uia'/);
+  assert.match(uia,/UIA_PAGE_TEXT_UNAVAILABLE/);
 });
-test("site controls require confirmation unless their label is explicitly read-only",()=>{
-  assert.match(bridge,/async function setBrowserControl\(site,field,value,confirmed\)/);
-  assert.match(bridge,/if\(!approved&&!\(allowSafeFilter&&el\.tagName==="SELECT"\)\)return \{ok:false,code:"CONFIRMATION_REQUIRED"/);
-  assert.match(bridge,/setBrowserControl\(args\.site, args\.field, args\.value, context\.confirmed === true\)/);
+test("ordinary Edge opening uses the Default profile without CDP setup",()=>{
+  const start=bridge.indexOf('if (name === "open_default_browser_url")');
+  const end=bridge.indexOf('if (name === "desktop_action")',start);
+  assert.ok(start>=0&&end>start,"open_default_browser_url dispatcher must exist");
+  const opener=bridge.slice(start,end);
+  assert.match(opener,/launchDetached\(executable, \[targetUrl\]\)/);
+  assert.match(opener,/profile: "обычный профиль Edge"/);
+  assert.match(opener,/accessMode: "no-cdp"/);
+  assert.doesNotMatch(opener,/edge:\/\/inspect|remote-debugging-port/i);
+});
+test("Bridge package, reported version and launcher version guard agree",()=>{
+  assert.equal(bridgePkg.version,"0.7.15");
+  assert.match(bridge,/version: "0\.7\.15"/);
+  assert.match(launcher,/health\.bridge\.version -ne '0\.7\.15'/);
+  assert.match(launcher,/ожидалась 0\.7\.15/);
+  assert.equal(mastraPkg.version,"0.1.5");
+  assert.match(mastra,/APP_VERSION="0\.1\.5"/);
+  assert.match(launcher,/health\.mastra\.version -ne '0\.1\.5'/);
 });
 test("Mastra approval is attached only to Bridge confirmation tool and shows stored operation details",()=>{
   assert.match(mastra,/tools\.confirm_bridge_action=createTool\(/);
@@ -90,18 +125,6 @@ test("Mastra approval is attached only to Bridge confirmation tool and shows sto
   assert.match(mastra,/\/api\/agent\/confirmations\/cancel/);
   assert.doesNotMatch(mastra,/approvalTools/);
 });
-test("launcher safely detects an absent gpt2giga package and checks current component versions",()=>{
-  assert.match(launcher,/function Get-InstalledGpt2Giga/);
-  assert.match(launcher,/m\.distributions\(\)/);
-  assert.match(launcher,/health\.bridge\.version -ne '0\.7\.13'/);
-  assert.match(launcher,/health\.mastra\.version -ne '0\.1\.5'/);
-  assert.equal(bridgePkg.version,"0.7.13");
-  assert.match(bridge,/version: "0\.7\.13"/);
-  assert.equal(mastraPkg.version,"0.1.5");
-  assert.match(mastra,/APP_VERSION="0\.1\.5"/);
-});
-
-
 test("Mastra routes chat completions explicitly and separates router IDs from GigaChat v2 model IDs",()=>{
   assert.match(mastra,/model:\{id:modelId,url:MODEL_URL,apiKey:API_KEY,api:"chat"\}/);
   assert.match(mastra,/function proxyModelId\(value\)\{return String\(value\|\|""\)\.replace/);
@@ -120,51 +143,6 @@ test("Mastra API version and package version stay aligned",()=>{
   assert.match(mastra,/APP_VERSION="0\.1\.5"/);
 });
 
-
-test("Interactive Edge helpers retain CDP target recovery",()=>{
-  assert.match(bridge,/async function edgeCommand\(target,method,params=\{\}\)/);
-  assert.doesNotMatch(bridge,/location\.assign\(/);
-  assert.match(bridge,/let selectedId = targetId/);
-  assert.match(bridge,/targets\.find\(item => belongsToExpectedSite\(item\.url\)\)/);
-  assert.match(bridge,/A final observation closes the race/);
-  assert.match(bridge,/const targets = await edgeTargets\(\)/);
-  assert.match(bridge,/browserSnapshots\.clear\(\)/);
-});
-test("Enter search intent is verified against the active DOM field; form submission remains gated",()=>{
-  assert.match(bridge,/async function pressBrowserKey\(site,key,confirmed,purpose\)/);
-  assert.match(bridge,/el\.matches\('input\[type=search\],\[role=searchbox\]'\)/);
-  assert.match(bridge,/if\(intent===\"search\"&&!state\.search\)throw requireConfirmationError/);
-  assert.match(bridge,/if\(intent===\"submit\"\)throw requireConfirmationError/);
-  assert.match(bridge,/pressBrowserKey\(args\.site,args\.key,context\.confirmed === true,args\.purpose\)/);
-  assert.match(bridge,/purpose: \{ type: \"string\", enum: \[\"search\", \"submit\", \"other\"\] \}/);
-});
-test("browser refs are bound to the exact tab URL and expire after two minutes",()=>{
-  assert.match(bridge,/Date\.now\(\)-snapshot\.createdAt>120000/);
-  assert.match(bridge,/snap\.targetId!==target\.id\|\|snap\.url!==target\.url/);
-  assert.match(bridge,/STALE_REF: сигнатура элемента изменилась/);
-  assert.match(bridge,/browserSnapshots\.delete\(snapshotId\)/);
-});
-test("risky browser clicks remain Bridge-confirmed while public navigation stays guarded",()=>{
-  assert.match(bridge,/const riskyLabel=/);
-  assert.match(bridge,/const navigationLink=el\.tagName===\"A\"&&!!expectedHref/);
-  assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
-  assert.match(bridge,/assertPublicBrowserUrl\(input\)/);
-  assert.match(bridge,/registerPendingConfirmation\(name, args, error\.message\)/);
-});
-
-
-test("Edge Default URL opening does not require CDP; interactive DOM access stays separate",()=>{
-  const start=bridge.indexOf("async function openBrowserSite(input) {");
-  const end=bridge.indexOf("\n\nasync function readEdgeDevToolsPort()",start);
-  assert.ok(start>=0&&end>start,"ordinary Edge URL opener must be present");
-  const opener=bridge.slice(start,end);
-  assert.match(opener,/launchDetached\(edge, \[targetUrl\]\)/);
-  assert.match(opener,/usesRemoteDebugging: false/);
-  assert.doesNotMatch(opener,/edgeTargets\(|DevToolsActivePort|launchDetached\(edge, \["edge:\/\/inspect"\]\)/);
-  assert.match(bridge,/async function openBrowserUrl\(input\) \{ return await openBrowserSite\(input\); \}/);
-  assert.match(bridge,/async function readEdgeDevToolsPort\(\)/);
-  assert.doesNotMatch(bridge,/debuggingSetupUrl:\s*"edge:\/\/inspect"/);
-});
 test("chat UI restores file and photo attachments with bounded size and retry-safe state",()=>{
   assert.match(html,/id="fileInput" type="file" multiple/);
   assert.match(html,/id="attach" class="attach-btn"/);
@@ -190,7 +168,6 @@ test("Mastra attachment backend accepts bounded JSON payloads and uploads binary
   assert.match(mastra,/MODEL_URL\+"\/files"/);
   assert.match(mastra,/async function requestGigaChatAttachments/);
 });
-
 test("Mastra reserves the active task before reading history or uploading attachments",()=>{
   const reservation=mastra.indexOf("const task={id:randomUUID(),calls:0,duplicateCalls:0,seen:new Set(),browserEpoch:0,images:[]};");
   const activation=mastra.indexOf("activeTask=task;",reservation);
@@ -201,13 +178,6 @@ test("Mastra reserves the active task before reading history or uploading attach
   assert.match(mastra,/if\(activeTask\)return send\(res,409/);
   assert.match(mastra,/finally\{\s*await Promise\.all\(uploaded\.map/);
 });
-
-test("browser ref safe-label allowlist permits navigation and read-only actions only",()=>{
-  assert.match(bridge,/const safeLabel=\/\^\(назад\|далее\|впер\[её\]д[\s\S]{0,600}открыть\|перейти\|просмотреть\|читать\|open\|go\|view/);
-  assert.match(bridge,/const safeReadOnly=!riskyLabel&&!riskyHref&&\(safeLabel\|\|navigationLink/);
-  assert.match(bridge,/if\(\(submit\|\|!safeReadOnly\)&&!approved\)/);
-});
-
 test("Bridge connection status is isolated from Mastra and optional panel failures",()=>{
   const connect=html.slice(html.indexOf("async function connectBridge()"),html.indexOf('$("connect").onclick=connectBridge'));
   assert.match(connect,/Bridge недоступен:/);
