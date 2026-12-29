@@ -72,14 +72,50 @@ public static class CosmosWindowProbe {
           $type=Get-Type $el;$name=Get-Name $el;$aid=[string]$el.Current.AutomationId;$help=[string]$el.Current.HelpText;$val=Get-Value $el
           $enabled=[bool]$el.Current.IsEnabled;$offscreen=[bool]$el.Current.IsOffscreen
           if((-not $includeOffscreen) -and $offscreen){continue};if((-not $includeDisabled) -and (-not $enabled)){continue}
-          if($types.Count -gt 0 -and $type -notin $types){continue}
-          if($q -and (@($name,$aid,$help,$val) -notmatch [regex]::Escape($q))){continue}
+          if($types.Count -gt 0 -and -not ($types | Where-Object { $type -eq [string]$_ -or $type -eq ("ControlType."+[string]$_) -or $type -like ("*."+[string]$_) })){continue}
+          if($q -and ($name+" "+$aid+" "+$help+" "+$val).IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
           $matched++;if($out.Count -ge $maxResults){$truncated=$true;continue}
           $r=$el.Current.BoundingRectangle
           $out.Add([pscustomobject]@{runtimeId=(Get-RuntimeId $el);name=$name;controlType=$type;automationId=$aid;helpText=$help;value=$val;enabled=$enabled;offscreen=$offscreen;keyboardFocusable=[bool]$el.Current.IsKeyboardFocusable;password=[bool]$el.Current.IsPassword;patterns=(Get-PatternNames $el);bounds=@([int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height)})
         }catch{}
       }
       @{ok=$true;windowTitle=$window.Title;windowPid=$window.Pid;foregroundWindow=($window.Hwnd -eq $foregroundHwnd);totalNodes=$desc.Count;processedNodes=$processed;matchedCount=$matched;count=$out.Count;truncated=$truncated;controls=@($out.ToArray());message='Снимок UI Automation. runtimeId можно передать для точного выбора элемента.'}|ConvertTo-Json -Depth 8 -Compress
+    }
+    'read_page' {
+      $activeUrl=''
+      foreach($el in $all){try{if((Get-Type $el)-eq 'ControlType.Edit' -and [string]$el.Current.AutomationId -eq 'addressEditBox'){$activeUrl=Get-Value $el;break}}catch{}}
+      $documentParts=New-Object System.Collections.Generic.List[string]
+      foreach($el in $all){
+        try{
+          if($el.Current.IsOffscreen){continue}
+          if((Get-Type $el)-eq 'ControlType.Document'){
+            $pattern=$el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+            $value=[string]$pattern.DocumentRange.GetText(20000)
+            $value=($value -replace '\s+',' ').Trim()
+            if($value){$documentParts.Add($value)}
+          }
+        }catch{}
+      }
+      $pageText=''
+      if($documentParts.Count -gt 0){$pageText=$documentParts -join "`n"}
+      else{
+        $parts=New-Object System.Collections.Generic.List[string]
+        $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        foreach($el in $all){
+          try{
+            if($el.Current.IsOffscreen){continue}
+            $type=Get-Type $el
+            if($type -notin @('ControlType.Text','ControlType.Heading','ControlType.ListItem','ControlType.Hyperlink','ControlType.Button','ControlType.TabItem')){continue}
+            $value=Get-Name $el
+            if($value -and $seen.Add($value)){$parts.Add($value)}
+          }catch{}
+        }
+        $pageText=$parts -join "`n"
+      }
+      $pageText=$pageText.Trim()
+      if($pageText.Length -gt 20000){$pageText=$pageText.Substring(0,20000)}
+      if(-not $pageText){@{ok=$false;code='UIA_PAGE_TEXT_UNAVAILABLE';error='Edge не предоставил текст страницы через UI Automation. Снимок доступных элементов можно получить через get_browser_controls.'}|ConvertTo-Json -Compress;exit 0}
+      @{ok=$true;mode='uia';title=$window.Title;url=$activeUrl;text=$pageText;message='Доступный текст активной страницы прочитан через Windows UI Automation; DOM/CDP не использовались.'}|ConvertTo-Json -Depth 5 -Compress
     }
     'click' {
       $q=[string]$p.args.text;$runtimeId=[string]$p.args.runtimeId;if(-not$q -and -not$runtimeId){throw 'Укажи text или runtimeId из get_browser_controls.'};if($q.Length -gt 160){throw 'Подпись не должна превышать 160 символов.'}
