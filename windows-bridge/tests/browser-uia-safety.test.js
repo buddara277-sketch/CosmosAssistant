@@ -1,0 +1,49 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = relative => readFile(path.join(root, relative), "utf8");
+
+test("browser UI mutations require the target Edge window to remain foreground", async () => {
+  const script = await read("browser-uia.ps1");
+  assert.match(script, /function Assert-TargetWindowForeground/);
+  for (const action of ["click", "type", "press_key", "scroll"]) {
+    const start = script.indexOf("'"+action+"' {");
+    assert.notEqual(start, -1, "missing action "+action);
+    const end = script.indexOf("\n    '", start + 1);
+    const block = script.slice(start, end < 0 ? undefined : end);
+    assert.match(block, /Assert-TargetWindowForeground/, action+" must recheck foreground");
+  }
+  assert.match(script, /TARGET_WINDOW_NOT_FOREGROUND/);
+  assert.doesNotMatch(script, /AppActivate/);
+});
+
+test("browser text entry uses physical Unicode input, not ValuePattern.SetValue", async () => {
+  const script = await read("browser-uia.ps1");
+  assert.match(script, /SendUnicodeText\(\$value\)/);
+  assert.match(script, /SendInput\(/);
+  assert.match(script, /Current\.HasKeyboardFocus/);
+  assert.match(script, /Find-CurrentElementByRuntimeId/);
+  assert.match(script, /INPUT_READBACK_MISMATCH/);
+  assert.doesNotMatch(script, /\.SetValue\(/);
+});
+
+test("unverified browser actions cannot return an OK tool result", async () => {
+  const script = await read("browser-uia.ps1");
+  for (const code of ["ACTION_SENT_UNVERIFIED", "KEY_DISPATCH_UNVERIFIED", "SCROLL_DISPATCH_UNVERIFIED"]) {
+    assert.match(script, new RegExp("code='"+code+"'"));
+  }
+  assert.match(script, /verified=\$false/);
+  const wrapper = await read("browser-uia.js");
+  assert.match(wrapper, /result\.ok !== true/);
+});
+
+test("browser tool descriptions distinguish input verification from page-state verification", async () => {
+  const server = await read("server.js");
+  assert.match(server, /реальными Unicode SendInput событиями/);
+  assert.match(server, /Сам факт Invoke не считается подтверждением изменения страницы/);
+  assert.match(server, /не подтверждает изменение страницы/);
+});
