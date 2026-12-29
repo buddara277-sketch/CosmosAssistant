@@ -41,13 +41,26 @@ try {
   const catalog = await catalogResponse.json();
   assert.ok(catalog.tools.length > 0);
   assert.ok(catalog.tools.every(tool => !tool.name.endsWith("_confirmed")));
-  const telegram = catalog.tools.find(tool => tool.name === "send_telegram_message");
-  assert.ok(telegram, "Telegram tool should be available");
-  assert.ok(!Object.hasOwn(telegram.parameters?.properties || {}, "confirmed"), "Model schema must not expose confirmed flag");
+
+  // The current Telegram sender uses CDP/DOM automation. Keep it unavailable
+  // in the UIA-only runtime until a UIA implementation exists.
+  assert.ok(catalog.disabledTools.includes("send_telegram_message"));
+  const telegramAttempt = await fetch(base + "/api/agent/tools/execute", {
+    method: "POST", headers,
+    body: JSON.stringify({ name: "send_telegram_message", args: { recipient: "test-recipient", text: "must-not-send" } }),
+  });
+  assert.equal(telegramAttempt.status, 409);
+  assert.equal((await telegramAttempt.json()).code, "CDP_DISABLED_LIVE_VISION");
+
+  // Verify the one-time confirmation boundary with desktop_action, which is
+  // available in the UIA-only mode and is intercepted before any input occurs.
+  const desktop = catalog.tools.find(tool => tool.name === "desktop_action");
+  assert.ok(desktop, "UIA-safe desktop action tool should be available");
+  assert.ok(!Object.hasOwn(desktop.parameters?.properties || {}, "confirmed"), "Model schema must not expose confirmed flag");
 
   const execute = await fetch(base + "/api/agent/tools/execute", {
     method: "POST", headers,
-    body: JSON.stringify({ name: "send_telegram_message", args: { recipient: "test-recipient", text: "must-not-send", confirmed: true } }),
+    body: JSON.stringify({ name: "desktop_action", args: { action: "click", x: 10, y: 10, confirmed: true } }),
   });
   assert.equal(execute.status, 200);
   const pending = (await execute.json()).result;
@@ -57,8 +70,8 @@ try {
   const detailResponse = await fetch(base + "/api/agent/confirmations/" + pending.confirmationId, { headers });
   assert.equal(detailResponse.status, 200);
   const detail = await detailResponse.json();
-  assert.equal(detail.toolName, "send_telegram_message");
-  assert.equal(detail.args.text, "must-not-send");
+  assert.equal(detail.toolName, "desktop_action");
+  assert.equal(detail.args.action, "click");
 
   const cancel = await fetch(base + "/api/agent/confirmations/cancel", {
     method: "POST", headers, body: JSON.stringify({ confirmationId: pending.confirmationId }),
@@ -70,7 +83,7 @@ try {
     method: "POST", headers, body: JSON.stringify({ confirmationId: pending.confirmationId }),
   });
   assert.equal(replay.status, 410, "Cancelled confirmation must never execute or be replayable");
-  console.log("Bridge confirmation runtime smoke OK: catalog excludes confirmed aliases, model-supplied confirmed=true is ignored, pending details are retrievable, cancellation blocks execution.");
+  console.log("Bridge confirmation runtime smoke OK: CDP-only Telegram sender remains disabled; model-supplied confirmed=true is ignored; one-time UIA desktop confirmation details are retrievable; cancellation blocks execution.");
 } finally {
   if (child && child.exitCode === null) {
     child.kill("SIGTERM");
