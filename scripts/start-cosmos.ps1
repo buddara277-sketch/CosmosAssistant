@@ -28,8 +28,12 @@ function Stop-TrackedStaleMastra([string]$Token,[string]$ProcessList){
   if($pidOnPort -le 0){return}
 
   $proc=Get-CimInstance Win32_Process -Filter "ProcessId = $pidOnPort" -ErrorAction SilentlyContinue
-  $isMastraProcess=$proc -and $proc.Name -eq 'node.exe' -and $proc.CommandLine -match '(?i)(^|[\s\\/])scripts[\\/]mastra-http\.mjs([\s"'']|$)'
   $knownHealth=$health -and $health.ok -eq $true -and $health.mastra.online -eq $true -and $health.mastra.version -in @('0.1.4','0.1.5')
+  # Older launch modes may omit scripts/ from the Node command line. The authenticated
+  # /health response from this exact local listener, using the private Bridge token,
+  # is an additional ownership proof; keep the Node process-name guard.
+  $commandMatches=$proc -and $proc.CommandLine -match '(?i)(^|[\s\\/])scripts[\\/]mastra-http\.mjs([\s"'']|$)'
+  $isMastraProcess=$proc -and $proc.Name -eq 'node.exe' -and ($commandMatches -or $knownHealth)
 
   if($isMastraProcess -and $knownHealth -and $health.mastra.version -eq '0.1.4'){
     Write-Host "Обнаружен устаревший Cosmos Mastra API версии 0.1.4 (PID $pidOnPort). Процесс подтверждён командной строкой, локальным портом и авторизованным /health; останавливаю его перед запуском версии 0.1.5." -ForegroundColor Yellow
