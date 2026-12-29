@@ -76,16 +76,20 @@ test("UIA clicks require confirmation for send, publish, delete, payment and oth
   assert.match(action,/code='CONFIRMATION_REQUIRED'/);
   assert.match(action,/InvokePattern/);
 });
-test("UIA typing excludes password and read-only fields and verifies the value",()=>{
+test("UIA typing excludes password/read-only fields and verifies physical input by fresh UIA readback",()=>{
   const start=uia.indexOf("'type' {");
   const end=uia.indexOf("'press_key' {",start);
   assert.ok(start>=0&&end>start,"UIA type action must exist");
   const action=uia.slice(start,end);
   assert.match(action,/\$type -eq 'ControlType\.Edit'/);
   assert.match(action,/-not \$_\.Current\.IsPassword/);
-  assert.match(action,/\$pat\.Current\.IsReadOnly/);
-  assert.match(action,/\$pat\.SetValue\(\$value\)/);
-  assert.match(action,/if\(\$read-ne\$value\)/);
+  assert.match(action,/\$valuePattern\.Current\.IsReadOnly/);
+  assert.match(action,/SendUnicodeText\(\$value\)/);
+  assert.match(action,/Current\.HasKeyboardFocus/);
+  assert.match(action,/Assert-TargetWindowForeground/);
+  assert.match(action,/Find-CurrentElementByRuntimeId/);
+  assert.match(action,/INPUT_READBACK_MISMATCH/);
+  assert.doesNotMatch(action,/\.SetValue\(/);
 });
 
 test("read_browser_page is a UIA-only tool for the active Edge window",()=>{
