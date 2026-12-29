@@ -44,7 +44,7 @@ function searchContainerState(snapshot, containerRuntimeId, query) {
   if (!hwnd || String(snapshot.foregroundHwnd || "") !== hwnd || Number(snapshot.foregroundPid) !== pid) return { ok: false, code: "SEARCH_WINDOW_NOT_FOREGROUND" };
   const controls = Array.isArray(snapshot.controls) ? snapshot.controls : [];
   const container = controls.find(item => String(item.runtimeId || "") === String(containerRuntimeId || ""));
-  if (!container || !Array.isArray(container.bounds) || container.bounds.length !== 4) {
+  if (!container || container.controlType === "ControlType.Document" || !Array.isArray(container.bounds) || container.bounds.length !== 4) {
     return { ok: false, code: "SEARCH_CONTAINER_NOT_FOUND" };
   }
   const queryValue = String(query || "").trim();
