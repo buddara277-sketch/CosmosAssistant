@@ -18,7 +18,7 @@ test("STOP-COSMOS preserves PID records unless a process is confirmed absent or 
 
 test("launcher requires the pinned Bridge and Mastra runtime versions", async () => {
   const script = await read("scripts/start-cosmos.ps1");
-  assert.match(script, /health\.bridge\.version -ne '0\.7\.13'/);
+  assert.match(script, /health\.bridge\.version -ne '0\.7\.15'/);
   assert.match(script, /health\.mastra\.version -ne '0\.1\.5'/);
   assert.match(script, /GPT2GIGA_API_KEY в двух \.env-файлах не совпадают/);
 });
