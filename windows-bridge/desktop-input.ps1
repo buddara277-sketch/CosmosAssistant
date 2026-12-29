@@ -53,8 +53,8 @@ switch ($p.action) {
   }
   'type_text' {
     $stats = [CosmosInput]::SendUnicodeText([string]$p.text)
-    [pscustomobject]@{ ok=($stats[0] -eq $stats[1]); action='type_text'; requestedEvents=$stats[0]; sentEvents=$stats[1]; win32LastError=$stats[2] } | ConvertTo-Json -Compress
+    [pscustomobject]@{ ok=$false; code='DESKTOP_ACTION_UNVERIFIED'; action='type_text'; dispatchAttempted=$true; dispatchComplete=($stats[0] -eq $stats[1]); verified=$false; requestedEvents=$stats[0]; sentEvents=$stats[1]; win32LastError=$stats[2]; error='Клавиатурные события отправлены, но изменение целевого интерфейса не подтверждено. Получи новый кадр экрана и проверь результат; не повторяй ввод автоматически.' } | ConvertTo-Json -Compress
     exit 0
   }
 }
-[pscustomobject]@{ok=$true;action=[string]$p.action}|ConvertTo-Json -Compress
+[pscustomobject]@{ok=$false;code='DESKTOP_ACTION_UNVERIFIED';action=[string]$p.action;dispatchAttempted=$true;verified=$false;error='Команда рабочего стола отправлена, но изменение интерфейса не подтверждено. Получи новый кадр экрана и проверь результат; не повторяй действие автоматически.'}|ConvertTo-Json -Compress
