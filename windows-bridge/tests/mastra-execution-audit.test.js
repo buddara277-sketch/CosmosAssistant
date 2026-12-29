@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   appendToolAudit,
+  compareBrowserSearchSnapshots,
   finalizeTaskAnswer,
   isToolFailure,
   recordToolFailure,
@@ -19,6 +20,30 @@ test("informational and writing-only prompts do not require execution tools", ()
   assert.equal(requiresToolExecution("Как устроен поиск элементов через UI Automation?"), false);
   assert.equal(requiresToolExecution("Объясни, почему Edge не показывает поле ввода."), false);
   assert.equal(requiresToolExecution("Напиши короткое поздравление."), false);
+});
+
+test("browser search is verified only when the same foreground result container changes", () => {
+  const snapshot = (rowName, query = "кино") => ({
+    foregroundWindow: true,
+    windowPid: 10692,
+    windowTitle: "Edge",
+    controls: [
+      { runtimeId: "field", controlType: "ControlType.Edit", value: query, bounds: [10, 10, 300, 30] },
+      { runtimeId: "results", controlType: "ControlType.Group", name: "Результаты", bounds: [100, 100, 500, 400] },
+      { runtimeId: "row-1", controlType: "ControlType.ListItem", name: rowName, value: "", bounds: [120, 120, 300, 35] }
+    ]
+  });
+  const verified = compareBrowserSearchSnapshots(snapshot("Старый результат"), snapshot("Новый результат"), "results", "кино");
+  assert.equal(verified.verified, true);
+  assert.equal(verified.code, "SEARCH_RESULTS_CHANGED");
+  assert.equal(verified.beforeCount, 1);
+  assert.equal(verified.afterCount, 1);
+  const unchanged = compareBrowserSearchSnapshots(snapshot("Тот же результат"), snapshot("Тот же результат"), "results", "кино");
+  assert.equal(unchanged.verified, false);
+  assert.equal(unchanged.code, "SEARCH_RESULTS_UNCHANGED");
+  const missingQuery = compareBrowserSearchSnapshots(snapshot("Старый"), snapshot("Новый", "другое"), "results", "кино");
+  assert.equal(missingQuery.verified, false);
+  assert.equal(missingQuery.code, "SEARCH_QUERY_NOT_CONFIRMED");
 });
 
 test("an actionable task with zero tool calls cannot return the model's success claim", () => {
