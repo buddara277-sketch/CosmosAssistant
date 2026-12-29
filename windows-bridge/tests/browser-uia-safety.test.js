@@ -48,6 +48,16 @@ test("unverified browser actions cannot return an OK tool result", async () => {
   assert.match(wrapper, /result\.ok !== true/);
 });
 
+test("Mastra verifies Enter search with fresh before and after result-container snapshots", async () => {
+  const mastra = await readMastra();
+  assert.match(mastra, /compareBrowserSearchSnapshots/);
+  assert.match(mastra, /resultContainerRuntimeId/);
+  assert.match(mastra, /activeTask\.pendingSearchVerification/);
+  assert.match(mastra, /browser_search_verified/);
+  assert.match(mastra, /SEARCH_VERIFICATION_SEQUENCE_BROKEN/);
+  assert.match(mastra, /result\.dispatchAttempted===true\|\|result\.actionSent===true/);
+});
+
 test("browser tool descriptions distinguish input verification from page-state verification", async () => {
   const server = await read("server.js");
   assert.match(server, /реальными Unicode SendInput событиями/);
