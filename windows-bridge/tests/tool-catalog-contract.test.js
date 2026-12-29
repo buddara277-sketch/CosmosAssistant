@@ -95,13 +95,15 @@ test("vision capture can restart after stop and exposes a bounded first-frame wa
   assert.match(vision, /module\.exports=\{setFrame,getFrame,waitForFrame,clearFrame,status,startCapture,stopCapture,performDesktopAction\}/);
 });
 
-test("generated images are requested and saved as deduplicated JPEG files only", () => {
-  assert.match(mastra, /output_format:"jpeg"/);
-  assert.match(mastra, /!bytes\.subarray\(0,3\)\.equals\(Buffer\.from\("ffd8ff","hex"\)\)/);
+test("GigaChat image generation uses supported parameters and detects the returned image format", () => {
+  assert.match(mastra, /body:JSON\.stringify\(\{model:"gpt-image-1",prompt,n:1,response_format:"b64_json"\}\)/);
+  assert.doesNotMatch(mastra, /output_format:/, "The GigaChat image route does not support output_format");
+  assert.match(mastra, /mimeType="image\/jpeg";extension="jpg"/);
+  assert.match(mastra, /mimeType="image\/png";extension="png"/);
+  assert.match(mastra, /mimeType="image\/webp";extension="webp"/);
   assert.match(mastra, /createHash\("sha256"\)\.update\(bytes\)\.digest\("hex"\)/);
   assert.match(mastra, /flag:"wx"/);
   assert.match(mastra, /fileName="gigachat-"\+digest\.slice\(0,24\)\+"\."\+extension/);
-  assert.match(mastra, /mimeType="image\/jpeg",extension="jpg"/);
 });
 
 test("agent instructions use the available UIA tool names and do not direct the model to CDP tools", () => {
