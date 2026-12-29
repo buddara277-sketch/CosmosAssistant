@@ -82,8 +82,7 @@ test("UIA typing excludes password and read-only fields and verifies the value",
   assert.ok(start>=0&&end>start,"UIA type action must exist");
   const action=uia.slice(start,end);
   assert.match(action,/\$type -eq 'ControlType\.Edit'/);
-  assert.match(action,/-not \$\.Current\.IsPassword|not/); // Guard below checks the exact expression.
-  assert.match(action,/-not \$\.Current\.IsPassword|\-not \$\._?\.Current\.IsPassword|\-not \$_\.Current\.IsPassword/);
+  assert.match(action,/-not \\$_\\.Current\\.IsPassword/);
   assert.match(action,/\$pat\.Current\.IsReadOnly/);
   assert.match(action,/\$pat\.SetValue\(\$value\)/);
   assert.match(action,/if\(\$read-ne\$value\)/);
