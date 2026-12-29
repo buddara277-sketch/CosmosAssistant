@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const bridge = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+const uia = readFileSync(new URL("../browser-uia.ps1", import.meta.url), "utf8");
+const vision = readFileSync(new URL("../vision-runtime.js", import.meta.url), "utf8");
 const mastra = readFileSync(new URL("../../cosmos-mastra-bridge-integration/scripts/mastra-http.mjs", import.meta.url), "utf8");
 
 test("every advertised Bridge tool has an executeLocalFunction dispatch branch", () => {
@@ -40,74 +42,79 @@ test("native GigaChat v2 capabilities are registered separately from Bridge tool
   assert.match(mastra, /V2_URL\+"\/images\/generations"/);
 });
 
-
-test("ordinary Edge URL opening does not require CDP or Remote Debugging", () => {
-  const start = bridge.indexOf("async function openBrowserSite(input) {");
-  const end = bridge.indexOf("\n\nasync function readEdgeDevToolsPort()", start);
-  assert.ok(start >= 0 && end > start, "openBrowserSite must be present");
-  const opener = bridge.slice(start, end);
-  assert.match(opener, /launchDetached\(edge, \[targetUrl\]\)/);
-  assert.match(opener, /usesRemoteDebugging: false/);
-  assert.doesNotMatch(opener, /edgeTargets\(|DevToolsActivePort/i);
-  const catalog = bridge.slice(bridge.indexOf("const LOCAL_FUNCTIONS = ["), bridge.indexOf("\n];", bridge.indexOf("const LOCAL_FUNCTIONS = [")));
-  const openTool = catalog.match(/\{ name: "open_website", description: "([^"]+)"/);
-  assert.ok(openTool, "open_website must remain registered");
-  assert.match(openTool[1], /не требует CDP, Remote debugging, edge:\/\/inspect/i);
-  assert.doesNotMatch(bridge, /debuggingSetupUrl:\s*"edge:\/\/inspect"/);
-});
-
-
-test("Edge page reader uses CDP, then live-window UIA, then public HTTP", () => {
-  assert.match(bridge, /let lastOpenedBrowserUrl = null/);
-  assert.match(bridge, /lastOpenedBrowserUrl = targetUrl/);
-  const start = bridge.indexOf("async function readActiveBrowserPage(site) {");
-  const end = bridge.indexOf("\nasync function scrollBrowserPage", start);
-  assert.ok(start >= 0 && end > start, "readActiveBrowserPage must be present");
-  const reader = bridge.slice(start, end);
-  assert.match(reader, /EDGE_DEVTOOLS_ENDPOINT_UNAVAILABLE/);
-  assert.match(reader, /EDGE_DEVTOOLS_ENDPOINT_INVALID/);
-  assert.match(reader, /EDGE_CDP_UNAVAILABLE/);
-  assert.match(reader, /fallbackUrl=lastOpenedBrowserUrl/);
-  assert.ok(reader.indexOf("readEdgePageViaUIA(fallbackUrl)") < reader.indexOf("fetchWebPage(fallbackUrl)"),
-    "UIA must read the live Edge tab before attempting an independent HTTP request");
-  assert.match(reader, /fetchWebPage\(fallbackUrl\)/);
-  assert.match(reader, /EDGE_PAGE_READ_NEEDS_URL/);
-  assert.match(reader, /EDGE_PAGE_READ_FAILED/);
-  assert.doesNotMatch(reader, /EDGE_HTTP_FALLBACK_FAILED/);
-  assert.doesNotMatch(bridge, /Для управления обычным профилем Edge должен быть запущен с удалённой отладкой/);
-  assert.match(mastra, /Никогда не предлагай edge:\/\/inspect, Remote debugging/);
-});
-
-test("browser tool descriptions distinguish HTTP reading from CDP-only interaction", () => {
+test("browser page reading and interaction use the existing Edge window through UIA", () => {
   const catalogStart = bridge.indexOf("const LOCAL_FUNCTIONS = [");
   const catalogEnd = bridge.indexOf("\n];", catalogStart);
   const catalog = bridge.slice(catalogStart, catalogEnd);
-  const readTool = catalog.match(/\{ name: "read_browser_page", description: "([^"]+)"/);
-  const clickTool = catalog.match(/\{ name: "click_browser_element", description: "([^"]+)"/);
-  assert.ok(readTool && /HTTP/.test(readTool[1]) && /CDP/.test(readTool[1]));
-  assert.ok(clickTool && /CDP/.test(clickTool[1]));
-  assert.match(bridge, /async function waitBrowserPage\(site,seconds\)[\s\S]*?return await readActiveBrowserPage/);
+  for (const name of ["read_browser_page", "get_browser_tabs", "switch_browser_tab", "get_browser_controls",
+    "click_browser_control", "type_browser_control", "press_browser_key_uia", "scroll_browser_control",
+    "open_default_browser_url"]) {
+    assert.ok(catalog.includes('name: "' + name + '"'), "Missing UIA/Edge tool: " + name);
+  }
+
+  const disabledStart = bridge.indexOf("const LIVE_VISION_DISABLED_TOOLS");
+  const disabledEnd = bridge.indexOf("]);", disabledStart);
+  const disabled = bridge.slice(disabledStart, disabledEnd);
+  assert.doesNotMatch(disabled, /"read_browser_page"/, "UIA page reader must be available");
+  assert.match(bridge, /if \(name === "read_browser_page"\) return await browserUia\.run\("read_page", args\)/);
+  assert.match(bridge, /if \(name === "get_browser_controls"\) return await browserUia\.run\("snapshot", args\)/);
+  assert.match(bridge, /if \(name === "open_default_browser_url"\)[\s\S]*?launchDetached\(executable, \[targetUrl\]\)/);
 });
 
-
-test("Edge UI Automation reader is read-only and bound to the requested active-tab host", () => {
-  assert.match(bridge, /function readEdgePageViaUIA\(expectedUrl\)/);
-  assert.match(bridge, /UIAutomationClient/);
-  assert.match(bridge, /addressEditBox/);
-  assert.match(bridge, /spawnSync\("powershell\.exe"/);
-  assert.match(bridge, /new URL\(item\.url\)/);
-  assert.match(bridge, /actualHost === expectedHost/);
-  assert.ok(bridge.includes('new Set(["vk.com", "vk.ru", "m.vk.ru"])'));
-  assert.match(bridge, /mode: "uia"/);
-  assert.match(bridge, /Текст уже открытой вкладки Edge прочитан через Windows UI Automation/);
+test("UIA page reader returns available text and the snapshot query matches any accessible field", () => {
+  assert.match(uia, /'read_page'\s*\{/);
+  assert.match(uia, /TextPattern/);
+  assert.match(uia, /mode='uia'/);
+  assert.match(uia, /UIA_PAGE_TEXT_UNAVAILABLE/);
+  assert.match(uia, /\(\$name\+" "\+\$aid\+" "\+\$help\+" "\+\$val\)\.IndexOf\(\$q/);
+  assert.match(uia, /\$type -eq \("ControlType\."\+\[string\]\$_\)/);
+  assert.match(uia, /\$rid -eq \$runtimeId/);
 });
 
-test("public HTTP reader sends browser-like headers and rejects anti-bot stubs as page content", () => {
-  assert.match(bridge, /Edg\/143\.0\.0\.0/);
-  assert.match(bridge, /Accept-Language": "ru-RU,ru;q=0\.9,en;q=0\.8/);
-  assert.match(bridge, /браузер\.\{0,40\}устарел/);
-  assert.match(bridge, /const javascriptPrompt = \/javascript\/i\.test\(fetched\.body\)/);
-  assert.match(bridge, /blocked: true/);
-  assert.match(bridge, /НЕ делай выводов об авторизации/);
-  assert.match(bridge, /if\(page\.blocked===true\)/);
+test("Mastra invalidates duplicate signatures after every UIA browser mutation", () => {
+  const declaration = mastra.match(/const browserMutationTools=new Set\(\[([^\]]+)\]\)/);
+  assert.ok(declaration, "browserMutationTools set must be present");
+  for (const name of ["switch_browser_tab", "click_browser_control", "type_browser_control",
+    "press_browser_key_uia", "scroll_browser_control", "desktop_action", "open_default_browser_url"]) {
+    assert.ok(declaration[1].includes('"' + name + '"'), "Missing browser mutation: " + name);
+  }
+});
+
+test("Mastra tool budget is reserved consistently and duplicate retries do not consume it", () => {
+  assert.match(mastra, /function reserveToolCall\(task\)\{if\(!task\|\|task\.calls>=MAX_CALLS\)return false;task\.calls\+\+;return true\}/);
+  assert.equal((mastra.match(/activeTask\.calls\+\+/g) || []).length, 0, "Tool calls must use the common budget guard");
+  assert.ok((mastra.match(/reserveToolCall\(activeTask\)/g) || []).length >= 5, "Expected budget checks for Bridge, confirmation, image, native and utility tools");
+  assert.match(mastra, /const repeated=activeTask\.duplicateCalls>=2/);
+  assert.doesNotMatch(mastra, /activeTask\.calls=MAX_CALLS/, "Duplicate loops must not fake-exhaust the tool budget");
+});
+
+test("vision capture can restart after stop and exposes a bounded first-frame wait", () => {
+  assert.match(vision, /function startCapture\(\)\{\s*if\(process\.platform!==\"win32\"\|\|captureProcess\)return status\(\);\s*if\(restartTimer\)clearTimeout\(restartTimer\);restartTimer=null;stopping=false;/);
+  assert.match(vision, /async function waitForFrame\(timeoutMs=5000\)/);
+  assert.match(vision, /Math\.min\(15000,Number\(timeoutMs\)\|\|5000\)/);
+  assert.match(vision, /module\.exports=\{setFrame,getFrame,waitForFrame,clearFrame,status,startCapture,stopCapture,performDesktopAction\}/);
+});
+
+test("generated images are requested and saved as deduplicated JPEG files only", () => {
+  assert.match(mastra, /output_format:"jpeg"/);
+  assert.match(mastra, /!bytes\.subarray\(0,3\)\.equals\(Buffer\.from\("ffd8ff","hex"\)\)/);
+  assert.match(mastra, /createHash\("sha256"\)\.update\(bytes\)\.digest\("hex"\)/);
+  assert.match(mastra, /flag:"wx"/);
+  assert.match(mastra, /fileName="gigachat-"\+digest\.slice\(0,24\)\+"\."\+extension/);
+  assert.match(mastra, /mimeType="image\/jpeg",extension="jpg"/);
+});
+
+test("agent instructions use the available UIA tool names and do not direct the model to CDP tools", () => {
+  const start = mastra.indexOf("const instructions=");
+  const end = mastra.indexOf(";\n  const instance", start);
+  assert.ok(start >= 0 && end > start, "Agent instructions must be present");
+  const instructions = mastra.slice(start, end);
+  for (const name of ["read_browser_page", "get_browser_controls", "click_browser_control",
+    "type_browser_control", "press_browser_key_uia", "scroll_browser_control"]) {
+    assert.ok(instructions.includes(name), "Agent instructions must mention " + name);
+  }
+  for (const stale of ["get_browser_snapshot", "type_browser_ref", "type_browser_text", "open_website"]) {
+    assert.ok(!instructions.includes(stale), "Agent instructions still mention unavailable legacy tool " + stale);
+  }
+  assert.match(instructions, /Не открывай edge:\/\/inspect/);
 });
