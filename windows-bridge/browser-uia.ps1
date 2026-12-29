@@ -127,7 +127,8 @@ public static class CosmosKeyboardInput {
           $out.Add([pscustomobject]@{runtimeId=(Get-RuntimeId $el);name=$name;controlType=$type;automationId=$aid;helpText=$help;value=$val;enabled=$enabled;offscreen=$offscreen;keyboardFocusable=[bool]$el.Current.IsKeyboardFocusable;password=[bool]$el.Current.IsPassword;patterns=(Get-PatternNames $el);bounds=@([int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height)})
         }catch{}
       }
-      @{ok=$true;windowTitle=$window.Title;windowPid=$window.Pid;foregroundWindow=($window.Hwnd -eq $foregroundHwnd);totalNodes=$desc.Count;processedNodes=$processed;matchedCount=$matched;count=$out.Count;truncated=$truncated;controls=@($out.ToArray());message='Снимок UI Automation. runtimeId можно передать для точного выбора элемента.'}|ConvertTo-Json -Depth 8 -Compress
+      $currentForeground=Get-ForegroundIdentity
+      @{ok=$true;windowTitle=$window.Title;windowPid=$window.Pid;windowHwnd=[string]$window.Hwnd;foregroundHwnd=[string]$currentForeground.Hwnd;foregroundPid=$currentForeground.Pid;foregroundWindow=($window.Hwnd -eq $currentForeground.Hwnd -and $window.Pid -eq $currentForeground.Pid);totalNodes=$desc.Count;processedNodes=$processed;matchedCount=$matched;count=$out.Count;truncated=$truncated;controls=@($out.ToArray());message='Снимок UI Automation. runtimeId можно передать для точного выбора элемента.'}|ConvertTo-Json -Depth 8 -Compress
     }
     'read_page' {
       $activeUrl=''
