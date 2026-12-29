@@ -17,7 +17,8 @@ function consume(chunk){
  let i;while((i=captureBuffer.indexOf("\n"))>=0){const line=captureBuffer.slice(0,i).trim();captureBuffer=captureBuffer.slice(i+1);if(!line.startsWith(PREFIX))continue;const f=line.slice(PREFIX.length).split(":");if(f.length!==5)continue;try{setFrame({sourceWidth:Number(f[0]),sourceHeight:Number(f[1]),width:Number(f[2]),height:Number(f[3]),dataUrl:"data:image/jpeg;base64,"+f[4],capturedAt:Date.now()})}catch(e){captureError=e.message}}
 }
 function startCapture(){
- if(process.platform!=="win32"||captureProcess||stopping)return status();
+ if(process.platform!=="win32"||captureProcess)return status();
+ if(restartTimer)clearTimeout(restartTimer);restartTimer=null;stopping=false;
  latestFrame=null;captureError=null;
  const child=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"desktop-capture.ps1")],{windowsHide:true,stdio:["ignore","pipe","pipe"]});
  captureProcess=child;captureBuffer="";
