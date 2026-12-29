@@ -128,7 +128,7 @@ try {
     headers: { authorization: "Bearer smoke-bridge-token", "content-type": "application/json" },
     body: JSON.stringify({
       conversationId: "attachment-smoke-test",
-      message: "Используй приложенное резюме и найди подходящие вакансии.",
+      message: "Кратко перескажи приложенное резюме.",
       attachments: [{ kind: "document", name: "resume.pdf", dataUrl: "data:application/pdf;base64," + pdfData }],
     }),
   });
