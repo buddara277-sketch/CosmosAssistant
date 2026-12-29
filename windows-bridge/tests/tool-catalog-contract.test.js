@@ -106,7 +106,7 @@ test("generated images are requested and saved as deduplicated JPEG files only",
 
 test("agent instructions use the available UIA tool names and do not direct the model to CDP tools", () => {
   const start = mastra.indexOf("const instructions=");
-  const end = mastra.indexOf(";\n  const instance", start);
+  const end = mastra.indexOf("const instance=new Agent", start);
   assert.ok(start >= 0 && end > start, "Agent instructions must be present");
   const instructions = mastra.slice(start, end);
   for (const name of ["read_browser_page", "get_browser_controls", "click_browser_control",
