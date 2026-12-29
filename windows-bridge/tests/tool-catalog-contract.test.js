@@ -90,20 +90,22 @@ test("browser tool descriptions distinguish HTTP reading from CDP-only interacti
 });
 
 
-test("Edge UI Automation reader is read-only and bound to the requested active-tab host", () => {
-  assert.match(bridge, /function readEdgePageViaUIA\(expectedUrl\)/);
-  assert.match(bridge, /UIAutomationClient/);
-  assert.match(bridge, /addressEditBox/);
-  assert.match(bridge, /spawnSync\("powershell\.exe"/);
-  assert.match(bridge, /new URL\(item\.url\)/);
-  assert.match(bridge, /actualHost === expectedHost/);
-  assert.ok(bridge.includes('new Set(["vk.com", "vk.ru", "m.vk.ru"])'));
-  assert.match(bridge, /mode: "uia"/);
-  assert.match(bridge, /Текст уже открытой вкладки Edge прочитан через Windows UI Automation/);
+test("Edge UI Automation is isolated in the dedicated module and uses the existing Edge session", () => {
+  const browserUia = readFileSync(new URL("../browser-uia.js", import.meta.url), "utf8");
+  const browserUiaPs = readFileSync(new URL("../browser-uia.ps1", import.meta.url), "utf8");
+  assert.match(bridge, /const browserUia = require\("\.\/browser-uia"\)/);
+  assert.match(bridge, /browserUia\.run\("list_tabs"/);
+  assert.match(bridge, /browserUia\.run\("snapshot"/);
+  assert.match(bridge, /browserUia\.run\("click"/);
+  assert.match(browserUia, /-STA/);
+  assert.match(browserUia, /browser-uia\.ps1/);
+  assert.match(browserUiaPs, /UIAutomationClient/);
+  assert.match(browserUiaPs, /Get-Process -Name msedge/);
+  assert.match(browserUiaPs, /Default/);
 });
 
 test("public HTTP reader sends browser-like headers and rejects anti-bot stubs as page content", () => {
-  assert.match(bridge, /Edg\/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/);
+  assert.match(bridge, /Chrome\/120\.0\.0\.0 Safari\/537\.36/);
   assert.match(bridge, /Accept-Language": "ru-RU,ru;q=0\.9,en;q=0\.8/);
   assert.match(bridge, /браузер\.\{0,40\}устарел/);
   assert.match(bridge, /const javascriptPrompt = \/javascript\/i\.test\(fetched\.body\)/);
