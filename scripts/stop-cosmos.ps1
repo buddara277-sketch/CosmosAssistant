@@ -1,7 +1,52 @@
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $File = Join-Path $Root 'cosmos-mastra-bridge-integration\workspace\launcher-processes.json'
-if (-not (Test-Path -LiteralPath $File)) { Write-Host 'No launcher process list found. Nothing to stop.'; exit 0 }
+$TokenFile = Join-Path $env:USERPROFILE '.cosmos-pc-bridge\access-token'
+
+function Stop-VerifiedMastraListener {
+  $listener = Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8091 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $listener) { Write-Host 'Mastra: порт 8091 свободен.'; return $true }
+  $targetPid = [int]$listener.OwningProcess
+  $processInfo = Get-CimInstance -Query "SELECT ProcessId, Name, CommandLine FROM Win32_Process WHERE ProcessId = $targetPid" -ErrorAction SilentlyContinue
+  if (-not $processInfo -or $processInfo.Name -ne 'node.exe' -or [string]::IsNullOrWhiteSpace([string]$processInfo.CommandLine) -or $processInfo.CommandLine -notmatch '(?i)(^|[\s\\/])scripts[\\/]mastra-http\.mjs([\s"'']|$)') {
+    Write-Host "Mastra: PID $targetPid не прошёл проверку процесса; оставлен без изменений." -ForegroundColor Yellow
+    return $false
+  }
+  if (-not (Test-Path -LiteralPath $TokenFile)) {
+    Write-Host "Mastra: токен не найден; PID $targetPid не остановлен." -ForegroundColor Yellow
+    return $false
+  }
+  $token = (Get-Content -Raw -LiteralPath $TokenFile).Trim()
+  if (-not $token) { Write-Host 'Mastra: файл токена пуст; процесс не остановлен.' -ForegroundColor Yellow; return $false }
+  try {
+    $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8091/health' -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 4
+  } catch {
+    Write-Host "Mastra: авторизованная проверка /health не прошла; PID $targetPid не остановлен." -ForegroundColor Yellow
+    return $false
+  }
+  if ($health.ok -ne $true -or $health.mastra.online -ne $true -or $health.mastra.version -notin @('0.1.4', '0.1.5')) {
+    Write-Host "Mastra: ответ /health не соответствует известному Cosmos API; PID $targetPid не остановлен." -ForegroundColor Yellow
+    return $false
+  }
+  Write-Host "Mastra: подтверждён локальный Cosmos API версии $($health.mastra.version), PID $targetPid. Останавливаю." -ForegroundColor Cyan
+  Stop-Process -Id $targetPid -Force -ErrorAction Stop
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 250
+  }
+  $stillListening = Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8091 -State Listen -ErrorAction SilentlyContinue
+  if ($stillListening) { Write-Host 'Mastra: порт 8091 всё ещё занят; требуется ручная диагностика.' -ForegroundColor Red; return $false }
+  Write-Host "Mastra: PID $targetPid остановлен, порт 8091 освобождён." -ForegroundColor Green
+  return $true
+}
+
+if (-not (Test-Path -LiteralPath $File)) {
+  Write-Host 'Реестр launcher-processes.json отсутствует. Проверяю только Mastra на 127.0.0.1:8091 по PID, командной строке и авторизованному /health.' -ForegroundColor Yellow
+  if (-not (Stop-VerifiedMastraListener)) { exit 1 }
+  Write-Host 'Done. Bridge и Proxy не затрагивались.'
+  exit 0
+}
+
 try { $items = @(Get-Content -Raw -LiteralPath $File | ConvertFrom-Json) }
 catch { Write-Error "Launcher process list is unreadable; preserving it. $($_.Exception.Message)"; exit 1 }
 $remaining = [System.Collections.Generic.List[object]]::new()
