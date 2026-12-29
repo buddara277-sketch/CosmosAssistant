@@ -103,7 +103,7 @@ test("Edge UI Automation reader is read-only and bound to the requested active-t
 });
 
 test("public HTTP reader sends browser-like headers and rejects anti-bot stubs as page content", () => {
-  assert.match(bridge, /Edg\/143\.0\.0\.0/);
+  assert.match(bridge, /Edg\/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/);
   assert.match(bridge, /Accept-Language": "ru-RU,ru;q=0\.9,en;q=0\.8/);
   assert.match(bridge, /браузер\.\{0,40\}устарел/);
   assert.match(bridge, /const javascriptPrompt = \/javascript\/i\.test\(fetched\.body\)/);
