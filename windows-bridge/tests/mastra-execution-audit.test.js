@@ -51,6 +51,10 @@ test("browser search is verified only when the same foreground result container 
   const wrongWindow = compareBrowserSearchSnapshots(snapshot("Старый результат"), otherWindow, "results", "кино");
   assert.equal(wrongWindow.verified, false);
   assert.equal(wrongWindow.code, "SEARCH_WINDOW_CHANGED");
+  const broadContainer = snapshot("Старый результат"); broadContainer.controls[1].controlType = "ControlType.Document";
+  const broad = compareBrowserSearchSnapshots(broadContainer, snapshot("Новый результат"), "results", "кино");
+  assert.equal(broad.verified, false);
+  assert.equal(broad.code, "SEARCH_BASELINE_SEARCH_CONTAINER_NOT_FOUND");
 });
 
 test("an actionable task with zero tool calls cannot return the model's success claim", () => {
