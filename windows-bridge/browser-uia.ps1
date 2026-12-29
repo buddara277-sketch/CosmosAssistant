@@ -191,7 +191,9 @@ public static class CosmosKeyboardInput {
       Start-Sleep -Milliseconds 100
       Assert-TargetWindowForeground 'type after focus'
       if(-not [bool]$el.Current.HasKeyboardFocus){throw 'UIA_FOCUS_NOT_CONFIRMED: целевое поле не получило клавиатурный фокус.'}
+      Assert-TargetWindowForeground 'type before select-all'
       [System.Windows.Forms.SendKeys]::SendWait('^a')
+      Assert-TargetWindowForeground 'type before unicode input'
       $stats=[CosmosKeyboardInput]::SendUnicodeText($value)
       if($stats[0] -ne $stats[1]){throw "SENDINPUT_PARTIAL: отправлено $($stats[1]) из $($stats[0]) событий; Win32 error=$($stats[2])."}
       Start-Sleep -Milliseconds 120
