@@ -96,9 +96,16 @@ public static class CosmosKeyboardInput {
       $title=[string]$p.args.tabTitle;$idx=-1
       if($title){$hits=@($tabs|Where-Object{(Get-Name $_).IndexOf($title,[StringComparison]::OrdinalIgnoreCase)-ge 0});if($hits.Count-ne 1){throw "Вкладка '$title' не найдена однозначно."};$tab=$hits[0]}
       else{if($null -eq $p.args.tabIndex){throw 'Укажи tabTitle или tabIndex из списка вкладок.'};$idx=[int]$p.args.tabIndex;if($idx -lt 0 -or $idx -ge $tabs.Count){throw 'Укажи действующий tabIndex из списка вкладок.'};$tab=$tabs[$idx]}
+      Assert-TargetWindowForeground 'switch_tab'
+      $tabRuntimeId=Get-RuntimeId $tab
       try{$sel=$tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$sel.Select()}catch{try{$inv=$tab.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$inv.Invoke()}catch{throw 'Windows UI Automation не смог переключить эту вкладку.'}}
       Start-Sleep -Milliseconds 350
-      @{ok=$true;title=(Get-Name $tab);message='Переключение вкладки выполнено через UI Automation.'}|ConvertTo-Json -Compress
+      Assert-TargetWindowForeground 'switch_tab post-action'
+      $tabAfter=Find-CurrentElementByRuntimeId $tabRuntimeId
+      $selected=$false
+      try{$selected=[bool]$tabAfter.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected}catch{}
+      if(-not$selected){@{ok=$false;code='TAB_SWITCH_UNVERIFIED';dispatchAttempted=$true;verified=$false;title=(Get-Name $tabAfter);error='Команда переключения вкладки отправлена, но UIA не подтвердил выбранное состояние. Не повторяй действие автоматически.'}|ConvertTo-Json -Compress;exit 0}
+      @{ok=$true;verified=$true;verification='selection_item_is_selected';title=(Get-Name $tabAfter);message='Переключение вкладки подтверждено состоянием SelectionItem.IsSelected.'}|ConvertTo-Json -Compress
     }
     'snapshot' {
       $q=[string]$p.args.query;$out=New-Object System.Collections.Generic.List[object]
