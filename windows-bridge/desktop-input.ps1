@@ -1,0 +1,56 @@
+$ErrorActionPreference = 'Stop'
+$p = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__PAYLOAD__')))
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CosmosInput {
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION U; }
+  [StructLayout(LayoutKind.Explicit)] public struct INPUTUNION {
+    [FieldOffset(0)] public KEYBDINPUT ki;
+    [FieldOffset(0)] public MOUSEINPUT mi;
+  }
+  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT {
+    public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public UIntPtr dwExtraInfo;
+  }
+  [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT {
+    public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public UIntPtr dwExtraInfo;
+  }
+  [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, INPUT[] inputs, int size);
+  public static void SendUnicodeText(string value) {
+    foreach (char ch in value) {
+      INPUT[] items = new INPUT[2];
+      items[0].type = 1; items[0].U.ki.wScan = ch; items[0].U.ki.dwFlags = 4;
+      items[1].type = 1; items[1].U.ki.wScan = ch; items[1].U.ki.dwFlags = 6;
+      if (SendInput(2, items, Marshal.SizeOf(typeof(INPUT))) != 2) throw new Exception("SendInput failed: " + Marshal.GetLastWin32Error());
+    }
+  }
+}
+'@
+switch ($p.action) {
+  'click' {
+    if (-not [CosmosInput]::SetCursorPos([int]$p.x, [int]$p.y)) { throw 'Не удалось установить указатель мыши.' }
+    Start-Sleep -Milliseconds 60
+    [CosmosInput]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 70
+    [CosmosInput]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero)
+  }
+  'press_key' {
+    if ($p.key -like 'MEDIA_*') {
+      $vk = switch ($p.key) { 'MEDIA_PLAY_PAUSE' { 0xB3 } 'MEDIA_NEXT_TRACK' { 0xB0 } 'MEDIA_PREV_TRACK' { 0xB1 } }
+      [CosmosInput]::keybd_event([byte]$vk,0,0,[UIntPtr]::Zero)
+      Start-Sleep -Milliseconds 70
+      [CosmosInput]::keybd_event([byte]$vk,0,2,[UIntPtr]::Zero)
+    } else {
+      $shell = New-Object -ComObject WScript.Shell
+      $send = switch ($p.key) { 'SPACE' {' '} 'TAB' {'{TAB}'} 'ESC' {'{ESC}'} 'UP' {'{UP}'} 'DOWN' {'{DOWN}'} 'LEFT' {'{LEFT}'} 'RIGHT' {'{RIGHT}'} 'CTRL+L' {'^l'} 'CTRL+F' {'^f'} }
+      $shell.SendKeys($send)
+    }
+  }
+  'type_text' {
+    [CosmosInput]::SendUnicodeText([string]$p.text)
+  }
+}
+Write-Output '{"ok":true}'
