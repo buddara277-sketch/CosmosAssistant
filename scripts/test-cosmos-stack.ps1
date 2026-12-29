@@ -68,8 +68,8 @@ if (-not $bridgeToken) {
     $bridgeHeaders = @{ Authorization = "Bearer $bridgeToken" }
     try {
         $bridgeStatus = Invoke-JsonGet "$BridgeBase/api/status" $bridgeHeaders
-        if ($bridgeStatus.version -ne '0.7.13') {
-            throw "Обнаружена версия Bridge '$($bridgeStatus.version)', ожидалась 0.7.13."
+        if ($bridgeStatus.version -ne '0.7.15') {
+            throw "Обнаружена версия Bridge '$($bridgeStatus.version)', ожидалась 0.7.15."
         }
         Add-Result 'Bridge auth/version' $true "Авторизация работает; версия $($bridgeStatus.version); Node $($bridgeStatus.node)."
     } catch {
