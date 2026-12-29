@@ -72,8 +72,8 @@ public static class CosmosWindowProbe {
           $type=Get-Type $el;$name=Get-Name $el;$aid=[string]$el.Current.AutomationId;$help=[string]$el.Current.HelpText;$val=Get-Value $el
           $enabled=[bool]$el.Current.IsEnabled;$offscreen=[bool]$el.Current.IsOffscreen
           if((-not $includeOffscreen) -and $offscreen){continue};if((-not $includeDisabled) -and (-not $enabled)){continue}
-          if($types.Count -gt 0 -and $type -notin $types){continue}
-          if($q -and (@($name,$aid,$help,$val) -notmatch [regex]::Escape($q))){continue}
+          if($types.Count -gt 0 -and -not ($types | Where-Object { $type -eq [string]$_ -or $type -eq ("ControlType."+[string]$_) -or $type -like ("*."+[string]$_) })){continue}
+          if($q -and ($name+" "+$aid+" "+$help+" "+$val).IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
           $matched++;if($out.Count -ge $maxResults){$truncated=$true;continue}
           $r=$el.Current.BoundingRectangle
           $out.Add([pscustomobject]@{runtimeId=(Get-RuntimeId $el);name=$name;controlType=$type;automationId=$aid;helpText=$help;value=$val;enabled=$enabled;offscreen=$offscreen;keyboardFocusable=[bool]$el.Current.IsKeyboardFocusable;password=[bool]$el.Current.IsPassword;patterns=(Get-PatternNames $el);bounds=@([int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height)})
