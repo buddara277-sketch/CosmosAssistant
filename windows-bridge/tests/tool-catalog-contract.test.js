@@ -1,3 +1,4 @@
+// CI verification branch: same regression suite as PR #42.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
