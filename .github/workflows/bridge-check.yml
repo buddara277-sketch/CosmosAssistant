@@ -1,4 +1,5 @@
 name: Windows Bridge checks
+# Includes UIA-only Edge and Mastra runtime regression contracts.
 
 on:
   push:
