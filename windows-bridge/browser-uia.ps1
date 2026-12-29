@@ -6,6 +6,16 @@ try {
   Add-Type -AssemblyName UIAutomationTypes
   Add-Type -AssemblyName System.Windows.Forms
   $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($PayloadBase64))|ConvertFrom-Json
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CosmosWindowProbe {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+}
+'@
+  $foregroundHwnd=[CosmosWindowProbe]::GetForegroundWindow();[uint32]$foregroundPid=0
+  [void][CosmosWindowProbe]::GetWindowThreadProcessId($foregroundHwnd,[ref]$foregroundPid)
   $root=[System.Windows.Automation.AutomationElement]::RootElement
   $edgeIds=New-Object 'System.Collections.Generic.HashSet[int]'
   Get-Process -Name msedge -ErrorAction SilentlyContinue|ForEach-Object{[void]$edgeIds.Add([int]$_.Id)}
@@ -16,13 +26,15 @@ try {
   $wanted=[string]$p.args.windowTitle
   $window=$null
   if($wanted){$matches=@($windows|Where-Object{$_.Title.IndexOf($wanted,[StringComparison]::OrdinalIgnoreCase)-ge 0});if($matches.Count -ne 1){throw "Окно Edge по фрагменту '$wanted' не найдено однозначно."};$window=$matches[0]}
-  else{$window=$windows[0]}
+  else{$foreground=@($windows|Where-Object{$_.Pid -eq [int]$foregroundPid -and $_.Hwnd -eq $foregroundHwnd});if($foreground.Count -eq 1){$window=$foreground[0]}elseif($windows.Count -eq 1){$window=$windows[0]}else{throw 'Не удалось однозначно определить активное окно Edge. Укажи windowTitle или переключись на нужное окно.'}}
   $desc=$window.Element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
   $all=New-Object System.Collections.Generic.List[object]
   for($i=0;$i-lt$desc.Count;$i++){try{$all.Add($desc.Item($i))}catch{}}
   function Get-Value($el){try{$v=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);return [string]$v.Current.Value}catch{return ''}}
   function Get-Name($el){try{return ([string]$el.Current.Name -replace '\s+',' ').Trim()}catch{return ''}}
   function Get-Type($el){try{return [string]$el.Current.ControlType.ProgrammaticName}catch{return ''}}
+  function Get-RuntimeId($el){try{return (@($el.GetRuntimeId()) -join '.') }catch{return ''}}
+  function Get-PatternNames($el){$names=New-Object System.Collections.Generic.List[string];$checks=@(@('Invoke',[System.Windows.Automation.InvokePattern]::Pattern),@('Value',[System.Windows.Automation.ValuePattern]::Pattern),@('SelectionItem',[System.Windows.Automation.SelectionItemPattern]::Pattern),@('ExpandCollapse',[System.Windows.Automation.ExpandCollapsePattern]::Pattern),@('Scroll',[System.Windows.Automation.ScrollPattern]::Pattern),@('Text',[System.Windows.Automation.TextPattern]::Pattern));foreach($item in $checks){try{$null=$el.GetCurrentPattern($item[1]);$names.Add([string]$item[0])}catch{}};return @($names.ToArray())}
   function Get-Tabs(){ $list=New-Object System.Collections.Generic.List[object];$idx=0;foreach($el in $all){try{if((Get-Type $el)-eq 'ControlType.TabItem'){$list.Add([pscustomobject]@{index=$idx;title=(Get-Name $el);selected=[bool]$el.Current.IsKeyboardFocusable -and ((Get-Name $el)-eq (Get-Name $el));enabled=[bool]$el.Current.IsEnabled});$idx++}}catch{}};return @($list.ToArray()) }
   function Focus-Window(){try{$shell=New-Object -ComObject WScript.Shell;$null=$shell.AppActivate($window.Title)}catch{}}
   switch([string]$p.action){
@@ -49,13 +61,30 @@ try {
     }
     'snapshot' {
       $q=[string]$p.args.query;$out=New-Object System.Collections.Generic.List[object]
-      foreach($el in $all){try{$type=Get-Type $el;$name=Get-Name $el;if($el.Current.IsOffscreen-or-not $el.Current.IsEnabled){continue};if($type-notin @('ControlType.Button','ControlType.Hyperlink','ControlType.Edit','ControlType.CheckBox','ControlType.RadioButton','ControlType.ComboBox','ControlType.TabItem','ControlType.ListItem','ControlType.MenuItem','ControlType.Document')){continue};if($q -and $name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -lt 0 -and ([string]$el.Current.AutomationId).IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -lt 0 -and ([string]$el.Current.HelpText).IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue};$val=Get-Value $el;$r=$el.Current.BoundingRectangle;$out.Add([pscustomobject]@{name=$name;controlType=$type;automationId=[string]$el.Current.AutomationId;helpText=[string]$el.Current.HelpText;value=$val;enabled=[bool]$el.Current.IsEnabled;bounds=@([int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height)}) ;if($out.Count-ge 180){break}}catch{}}
-      @{ok=$true;windowTitle=$window.Title;count=$out.Count;controls=@($out.ToArray());message='Элементы интерфейса страницы прочитаны через UI Automation.'}|ConvertTo-Json -Depth 6 -Compress
+      $maxNodes=if($p.args.maxNodes){[Math]::Max(100,[Math]::Min(10000,[int]$p.args.maxNodes))}else{5000}
+      $maxResults=if($p.args.maxResults){[Math]::Max(1,[Math]::Min(1000,[int]$p.args.maxResults))}else{300}
+      $includeOffscreen=($p.args.includeOffscreen -eq $true);$includeDisabled=($p.args.includeDisabled -eq $true)
+      $types=@();if($p.args.controlTypes){$types=@($p.args.controlTypes|ForEach-Object{[string]$_})}
+      $processed=0;$matched=0;$truncated=$false
+      foreach($el in $all){
+        if($processed -ge $maxNodes){$truncated=$true;break};$processed++
+        try{
+          $type=Get-Type $el;$name=Get-Name $el;$aid=[string]$el.Current.AutomationId;$help=[string]$el.Current.HelpText;$val=Get-Value $el
+          $enabled=[bool]$el.Current.IsEnabled;$offscreen=[bool]$el.Current.IsOffscreen
+          if((-not $includeOffscreen) -and $offscreen){continue};if((-not $includeDisabled) -and (-not $enabled)){continue}
+          if($types.Count -gt 0 -and $type -notin $types){continue}
+          if($q -and (@($name,$aid,$help,$val) -notmatch [regex]::Escape($q))){continue}
+          $matched++;if($out.Count -ge $maxResults){$truncated=$true;continue}
+          $r=$el.Current.BoundingRectangle
+          $out.Add([pscustomobject]@{runtimeId=(Get-RuntimeId $el);name=$name;controlType=$type;automationId=$aid;helpText=$help;value=$val;enabled=$enabled;offscreen=$offscreen;keyboardFocusable=[bool]$el.Current.IsKeyboardFocusable;password=[bool]$el.Current.IsPassword;patterns=(Get-PatternNames $el);bounds=@([int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height)})
+        }catch{}
+      }
+      @{ok=$true;windowTitle=$window.Title;windowPid=$window.Pid;foregroundWindow=($window.Hwnd -eq $foregroundHwnd);totalNodes=$desc.Count;processedNodes=$processed;matchedCount=$matched;count=$out.Count;truncated=$truncated;controls=@($out.ToArray());message='Снимок UI Automation. runtimeId можно передать для точного выбора элемента.'}|ConvertTo-Json -Depth 8 -Compress
     }
     'click' {
-      $q=[string]$p.args.text;if(-not$q-or$q.Length-gt160){throw 'Укажи подпись элемента (до 160 символов).'}
+      $q=[string]$p.args.text;$runtimeId=[string]$p.args.runtimeId;if(-not$q -and -not$runtimeId){throw 'Укажи text или runtimeId из get_browser_controls.'};if($q.Length -gt 160){throw 'Подпись не должна превышать 160 символов.'}
       $typeFilter=[string]$p.args.controlType
-      $hits=@($all|Where-Object{try{$name=Get-Name $_;$type=Get-Type $_;$aid=[string]$_.Current.AutomationId;$help=[string]$_.Current.HelpText;(-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and (($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -ge 0) -or ($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -ge 0) -or ($help.IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -ge 0)) -and (-not $typeFilter -or $type -like ('*'+$typeFilter+'*'))}catch{$false}})
+      $hits=@($all|Where-Object{try{$name=Get-Name $_;$type=Get-Type $_;$aid=[string]$_.Current.AutomationId;$help=[string]$_.Current.HelpText;$rid=Get-RuntimeId $_;$match=if($runtimeId){$rid -eq $runtimeId}else{($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -ge 0) -or ($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -ge 0) -or ($help.IndexOf($q,[StringComparison]::OrdinalIgnoreCase) -ge 0)};(-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and $match -and (-not $typeFilter -or $type -like ('*'+$typeFilter+'*'))}catch{$false}})
       if($hits.Count-ne 1){throw "Элемент '$q' найден не однозначно (совпадений: $($hits.Count)). Сначала вызови get_browser_controls с фильтром."}
       $el=$hits[0];$label=Get-Name $el
       $risky='(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|отклик|подпис|лайк|сохран|добав|корзин|регист|войти|вход|авторизац|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|subscribe|like|save|add|cart|register|login|sign\s?in|follow|invite|share)'
@@ -66,9 +95,9 @@ try {
       @{ok=$true;label=$label;controlType=(Get-Type $el);message="Нажат элемент '$label' через Windows UI Automation."}|ConvertTo-Json -Compress
     }
     'type' {
-      $q=[string]$p.args.field;$value=[string]$p.args.text
-      if(-not$q-or$value.Length-gt12000){throw 'Поле обязательно; текст не должен превышать 12000 символов.'}
-      $hits=@($all|Where-Object{try{$type=Get-Type $_;$name=Get-Name $_;$aid=[string]$_.Current.AutomationId;($type -eq 'ControlType.Edit') -and (-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and (-not $_.Current.IsPassword)-and(($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0))}catch{$false}})
+      $q=[string]$p.args.field;$value=[string]$p.args.text;$runtimeId=[string]$p.args.runtimeId
+      if((-not$q -and -not$runtimeId) -or $value.Length -gt 12000){throw 'Укажи field или runtimeId; текст не должен превышать 12000 символов.'}
+      $hits=@($all|Where-Object{try{$type=Get-Type $_;$name=Get-Name $_;$aid=[string]$_.Current.AutomationId;$help=[string]$_.Current.HelpText;$rid=Get-RuntimeId $_;$match=if($runtimeId){$rid -eq $runtimeId}else{($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($help.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)};($type -eq 'ControlType.Edit') -and (-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and (-not $_.Current.IsPassword) -and $match}catch{$false}})
       if($hits.Count-ne 1){throw "Поле '$q' не найдено однозначно (совпадений: $($hits.Count))."}
       $el=$hits[0];try{$pat=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);if($pat.Current.IsReadOnly){throw 'Поле только для чтения.'};$pat.SetValue($value);$read=[string]$pat.Current.Value;if($read-ne$value){throw 'Проверка введённого текста не пройдена.'}}catch{throw "Не удалось ввести текст через UI Automation: $($_.Exception.Message)"}
       @{ok=$true;field=(Get-Name $el);verified=$true;value=$read;message='Текст введён и проверен чтением обратно.'}|ConvertTo-Json -Depth 4 -Compress

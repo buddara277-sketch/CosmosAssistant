@@ -18,6 +18,7 @@ function consume(chunk){
 }
 function startCapture(){
  if(process.platform!=="win32"||captureProcess||stopping)return status();
+ latestFrame=null;captureError=null;
  const child=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"desktop-capture.ps1")],{windowsHide:true,stdio:["ignore","pipe","pipe"]});
  captureProcess=child;captureBuffer="";
  child.stdout.on("data",consume);child.stderr.on("data",x=>{const s=x.toString("utf8").trim();if(s)captureError=s.slice(-1000)});
@@ -27,12 +28,17 @@ function startCapture(){
 }
 function stopCapture(){stopping=true;if(restartTimer)clearTimeout(restartTimer);restartTimer=null;const p=captureProcess;captureProcess=null;if(p&&!p.killed)p.kill();return status()}
 function getFrame(){
- if(!latestFrame)throw Error("Ожидается первый кадр постоянного захвата.");
- if(Date.now()-latestFrame.receivedAt>MAX_FRAME_AGE_MS)throw Error("Поток экрана устарел.");
+ if(!latestFrame){const error=Error("Первый кадр экрана ещё не получен.");error.code="VISION_NOT_READY";error.details=status();throw error}
+ if(Date.now()-latestFrame.receivedAt>MAX_FRAME_AGE_MS){const error=Error("Поток экрана устарел.");error.code="VISION_FRAME_STALE";error.details=status();throw error}
  return {dataUrl:latestFrame.dataUrl,mimeType:"image/jpeg",width:latestFrame.width,height:latestFrame.height,sourceWidth:latestFrame.sourceWidth,sourceHeight:latestFrame.sourceHeight,capturedAt:new Date(latestFrame.capturedAt).toISOString(),ageMs:Date.now()-latestFrame.receivedAt};
 }
 function clearFrame(){latestFrame=null;return status()}
-function status(){const active=!!latestFrame&&Date.now()-latestFrame.receivedAt<=MAX_FRAME_AGE_MS;return {active,captureRunning:!!captureProcess,width:active?latestFrame.width:null,height:active?latestFrame.height:null,ageMs:active?Date.now()-latestFrame.receivedAt:null,error:captureError,mode:"native-windows-desktop-capture"}}
+function status(){const frameReady=!!latestFrame&&Date.now()-latestFrame.receivedAt<=MAX_FRAME_AGE_MS;return {active:frameReady,frameReady,captureRunning:!!captureProcess,captureError,width:frameReady?latestFrame.width:null,height:frameReady?latestFrame.height:null,ageMs:frameReady?Date.now()-latestFrame.receivedAt:null,error:captureError,mode:"native-windows-desktop-capture"}}
+async function waitForFrame(timeoutMs=5000){
+ const deadline=Date.now()+Math.max(100,Math.min(15000,Number(timeoutMs)||5000));
+ while(Date.now()<deadline){if(latestFrame&&Date.now()-latestFrame.receivedAt<=MAX_FRAME_AGE_MS)return getFrame();if(captureError&&!captureProcess){const e=Error("Захват экрана завершился с ошибкой: "+captureError);e.code="VISION_CAPTURE_FAILED";e.details=status();throw e}await new Promise(resolve=>setTimeout(resolve,100))}
+ const e=Error("Не дождались первого кадра экрана за отведённое время.");e.code="VISION_NOT_READY";e.details=status();throw e
+}
 async function performDesktopAction(args={}){
  if(process.platform!=="win32")throw Error("Управление рабочим столом доступно только в Windows.");
  const action=String(args.action||""),payload={};
@@ -41,6 +47,6 @@ async function performDesktopAction(args={}){
  else if(action==="type_text"){const value=String(args.text||"");if(!value||value.length>500)throw Error("Текст должен содержать от 1 до 500 символов.");payload.action=action;payload.text=value}
  else throw Error("Разрешены click, press_key и type_text.");
  const script=(await fs.readFile(path.join(__dirname,"desktop-input.ps1"),"utf8")).replace("__PAYLOAD__",Buffer.from(JSON.stringify(payload),"utf8").toString("base64")),encoded=Buffer.from(script,"utf16le").toString("base64");
- return await new Promise((resolve,reject)=>{const c=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-STA","-EncodedCommand",encoded],{windowsHide:true});let out="",err="",done=false;const timer=setTimeout(()=>{if(done)return;done=true;c.kill();reject(Error("Операция Windows не завершилась за 8 секунд."))},8000);c.stdout.on("data",x=>out+=x.toString("utf8"));c.stderr.on("data",x=>err+=x.toString("utf8"));c.once("error",e=>{if(done)return;done=true;clearTimeout(timer);reject(e)});c.once("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0)reject(Error((err||out||"Ошибка Windows Input").trim().slice(0,1200)));else resolve({ok:true,action,output:out.trim().slice(-500)})})});
+ return await new Promise((resolve,reject)=>{const c=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-STA","-EncodedCommand",encoded],{windowsHide:true});let out="",err="",done=false;const timer=setTimeout(()=>{if(done)return;done=true;c.kill();reject(Error("Операция Windows не завершилась за 8 секунд."))},8000);c.stdout.on("data",x=>out+=x.toString("utf8"));c.stderr.on("data",x=>err+=x.toString("utf8"));c.once("error",e=>{if(done)return;done=true;clearTimeout(timer);reject(e)});c.once("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0)reject(Error((err||out||"Ошибка Windows Input").trim().slice(0,1200)));else{let parsed=null;try{parsed=JSON.parse(out.trim())}catch{};if(parsed&&parsed.ok===false){const e=Error("Windows Input отправил "+parsed.sentEvents+" из "+parsed.requestedEvents+" событий; Win32 error="+parsed.win32LastError);e.code="SENDINPUT_PARTIAL";e.details=parsed;reject(e)}else resolve(parsed||{ok:true,action,output:out.trim().slice(-500)})}})});
 }
-module.exports={setFrame,getFrame,clearFrame,status,startCapture,stopCapture,performDesktopAction};
+module.exports={setFrame,getFrame,waitForFrame,clearFrame,status,startCapture,stopCapture,performDesktopAction};

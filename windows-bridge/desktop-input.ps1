@@ -19,13 +19,15 @@ public static class CosmosInput {
     public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public UIntPtr dwExtraInfo;
   }
   [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, INPUT[] inputs, int size);
-  public static void SendUnicodeText(string value) {
-    foreach (char ch in value) {
-      INPUT[] items = new INPUT[2];
-      items[0].type = 1; items[0].U.ki.wScan = ch; items[0].U.ki.dwFlags = 4;
-      items[1].type = 1; items[1].U.ki.wScan = ch; items[1].U.ki.dwFlags = 6;
-      if (SendInput(2, items, Marshal.SizeOf(typeof(INPUT))) != 2) throw new Exception("SendInput failed: " + Marshal.GetLastWin32Error());
+  public static int[] SendUnicodeText(string value) {
+    INPUT[] items = new INPUT[value.Length * 2];
+    for (int i = 0; i < value.Length; i++) {
+      items[i * 2].type = 1; items[i * 2].U.ki.wScan = value[i]; items[i * 2].U.ki.dwFlags = 4;
+      items[i * 2 + 1].type = 1; items[i * 2 + 1].U.ki.wScan = value[i]; items[i * 2 + 1].U.ki.dwFlags = 6;
     }
+    uint sent = SendInput((uint)items.Length, items, Marshal.SizeOf(typeof(INPUT)));
+    int error = sent == items.Length ? 0 : Marshal.GetLastWin32Error();
+    return new int[] { items.Length, (int)sent, error };
   }
 }
 '@
@@ -50,7 +52,9 @@ switch ($p.action) {
     }
   }
   'type_text' {
-    [CosmosInput]::SendUnicodeText([string]$p.text)
+    $stats = [CosmosInput]::SendUnicodeText([string]$p.text)
+    [pscustomobject]@{ ok=($stats[0] -eq $stats[1]); action='type_text'; requestedEvents=$stats[0]; sentEvents=$stats[1]; win32LastError=$stats[2] } | ConvertTo-Json -Compress
+    exit 0
   }
 }
-Write-Output '{"ok":true}'
+[pscustomobject]@{ok=$true;action=[string]$p.action}|ConvertTo-Json -Compress
