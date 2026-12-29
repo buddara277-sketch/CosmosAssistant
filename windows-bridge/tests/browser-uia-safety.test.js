@@ -10,7 +10,7 @@ const read = relative => readFile(path.join(root, relative), "utf8");
 test("browser UI mutations require the target Edge window to remain foreground", async () => {
   const script = await read("browser-uia.ps1");
   assert.match(script, /function Assert-TargetWindowForeground/);
-  for (const action of ["click", "type", "press_key", "scroll"]) {
+  for (const action of ["click", "type", "press_key", "scroll", "switch_tab"]) {
     const start = script.indexOf("'"+action+"' {");
     assert.notEqual(start, -1, "missing action "+action);
     const end = script.indexOf("\n    '", start + 1);
