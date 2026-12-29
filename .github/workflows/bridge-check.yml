@@ -2,7 +2,7 @@ name: Windows Bridge checks
 
 on:
   push:
-    branches: [main, 'integration/**']
+    branches: [main, 'integration/**', 'work/**']
     paths:
       - 'windows-bridge/**'
       - 'cosmos-mastra-bridge-integration/**'
@@ -36,6 +36,8 @@ jobs:
         run: |
           node --check windows-bridge/server.js
           node --check windows-bridge/github-monitor.js
+          node --check windows-bridge/vision-runtime.js
+          node --check windows-bridge/browser-uia.js
           node --check cosmos-mastra-bridge-integration/scripts/mastra-http.mjs
           node --check cosmos-mastra-bridge-integration/scripts/bridge-agent.mjs
           node -e "JSON.parse(require('fs').readFileSync('windows-bridge/package.json','utf8')); JSON.parse(require('fs').readFileSync('cosmos-mastra-bridge-integration/package.json','utf8'))"
@@ -46,12 +48,16 @@ jobs:
       - name: Check PowerShell syntax
         shell: pwsh
         run: |
-          $files = @('scripts/start-cosmos.ps1', 'scripts/stop-cosmos.ps1', 'scripts/test-cosmos-stack.ps1')
+          $files = @(
+            Get-ChildItem -Path 'windows-bridge' -Filter '*.ps1' -File -Recurse
+            Get-ChildItem -Path 'scripts' -Filter '*.ps1' -File -Recurse
+            Get-ChildItem -Path 'cosmos-mastra-slice' -Filter '*.ps1' -File -Recurse
+          ) | Select-Object -ExpandProperty FullName -Unique
           foreach ($file in $files) {
             $tokens = $null
             $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $file), [ref]$tokens, [ref]$errors) | Out-Null
-            if ($errors.Count -gt 0) { $errors | Format-List | Out-String | Write-Error }
+            [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) { throw ("PowerShell syntax error in {0}: {1}" -f $file, ($errors | Out-String)) }
           }
       - name: Check inline UI scripts
         run: |
