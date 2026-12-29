@@ -67,3 +67,12 @@ test("desktop input dispatch is never reported as a verified UI result", async (
   assert.match(mastra, /результат не подтверждён/);
   assert.match(server, /не подтверждает изменение интерфейса/);
 });
+
+test("Bridge status exposes the exact running entrypoint and source fingerprints", async () => {
+  const server = await read("server.js");
+  assert.match(server, /const BRIDGE_RUNTIME_INFO = Object\.freeze\(/);
+  assert.match(server, /entrypoint: __filename/);
+  assert.match(server, /workingDirectory: process\.cwd\(\)/);
+  assert.match(server, /sourceFingerprint\(path\.join\(__dirname, "browser-uia\.ps1"\)\)/);
+  assert.match(server, /runtime: BRIDGE_RUNTIME_INFO/);
+});
