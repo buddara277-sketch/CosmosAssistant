@@ -22,6 +22,10 @@ test("launcher requires the pinned Bridge and Mastra runtime versions", async ()
   assert.match(script, /health\.mastra\.version -ne '0\.1\.5'/);
   assert.match(script, /\$commandMatches -or \$knownHealth/);
   assert.match(script, /authenticated[\s\S]*?private Bridge token/);
+  assert.match(script, /Stop-Process -Id \$pidOnPort -Force -ErrorAction Stop/);
+  assert.match(script, /Start-Process -FilePath \$hostExe -Verb RunAs/);
+  assert.match(script, /Access is denied/);
+  assert.match(script, /Процесс не изменён/);
   assert.match(script, /GPT2GIGA_API_KEY в двух \.env-файлах не совпадают/);
 });
 
