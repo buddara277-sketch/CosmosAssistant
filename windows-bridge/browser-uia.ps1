@@ -103,7 +103,7 @@ public static class CosmosKeyboardInput {
       Assert-TargetWindowForeground 'switch_tab post-action'
       $tabAfter=Find-CurrentElementByRuntimeId $tabRuntimeId
       $selected=$false
-      try{$selected=[bool]$tabAfter.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected}catch{}
+      try{$selectedPattern=$tabAfter.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$selected=[bool]$selectedPattern.Current.IsSelected}catch{}
       if(-not$selected){@{ok=$false;code='TAB_SWITCH_UNVERIFIED';dispatchAttempted=$true;verified=$false;title=(Get-Name $tabAfter);error='Команда переключения вкладки отправлена, но UIA не подтвердил выбранное состояние. Не повторяй действие автоматически.'}|ConvertTo-Json -Compress;exit 0}
       @{ok=$true;verified=$true;verification='selection_item_is_selected';title=(Get-Name $tabAfter);message='Переключение вкладки подтверждено состоянием SelectionItem.IsSelected.'}|ConvertTo-Json -Compress
     }
