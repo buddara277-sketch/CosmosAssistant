@@ -186,6 +186,8 @@ public static class CosmosKeyboardInput {
       $hits=@($all|Where-Object{try{$type=Get-Type $_;$name=Get-Name $_;$aid=[string]$_.Current.AutomationId;$help=[string]$_.Current.HelpText;$rid=Get-RuntimeId $_;$match=if($runtimeId){$rid -eq $runtimeId}else{($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($help.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)};($type -eq 'ControlType.Edit') -and (-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and (-not $_.Current.IsPassword) -and $match}catch{$false}})}
       if($hits.Count-ne 1){throw "Поле '$q' не найдено однозначно (совпадений: $($hits.Count))."}
       $el=$hits[0];Assert-TargetWindowForeground 'type';Assert-ElementBelongsToTarget $el
+      try{$valuePattern=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)}catch{throw 'Поле не предоставляет ValuePattern для безопасной проверки значения.'}
+      if([bool]$valuePattern.Current.IsReadOnly){throw 'Поле доступно только для чтения.'}
       $runtimeId=Get-RuntimeId $el
       $el.SetFocus()
       Start-Sleep -Milliseconds 100
