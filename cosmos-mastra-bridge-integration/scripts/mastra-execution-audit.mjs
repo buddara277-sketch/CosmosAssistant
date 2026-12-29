@@ -39,7 +39,9 @@ export function appendToolAudit(answer, task) {
 function searchContainerState(snapshot, containerRuntimeId, query) {
   if (!snapshot || snapshot.foregroundWindow !== true) return { ok: false, code: "SEARCH_WINDOW_NOT_FOREGROUND" };
   const pid = Number(snapshot.windowPid);
+  const hwnd = String(snapshot.windowHwnd || "");
   if (!Number.isInteger(pid) || pid <= 0) return { ok: false, code: "SEARCH_WINDOW_PID_MISSING" };
+  if (!hwnd || String(snapshot.foregroundHwnd || "") !== hwnd || Number(snapshot.foregroundPid) !== pid) return { ok: false, code: "SEARCH_WINDOW_NOT_FOREGROUND" };
   const controls = Array.isArray(snapshot.controls) ? snapshot.controls : [];
   const container = controls.find(item => String(item.runtimeId || "") === String(containerRuntimeId || ""));
   if (!container || !Array.isArray(container.bounds) || container.bounds.length !== 4) {
@@ -68,7 +70,7 @@ function searchContainerState(snapshot, containerRuntimeId, query) {
     name: String(item.name || "").trim().slice(0, 250),
     value: String(item.value || "").trim().slice(0, 500)
   })).sort((a, b) => (a.runtimeId + a.name).localeCompare(b.runtimeId + b.name));
-  return { ok: true, pid, windowTitle: String(snapshot.windowTitle || ""), count: items.length, items, signature: JSON.stringify(items) };
+  return { ok: true, pid, hwnd, windowTitle: String(snapshot.windowTitle || ""), count: items.length, items, signature: JSON.stringify(items) };
 }
 
 export function compareBrowserSearchSnapshots(before, after, containerRuntimeId, query) {
@@ -76,7 +78,7 @@ export function compareBrowserSearchSnapshots(before, after, containerRuntimeId,
   if (!oldState.ok) return { verified: false, code: "SEARCH_BASELINE_" + oldState.code, beforeCount: oldState.count || 0, afterCount: 0 };
   const newState = searchContainerState(after, containerRuntimeId, query);
   if (!newState.ok) return { verified: false, code: newState.code, beforeCount: oldState.count, afterCount: newState.count || 0 };
-  if (oldState.pid !== newState.pid) return { verified: false, code: "SEARCH_WINDOW_CHANGED", beforeCount: oldState.count, afterCount: newState.count };
+  if (oldState.pid !== newState.pid || oldState.hwnd !== newState.hwnd) return { verified: false, code: "SEARCH_WINDOW_CHANGED", beforeCount: oldState.count, afterCount: newState.count };
   if (newState.count === 0) return { verified: false, code: "SEARCH_RESULTS_EMPTY", beforeCount: oldState.count, afterCount: 0 };
   if (oldState.signature === newState.signature) return { verified: false, code: "SEARCH_RESULTS_UNCHANGED", beforeCount: oldState.count, afterCount: newState.count };
   return {
