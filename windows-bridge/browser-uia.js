@@ -3,6 +3,24 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
+const PENDING_DISPATCH_CODES = new Set([
+  "ACTION_SENT_UNVERIFIED",
+  "KEY_DISPATCH_UNVERIFIED",
+  "SCROLL_DISPATCH_UNVERIFIED",
+  "TAB_SWITCH_UNVERIFIED"
+]);
+
+function isPendingDispatchResult(result) {
+  return Boolean(
+    result &&
+    typeof result === "object" &&
+    result.ok === false &&
+    result.verified === false &&
+    PENDING_DISPATCH_CODES.has(String(result.code || "")) &&
+    (result.dispatchAttempted === true || result.actionSent === true)
+  );
+}
+
 function run(action, args = {}, context = {}) {
   if (process.platform !== "win32") throw new Error("Управление вкладками доступно только в Windows.");
   const scriptPath = path.join(__dirname, "browser-uia.ps1");
@@ -21,14 +39,22 @@ function run(action, args = {}, context = {}) {
       const line = stdout.trim().split(/\r?\n/).filter(Boolean).pop();
       let result;
       try { result = JSON.parse(line || "{}"); } catch { return reject(new Error((stderr || stdout || "Не удалось разобрать ответ UI Automation.").slice(-2000))); }
-      if (code !== 0 || result.ok !== true) {
+      if (code !== 0) {
         const error = new Error(result.error || stderr.trim() || "Операция UI Automation не выполнена.");
         if (result.code) error.code = result.code;
         if (result.details) error.details = result.details;
         return reject(error);
       }
+      if (result.ok !== true && !isPendingDispatchResult(result)) {
+        const error = new Error(result.error || stderr.trim() || "Операция UI Automation не выполнена.");
+        if (result.code) error.code = result.code;
+        if (result.details) error.details = result.details;
+        return reject(error);
+      }
+      // A dispatch-pending result is deliberately returned as ok:false. Mastra
+      // must inspect a fresh UIA snapshot before deciding whether the action worked.
       resolve(result);
     });
   });
 }
-module.exports = { run };
+module.exports = { run, isPendingDispatchResult };
