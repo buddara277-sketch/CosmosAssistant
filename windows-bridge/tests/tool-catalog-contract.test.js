@@ -169,7 +169,7 @@ test("Mastra treats explicit awaiting-confirmation statuses as pending, not tool
 });
 
 test("Mastra aborts after two consecutive identical tool failures", () => {
-  assert.match(mastra, /function noteToolFailure\(task,tool,code\)/);
+  assert.match(mastra, /function noteToolFailure\(task,tool,code,message\)/);
   assert.match(mastra, /task\.failureStreak\.count>=2/);
   assert.match(mastra, /code:"AGENT_TOOL_ABORT"/);
   assert.match(mastra, /Задача остановлена автоматически после двух одинаковых отказов инструмента/);
