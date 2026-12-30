@@ -59,7 +59,7 @@ public static class CosmosKeyboardInput {
   $desc=$window.Element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
   $all=New-Object System.Collections.Generic.List[object]
   for($i=0;$i-lt$desc.Count;$i++){try{$all.Add($desc.Item($i))}catch{}}
-  function Get-Value($el){try{$v=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);return [string]$v.Current.Value}catch{return ''}}
+  function Get-Value($el){try{$v=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);return [string]$v.Current.Value}catch{if($desktopMode){try{$t=$el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);return [string]$t.DocumentRange.GetText(12000)}catch{}};return ''}}
   function Get-Name($el){try{return ([string]$el.Current.Name -replace '\s+',' ').Trim()}catch{return ''}}
   function Get-Type($el){try{return [string]$el.Current.ControlType.ProgrammaticName}catch{return ''}}
   function Get-RuntimeId($el){try{return (@($el.GetRuntimeId()) -join '.') }catch{return ''}}
@@ -202,11 +202,14 @@ public static class CosmosKeyboardInput {
     'type' {
       $q=[string]$p.args.field;$value=[string]$p.args.text;$runtimeId=[string]$p.args.runtimeId
       if((-not$q -and -not$runtimeId) -or $value.Length -gt 12000){throw 'Укажи field или runtimeId; текст не должен превышать 12000 символов.'}
-      $hits=@($all|Where-Object{try{$type=Get-Type $_;$name=Get-Name $_;$aid=[string]$_.Current.AutomationId;$help=[string]$_.Current.HelpText;$rid=Get-RuntimeId $_;$match=if($runtimeId){$rid -eq $runtimeId}else{($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($help.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)};($type -eq 'ControlType.Edit') -and (-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and (-not $_.Current.IsPassword) -and $match}catch{$false}})
+      $hits=@($all|Where-Object{try{$type=Get-Type $_;$name=Get-Name $_;$aid=[string]$_.Current.AutomationId;$help=[string]$_.Current.HelpText;$rid=Get-RuntimeId $_;$match=if($runtimeId){$rid -eq $runtimeId}else{($name.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($aid.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)-or($help.IndexOf($q,[StringComparison]::OrdinalIgnoreCase)-ge 0)};$editable=if($desktopMode){$type -in @('ControlType.Edit','ControlType.Document')}else{$type -eq 'ControlType.Edit'};$editable -and (-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and $_.Current.IsKeyboardFocusable -and (-not $_.Current.IsPassword) -and $match}catch{$false}})
       if($hits.Count-ne 1){throw "Поле '$q' не найдено однозначно (совпадений: $($hits.Count))."}
       $el=$hits[0];Assert-TargetWindowForeground 'type';Assert-ElementBelongsToTarget $el
-      try{$valuePattern=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)}catch{throw 'Поле не предоставляет ValuePattern для безопасной проверки значения.'}
-      if([bool]$valuePattern.Current.IsReadOnly){throw 'Поле доступно только для чтения.'}
+      $valuePattern=$null;$textPattern=$null
+      try{$valuePattern=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)}catch{}
+      if($valuePattern){if([bool]$valuePattern.Current.IsReadOnly){throw 'Поле доступно только для чтения.'}}
+      elseif($desktopMode){try{$textPattern=$el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)}catch{throw 'Элемент не предоставляет ValuePattern или TextPattern для проверки ввода.'}}
+      else{throw 'Поле не предоставляет ValuePattern для безопасной проверки значения.'}
       $runtimeId=Get-RuntimeId $el
       $el.SetFocus()
       Start-Sleep -Milliseconds 100
@@ -222,7 +225,8 @@ public static class CosmosKeyboardInput {
       $afterEl=Find-CurrentElementByRuntimeId $runtimeId
       Assert-ElementBelongsToTarget $afterEl
       if(-not [bool]$afterEl.Current.HasKeyboardFocus){throw 'UIA_FOCUS_LOST: после ввода целевое поле потеряло клавиатурный фокус.'}
-      $read=Get-Value $afterEl
+      if($valuePattern){$read=Get-Value $afterEl}
+      else{try{$afterTextPattern=$afterEl.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$read=[string]$afterTextPattern.DocumentRange.GetText(12000)}catch{throw 'INPUT_READBACK_UNAVAILABLE: TextPattern больше не предоставляет содержимое после ввода.'}}
       if($read -ne $value){throw "INPUT_READBACK_MISMATCH: физический ввод отправлен, но значение поля не совпало. Получено: '$read'."}
       @{ok=$true;field=(Get-Name $afterEl);verified=$true;verification='foreground_sendinput_value_readback';requestedEvents=$stats[0];sentEvents=$stats[1];value=$read;message='Текст отправлен как реальные клавиатурные события в активное окно; фокус и значение поля проверены повторным чтением UIA.'}|ConvertTo-Json -Depth 4 -Compress
     }
