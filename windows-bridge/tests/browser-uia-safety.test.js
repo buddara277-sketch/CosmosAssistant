@@ -77,7 +77,7 @@ test("desktop input dispatch is never reported as a verified UI result", async (
   assert.match(vision, /parsed\.code\|\|"DESKTOP_ACTION_UNVERIFIED"/);
   assert.match(vision, /parsed\.error\|\|/);
   assert.match(mastra, /failed=isToolFailure\(result\)/);
-  assert.match(audit, /result\.verified === false/);
+  assert.doesNotMatch(audit, /result\.verified === false/);
   assert.match(audit, /result\.dispatchAttempted === true && result\.verified !== true/);
   assert.match(mastra, /КРИТИЧЕСКИ ВАЖНО О ДОСТОВЕРНОСТИ/);
   assert.match(mastra, /результат не подтверждён/);
