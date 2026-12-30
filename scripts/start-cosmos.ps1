@@ -72,7 +72,7 @@ function Stop-TrackedStaleMastra([string]$Token,[string]$ProcessList){
 function Stop-TrackedStaleBridge([string]$Token,[string]$ProcessList){
   if(-not(Test-Port 47821)){return}
   $health=$null
-  try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:47821/health' -Headers @{Authorization="Bearer $Token"} -TimeoutSec 4}catch{}
+  try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:47821/api/status' -Headers @{Authorization="Bearer $Token"} -TimeoutSec 4}catch{}
   if($health -and $health.version -eq '0.7.16'){return}
   $listener=Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 47821 -State Listen -ErrorAction SilentlyContinue|Select-Object -First 1
   $pidOnPort=if($listener){[int]$listener.OwningProcess}else{0}
