@@ -302,7 +302,9 @@ async function handler(req,res){const origin=req.headers.origin||"";if(req.metho
     const a=await ensureAgent();
     await log("task_start",{taskId:task.id,conversationId:id,attachmentCount:attachments.length,attachmentContextIncluded:Boolean(attachmentContext),executionRequired:task.requiresExecution});
     if(attachmentTaskId)await log("attachment_task_forwarded_to_agent",{attachmentTaskId,taskId:task.id,contextLength:attachmentContext.length});
-    const result=await a.generate(messages,{maxSteps:MAX_STEPS});
+    const generateOptions={maxSteps:MAX_STEPS,...(task.requiresExecution?{toolChoice:"required"}:{})};
+    await log("agent_generate_options",{taskId:task.id,executionRequired:task.requiresExecution,toolChoice:task.requiresExecution?"required":"auto",maxSteps:MAX_STEPS});
+    const result=await a.generate(messages,generateOptions);
     const response=await continueResult(result,id,messages,a,task);
     if(attachmentTaskId)await log("attachment_task_complete",{attachmentTaskId,taskId:task.id,toolCalls:task.calls});
     return send(res,200,response,origin);
