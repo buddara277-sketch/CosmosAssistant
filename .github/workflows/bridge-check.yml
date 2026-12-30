@@ -85,13 +85,18 @@ jobs:
         shell: powershell
         run: |
           $script = Join-Path $PWD 'windows-bridge\desktop-capture.ps1'
-          try {
-            $output = & $script -SelfTest 2>&1
-          } catch {
-            throw ("Windows PowerShell 5.1 capture self-test failed: {0}" -f ($_ | Out-String))
+          $powershell = Join-Path $PSHOME 'powershell.exe'
+          $stdout = Join-Path $env:RUNNER_TEMP 'cosmos-capture-selftest.stdout.txt'
+          $stderr = Join-Path $env:RUNNER_TEMP 'cosmos-capture-selftest.stderr.txt'
+          $argumentLine = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script + '" -SelfTest'
+          $process = Start-Process -FilePath $powershell -ArgumentList $argumentLine -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          $outText = if (Test-Path $stdout) { Get-Content $stdout -Raw } else { '' }
+          $errText = if (Test-Path $stderr) { Get-Content $stderr -Raw } else { '' }
+          if ($process.ExitCode -ne 0) {
+            throw ("Capture bootstrap self-test failed (exit {0}):`n{1}`n{2}" -f $process.ExitCode, $outText, $errText)
           }
-          if (($output -join "`n") -notmatch 'COSMOS_CAPTURE_SELFTEST_OK') {
-            throw ("Capture bootstrap self-test did not return its success marker: {0}" -f ($output | Out-String))
+          if ($outText -notmatch 'COSMOS_CAPTURE_SELFTEST_OK') {
+            throw ("Capture bootstrap self-test did not return its success marker:`n{0}`n{1}" -f $outText, $errText)
           }
   mastra-runtime-smoke:
     runs-on: ubuntu-latest
