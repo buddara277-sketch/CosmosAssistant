@@ -1802,7 +1802,7 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: "Маршрут не найден." });
   } catch (error) {
-    return send(res, 400, { error: error.message || "Ошибка операции.", code: error.code || "REQUEST_ERROR" });
+    return send(res, 400, { error: error.message || "Ошибка операции.", code: error.code || "REQUEST_ERROR", ...(url.pathname === "/api/vision/frame" && error.details ? { details: error.details } : {}) });
   }
 });
 
