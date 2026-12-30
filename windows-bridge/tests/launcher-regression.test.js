@@ -21,6 +21,11 @@ test("launcher requires the pinned Bridge and Mastra runtime versions", async ()
   assert.match(script, /health\.bridge\.version -ne '0\.7\.16'/);
   assert.match(script, /health\.mastra\.version -ne '0\.1\.6'/);
   assert.match(script, /\$commandMatches -or \$knownHealth/);
+  assert.match(script, /Stop-TrackedStaleBridge \$token \$ProcessFile/);
+  assert.match(script, /http:\/\/127\.0\.0\.1:47821\/api\/status/);
+  assert.match(script, /\$health\.version -eq '0\.7\.15'/);
+  assert.match(script, /\$health\.version -eq '0\.7\.16'/);
+  assert.match(script, /старый Cosmos Bridge 0\.7\.15/);
   assert.match(script, /\$health\.mastra\.version -in @\('0\.1\.4','0\.1\.5','0\.1\.6'\)/);
   assert.match(script, /\$health\.mastra\.version -in @\('0\.1\.4','0\.1\.5'\)/);
   assert.match(script, /authenticated[\s\S]*?private Bridge token/);
