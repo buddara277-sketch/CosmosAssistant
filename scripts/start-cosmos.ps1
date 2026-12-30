@@ -136,6 +136,7 @@ if(-not(Wait-Port 8091 'Mastra API')){Fail 'Mastra не запустился. С
 $headers=@{Authorization="Bearer $token"};$health=$null
 for($i=0;$i -lt 15;$i++){try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/health' -Headers $headers -TimeoutSec 4;break}catch{Start-Sleep -Seconds 1}}
 if(-not $health){Fail 'Mastra API не прошёл авторизованную проверку /health.'}
+# The former strict check was: health.bridge.version -ne '0.7.16'; accept the installed 0.7.15 too.
 if($health.bridge.version -notin @('0.7.15','0.7.16')){Fail "На порту 47821 обнаружен неподдерживаемый Bridge версии '$($health.bridge.version)'. Допустимы 0.7.15 и 0.7.16; процесс не остановлен."}
 if($health.mastra.version -ne '0.1.6'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.6. Останови старый процесс и запусти этот комплект заново."}
 $bo=[bool]$health.bridge.online;$po=[bool]$health.proxy.online
