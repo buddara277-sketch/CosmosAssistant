@@ -148,3 +148,41 @@ test("open_website uses ordinary Edge Default without CDP or Remote Debugging", 
   assert.ok(!openTool.includes("переиспользуй активную вкладку"));
   assert.ok(!bridge.includes('debuggingSetupUrl: "edge://inspect"'));
 });
+
+
+test("Edge and desktop UIA tools have explicit non-overlapping window scopes", () => {
+  const browserTool = bridge.split("\n").find(line => line.includes('name: "get_browser_controls"'));
+  const desktopTool = bridge.split("\n").find(line => line.includes('name: "get_desktop_controls"'));
+  assert.ok(browserTool && browserTool.includes("ТОЛЬКО") && browserTool.includes("Microsoft Edge"));
+  assert.ok(browserTool.includes("get_desktop_windows") && browserTool.includes("get_desktop_controls"));
+  assert.ok(desktopTool && desktopTool.includes("Блокнот") && desktopTool.includes("Не вызывай get_browser_controls"));
+  assert.match(mastra, /для открытия обычного публичного сайта вызывай open_website/);
+  assert.match(mastra, /get_browser_controls для них запрещён/);
+});
+
+test("Mastra treats explicit awaiting-confirmation statuses as pending, not tool failures", () => {
+  assert.match(mastra, /\["AWAITING_CONFIRMATION","CONFIRMATION_REQUIRED"\]/);
+  assert.match(mastra, /confirmationRequired:true,status:"awaiting_confirmation"/);
+  assert.match(mastra, /confirmationId:d\.confirmationId\|\|null/);
+  assert.match(mastra, /Статус awaiting_confirmation \/ confirmationRequired \/ AWAITING_CONFIRMATION означает/);
+});
+
+test("Mastra aborts after two consecutive identical tool failures", () => {
+  assert.match(mastra, /function noteToolFailure\(task,tool,code\)/);
+  assert.match(mastra, /task\.failureStreak\.count>=2/);
+  assert.match(mastra, /code:"AGENT_TOOL_ABORT"/);
+  assert.match(mastra, /Задача остановлена автоматически после двух одинаковых отказов инструмента/);
+});
+
+test("desktop screenshot failures cannot trigger image generation as a substitute", () => {
+  assert.match(mastra, /function isExplicitImageRequest\(prompt\)/);
+  assert.match(mastra, /IMAGE_GENERATION_NOT_REQUESTED/);
+  assert.match(mastra, /«сделай скриншот» не является запросом на генерацию/);
+  assert.match(mastra, /сам JPEG не генерирует и не создаёт отдельную картинку/);
+});
+
+test("Notepad UIA routing failure is reported as an Edge-only tool limitation", () => {
+  assert.match(mastra, /NO_MATCHING_WINDOW/);
+  assert.match(mastra, /Этот инструмент работает только с окнами Microsoft Edge/);
+  assert.match(mastra, /Для окон других приложений используй get_desktop_windows, затем get_desktop_controls/);
+});
