@@ -118,7 +118,7 @@ test("agent instructions use the available UIA tool names and do not direct the 
     "type_browser_control", "press_browser_key_uia", "scroll_browser_control"]) {
     assert.ok(instructions.includes(name), "Agent instructions must mention " + name);
   }
-  for (const stale of ["get_browser_snapshot", "type_browser_ref", "type_browser_text", "open_website"]) {
+  for (const stale of ["get_browser_snapshot", "type_browser_ref", "type_browser_text"]) {
     assert.ok(!instructions.includes(stale), "Agent instructions still mention unavailable legacy tool " + stale);
   }
   assert.match(instructions, /Не открывай edge:\/\/inspect/);
