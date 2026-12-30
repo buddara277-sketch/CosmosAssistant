@@ -12,8 +12,8 @@ export function requiresToolExecution(prompt) {
 
 export function isToolFailure(result) {
   if (!result || typeof result !== "object") return true;
-  const status = String(result.status || result.code || "").toUpperCase();
-  if (result.confirmationRequired === true || ["AWAITING_CONFIRMATION", "CONFIRMATION_REQUIRED"].includes(status)) return false;
+  const statuses = [result.status, result.code].map(value => String(value || "").toUpperCase());
+  if (result.confirmationRequired === true || statuses.some(status => ["AWAITING_CONFIRMATION", "CONFIRMATION_REQUIRED"].includes(status))) return false;
   return result.ok === false || result.success === false || Boolean(result.error) ||
     (result.dispatchAttempted === true && result.verified !== true) ||
     (result.actionSent === true && result.verified !== true);
