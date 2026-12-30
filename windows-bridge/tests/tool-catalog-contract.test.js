@@ -126,21 +126,25 @@ test("agent instructions use the available UIA tool names and do not direct the 
 
 test("open_website uses ordinary Edge Default without CDP or Remote Debugging", () => {
   const start = bridge.indexOf("async function openBrowserSite(input)");
-  const end = bridge.indexOf("\\n\\nasync function readEdgeDevToolsPort", start);
+  const end = bridge.indexOf("\n\nasync function readEdgeDevToolsPort", start);
   assert.ok(start >= 0 && end > start, "openBrowserSite must be present");
   const implementation = bridge.slice(start, end);
-  assert.match(implementation, /assertPublicBrowserUrl\\(input\\)/);
-  assert.match(implementation, /findEdgeExecutable\\(\\)/);
-  assert.match(implementation, /launchDetached\\(executable, \\[targetUrl\\]\\)/);
-  assert.match(implementation, /accessMode: "no-cdp"/);
-  assert.doesNotMatch(implementation, /edgeTargets|edgeEvaluate|DevToolsActivePort|edge:\\/\\/inspect|EDGE_REMOTE_DEBUGGING_SETUP_REQUIRED/);
+  for (const expected of [
+    "assertPublicBrowserUrl(input)",
+    "findEdgeExecutable()",
+    "launchDetached(executable, [targetUrl])",
+    'accessMode: "no-cdp"'
+  ]) assert.ok(implementation.includes(expected), "Missing no-CDP opening behavior: " + expected);
+  for (const forbidden of ["edgeTargets", "edgeEvaluate", "DevToolsActivePort", "edge://inspect", "EDGE_REMOTE_DEBUGGING_SETUP_REQUIRED"]) {
+    assert.ok(!implementation.includes(forbidden), "openBrowserSite must not depend on " + forbidden);
+  }
 
   const catalogStart = bridge.indexOf("const LOCAL_FUNCTIONS = [");
-  const catalogEnd = bridge.indexOf("\\n];", catalogStart);
-  const openTool = bridge.slice(catalogStart, catalogEnd).match(/\\{ name: "open_website",[^\\n]+/);
+  const catalogEnd = bridge.indexOf("\n];", catalogStart);
+  const openTool = bridge.slice(catalogStart, catalogEnd).split("\n").find(line => line.includes('name: "open_website"'));
   assert.ok(openTool, "open_website must remain advertised");
-  assert.match(openTool[0], /обычном профиле Microsoft Edge \\(Default\\)/);
-  assert.match(openTool[0], /без DevTools\\/CDP и без Remote Debugging/);
-  assert.doesNotMatch(openTool[0], /переиспользуй активную вкладку/);
-  assert.doesNotMatch(bridge, /debuggingSetupUrl: "edge:\\/\\/inspect"/);
+  assert.ok(openTool.includes("обычном профиле Microsoft Edge (Default)"));
+  assert.ok(openTool.includes("без DevTools/CDP и без Remote Debugging"));
+  assert.ok(!openTool.includes("переиспользуй активную вкладку"));
+  assert.ok(!bridge.includes('debuggingSetupUrl: "edge://inspect"'));
 });
