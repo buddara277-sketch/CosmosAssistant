@@ -113,12 +113,12 @@ test("ordinary Edge opening uses the Default profile without CDP setup",()=>{
 });
 test("Bridge package, reported version and launcher version guard agree",()=>{
   assert.equal(bridgePkg.version,"0.7.16");
-  assert.match(bridge,/version: "0\.7\.15"/);
-  assert.match(launcher,/health\.bridge\.version -ne '0\.7\.15'/);
-  assert.match(launcher,/ожидалась 0\.7\.15/);
+  assert.match(bridge,/version: "0\.7\.16"/);
+  assert.match(launcher,/health\.bridge\.version -ne '0\.7\.16'/);
+  assert.match(launcher,/ожидалась 0\.7\.16/);
   assert.equal(mastraPkg.version,"0.1.6");
-  assert.match(mastra,/APP_VERSION="0\.1\.5"/);
-  assert.match(launcher,/health\.mastra\.version -ne '0\.1\.5'/);
+  assert.match(mastra,/APP_VERSION="0\.1\.6"/);
+  assert.match(launcher,/health\.mastra\.version -ne '0\.1\.6'/);
 });
 test("Mastra approval is attached only to Bridge confirmation tool and shows stored operation details",()=>{
   assert.match(mastra,/tools\.confirm_bridge_action=createTool\(/);
@@ -144,7 +144,7 @@ test("Mastra journal serialization tolerates cyclic details and Error objects",(
 });
 test("Mastra API version and package version stay aligned",()=>{
   assert.equal(mastraPkg.version,"0.1.6");
-  assert.match(mastra,/APP_VERSION="0\.1\.5"/);
+  assert.match(mastra,/APP_VERSION="0\.1\.6"/);
 });
 
 test("chat UI restores file and photo attachments with bounded size and retry-safe state",()=>{
