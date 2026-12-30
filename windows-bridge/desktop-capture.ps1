@@ -108,5 +108,5 @@ while ($true) {
         if ($source) { $source.Dispose() }
     }
 
-    Start-Sleep -Milliseconds 1200
+    Start-Sleep -Milliseconds 500
 }

@@ -1684,6 +1684,18 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/vision/status") return send(res, 200, visionRuntime.status());
     if (req.method === "GET" && url.pathname === "/api/vision/frame") return send(res, 200, await visionRuntime.waitForFrame(Number(url.searchParams.get("timeoutMs")) || 5000));
+    if (req.method === "GET" && url.pathname === "/api/vision/stream") {
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-store",
+        "connection": "keep-alive",
+        "x-accel-buffering": "no",
+        "x-content-type-options": "nosniff"
+      });
+      res.flushHeaders?.();
+      visionRuntime.subscribeFrames(res);
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/api/vision/frame") {
       const frame = await readJson(req, 3 * 1024 * 1024);
       return send(res, 200, visionRuntime.setFrame(frame));
