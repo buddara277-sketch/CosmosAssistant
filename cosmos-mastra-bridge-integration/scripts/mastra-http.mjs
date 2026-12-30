@@ -115,10 +115,15 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
      frame=await bridge("/api/vision/frame?timeoutMs=5000");
     } catch(firstError) {
      if(!["VISION_NOT_READY","VISION_FRAME_STALE"].includes(firstError.code))throw firstError;
-     const firstStatus=await bridge("/api/vision/status").catch(()=>null);
-     if(firstStatus?.captureRunning!==true) {
-      const detail=firstStatus?.captureError||firstStatus?.error||firstError.message;
-      throw Object.assign(Error("Захват экрана не работает; повторный запрос остановлен. "+detail),{code:firstError.code,details:firstStatus||firstError.details});
+     let recoveryStatus=await bridge("/api/vision/status").catch(()=>null);
+     if(recoveryStatus?.captureRunning!==true) {
+      // The capture worker restarts itself after an unexpected exit; allow one restart window.
+      await new Promise(resolve=>setTimeout(resolve,2600));
+      recoveryStatus=await bridge("/api/vision/status").catch(()=>recoveryStatus);
+     }
+     if(recoveryStatus?.captureRunning!==true) {
+      const detail=recoveryStatus?.captureError||recoveryStatus?.error||firstError.message;
+      throw Object.assign(Error("Захват экрана не восстановился; выполнено не более двух попыток. "+detail),{code:firstError.code,details:recoveryStatus||firstError.details});
      }
      await new Promise(resolve=>setTimeout(resolve,1300));
      try {
