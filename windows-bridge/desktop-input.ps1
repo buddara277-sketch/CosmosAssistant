@@ -57,7 +57,7 @@ public static class CosmosInput {
 '@
 function Assert-Sent($stats, [string]$operation) {
   if ($stats[0] -ne $stats[1]) {
-    throw "$operation: SendInput передал $($stats[1]) из $($stats[0]) событий; Win32 error=$($stats[2])."
+    throw "${operation}: SendInput передал $($stats[1]) из $($stats[0]) событий; Win32 error=$($stats[2])."
   }
 }
 switch ($p.action) {
