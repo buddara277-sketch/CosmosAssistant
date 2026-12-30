@@ -36,7 +36,7 @@ try {
                 throw 'Проверка JPEG-кодирования вернула пустой поток.'
             }
 
-            [Console]::Out.WriteLine('COSMOS_CAPTURE_SELFTEST_OK')
+            Write-Output 'COSMOS_CAPTURE_SELFTEST_OK'
             return
         }
         finally {
