@@ -37,7 +37,7 @@ try {
             }
 
             Write-Output 'COSMOS_CAPTURE_SELFTEST_OK'
-            return
+            exit 0
         }
         finally {
             if ($testStream) { $testStream.Dispose() }
