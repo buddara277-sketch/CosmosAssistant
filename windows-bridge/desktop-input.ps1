@@ -35,6 +35,21 @@ public static class CosmosInput {
     int error = sent == 2 ? 0 : Marshal.GetLastWin32Error();
     return new int[] { 2, (int)sent, error };
   }
+  public static int[] ClickRight() {
+    INPUT[] items = new INPUT[2];
+    items[0].type = 0; items[0].U.mi.dwFlags = 0x0008;
+    items[1].type = 0; items[1].U.mi.dwFlags = 0x0010;
+    uint sent = SendInput(2, items, Marshal.SizeOf(typeof(INPUT)));
+    int error = sent == 2 ? 0 : Marshal.GetLastWin32Error();
+    return new int[] { 2, (int)sent, error };
+  }
+  public static int[] ScrollWheel(int delta) {
+    INPUT[] items = new INPUT[1];
+    items[0].type = 0; items[0].U.mi.mouseData = unchecked((uint)delta); items[0].U.mi.dwFlags = 0x0800;
+    uint sent = SendInput(1, items, Marshal.SizeOf(typeof(INPUT)));
+    int error = sent == 1 ? 0 : Marshal.GetLastWin32Error();
+    return new int[] { 1, (int)sent, error };
+  }
   public static int[] PressVirtualKey(ushort key) {
     INPUT[] items = new INPUT[2];
     items[0].type = 1; items[0].U.ki.wVk = key;
@@ -61,6 +76,30 @@ function Assert-Sent($stats, [string]$operation) {
   }
 }
 switch ($p.action) {
+  'move' {
+    $x=[int]$p.x;$y=[int]$p.y
+    if($x -lt 0 -or $y -lt 0 -or $x -gt 100000 -or $y -gt 100000){throw 'Некорректные координаты мыши.'}
+    if(-not [CosmosInput]::SetCursorPos($x,$y)){throw "Не удалось переместить указатель мыши; Win32 error=$([Runtime.InteropServices.Marshal]::GetLastWin32Error())."}
+    [pscustomobject]@{ok=$true;verified=$true;action='move';x=$x;y=$y;dispatchAttempted=$true}|ConvertTo-Json -Compress
+    exit 0
+  }
+  'scroll' {
+    $amount=[int]$p.amount;$direction=[string]$p.direction
+    if($amount -lt 1 -or $amount -gt 10 -or $direction -notin @('up','down')){throw 'Некорректные параметры прокрутки.'}
+    $delta=120*$amount;if($direction -eq 'down'){$delta=-$delta}
+    $stats=[CosmosInput]::ScrollWheel($delta);Assert-Sent $stats 'Прокрутка'
+    [pscustomobject]@{ok=$false;code='DESKTOP_ACTION_UNVERIFIED';action='scroll';direction=$direction;amount=$amount;dispatchAttempted=$true;dispatchComplete=$true;verified=$false;requestedEvents=$stats[0];sentEvents=$stats[1]}|ConvertTo-Json -Compress
+    exit 0
+  }
+  'click_right' {
+    $x=[int]$p.x;$y=[int]$p.y
+    if($x -lt 0 -or $y -lt 0 -or $x -gt 100000 -or $y -gt 100000){throw 'Некорректные координаты мыши.'}
+    if(-not [CosmosInput]::SetCursorPos($x,$y)){throw "Не удалось установить указатель мыши; Win32 error=$([Runtime.InteropServices.Marshal]::GetLastWin32Error())."}
+    Start-Sleep -Milliseconds 40
+    $stats=[CosmosInput]::ClickRight();Assert-Sent $stats 'Правая кнопка мыши'
+    [pscustomobject]@{ok=$false;code='DESKTOP_ACTION_UNVERIFIED';action='click_right';dispatchAttempted=$true;dispatchComplete=$true;verified=$false;x=$x;y=$y;requestedEvents=$stats[0];sentEvents=$stats[1]}|ConvertTo-Json -Compress
+    exit 0
+  }
   'click' {
     $x = [int]$p.x; $y = [int]$p.y
     if ($x -lt 0 -or $y -lt 0 -or $x -gt 100000 -or $y -gt 100000) { throw 'Некорректные координаты мыши.' }

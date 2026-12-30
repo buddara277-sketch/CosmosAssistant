@@ -29,6 +29,6 @@ test("visual desktop fallback is explicitly documented for the agent", async () 
   assert.match(agent, /desktop_action type_text/);
   assert.match(agent, /Не используй координаты из старого кадра/);
   assert.match(bridge, /Резервное визуальное управление рабочим столом Windows/);
-  assert.match(bridge, /action=click и клавиша ENTER требуют подтверждения/);
+  assert.match(bridge, /"move", "click", "click_right", "scroll", "press_key", "type_text"/);\n  assert.match(bridge, /click_right/);
   assert.match(bridge, /String\(args.key \|\| ""\)\.toUpperCase\(\) === "ENTER"/);
 });

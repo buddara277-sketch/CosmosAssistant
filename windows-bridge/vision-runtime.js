@@ -65,7 +65,8 @@ async function waitForFrame(timeoutMs=5000){
 async function performDesktopAction(args={}){
  if(process.platform!=="win32")throw Error("Управление рабочим столом доступно только в Windows.");
  const action=String(args.action||""),payload={};
- if(action==="click"){const x=Number(args.x),y=Number(args.y);if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>10000||y>10000)throw Error("Некорректные координаты.");const f=getFrame();payload.action=action;payload.x=Math.round(x*(f.sourceWidth||f.width)/Math.max(1,f.width));payload.y=Math.round(y*(f.sourceHeight||f.height)/Math.max(1,f.height))}
+ if(action==="click"||action==="click_right"||action==="move"){const x=Number(args.x),y=Number(args.y);if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>10000||y>10000)throw Error("Некорректные координаты.");const f=getFrame();payload.action=action;payload.x=Math.round(x*(f.sourceWidth||f.width)/Math.max(1,f.width));payload.y=Math.round(y*(f.sourceHeight||f.height)/Math.max(1,f.height))}
+ else if(action==="scroll"){const direction=String(args.direction||"");const amount=Number(args.amount||3);if(!["up","down"].includes(direction)||!Number.isInteger(amount)||amount<1||amount>10)throw Error("Прокрутка: direction up/down, amount от 1 до 10.");payload.action=action;payload.direction=direction;payload.amount=amount}
  else if(action==="press_key"){const key=String(args.key||"").toUpperCase();if(!new Set(["SPACE","TAB","ENTER","BACKSPACE","ESC","UP","DOWN","LEFT","RIGHT","CTRL+L","CTRL+F","CTRL+A","CTRL+V","MEDIA_PLAY_PAUSE","MEDIA_NEXT_TRACK","MEDIA_PREV_TRACK"]).has(key))throw Error("Клавиша не разрешена.");payload.action=action;payload.key=key}
  else if(action==="type_text"){const value=String(args.text||"");if(!value||value.length>500)throw Error("Текст должен содержать от 1 до 500 символов.");payload.action=action;payload.text=value}
  else throw Error("Разрешены click, press_key и type_text.");
