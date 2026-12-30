@@ -25,7 +25,7 @@ function consume(chunk){
 
 function publishFrame(frame){
  const payload=JSON.stringify({sequence:frameSequence,dataUrl:frame.dataUrl,mimeType:"image/jpeg",width:frame.width,height:frame.height,sourceWidth:frame.sourceWidth,sourceHeight:frame.sourceHeight,capturedAt:new Date(frame.capturedAt).toISOString(),receivedAt:new Date(frame.receivedAt).toISOString()});
- const packet="event: frame\\nid: "+frameSequence+"\\ndata: "+payload+"\\n\\n";
+ const packet="event: frame\nid: "+frameSequence+"\ndata: "+payload+"\n\n";
  for(const client of frameSubscribers){if(client.blocked||client.res.destroyed)continue;try{if(!client.res.write(packet))client.blocked=true}catch{frameSubscribers.delete(client)}}
 }
 function subscribeFrames(res){
@@ -33,8 +33,8 @@ function subscribeFrames(res){
  const onDrain=()=>{client.blocked=false};
  const onClose=()=>{frameSubscribers.delete(client);res.off("drain",onDrain)};
  res.on("drain",onDrain);res.on("close",onClose);
- if(latestFrame){client.blocked=!res.write("event: frame\\nid: "+frameSequence+"\\ndata: "+JSON.stringify({sequence:frameSequence,dataUrl:latestFrame.dataUrl,mimeType:"image/jpeg",width:latestFrame.width,height:latestFrame.height,sourceWidth:latestFrame.sourceWidth,sourceHeight:latestFrame.sourceHeight,capturedAt:new Date(latestFrame.capturedAt).toISOString(),receivedAt:new Date(latestFrame.receivedAt).toISOString()})+"\\n\\n")}
- const heartbeat=setInterval(()=>{if(res.destroyed){clearInterval(heartbeat);frameSubscribers.delete(client);return}if(!client.blocked){try{client.blocked=!res.write(": keep-alive "+Date.now()+"\\n\\n")}catch{clearInterval(heartbeat);frameSubscribers.delete(client)}}},15000);
+ if(latestFrame){client.blocked=!res.write("event: frame\nid: "+frameSequence+"\ndata: "+JSON.stringify({sequence:frameSequence,dataUrl:latestFrame.dataUrl,mimeType:"image/jpeg",width:latestFrame.width,height:latestFrame.height,sourceWidth:latestFrame.sourceWidth,sourceHeight:latestFrame.sourceHeight,capturedAt:new Date(latestFrame.capturedAt).toISOString(),receivedAt:new Date(latestFrame.receivedAt).toISOString()})+"\n\n")}
+ const heartbeat=setInterval(()=>{if(res.destroyed){clearInterval(heartbeat);frameSubscribers.delete(client);return}if(!client.blocked){try{client.blocked=!res.write(": keep-alive "+Date.now()+"\n\n")}catch{clearInterval(heartbeat);frameSubscribers.delete(client)}}},15000);
  heartbeat.unref?.();
  return ()=>{clearInterval(heartbeat);frameSubscribers.delete(client);res.off("drain",onDrain);res.off("close",onClose)};
 }
