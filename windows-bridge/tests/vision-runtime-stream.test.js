@@ -13,7 +13,7 @@ test("vision runtime publishes changed frames with monotonic sequence numbers", 
   assert.equal(first.changed,true);
   assert.equal(second.changed,false);
   assert.equal(second.sequence,first.sequence);
-  const changed=vision.setFrame(frame(Buffer.from([0xff,0xd8,0x00,0xff,0xd9]).toString("base64")));
+  const changed=vision.setFrame(frame(Buffer.from([0xff,0xd8,0xff,0x00,0xd9]).toString("base64")));
   assert.equal(changed.changed,true);
   assert.equal(changed.sequence,first.sequence+1);
 });
@@ -30,7 +30,7 @@ test("vision runtime streams the latest frame and subsequent changed frames", ()
   const stop=vision.subscribeFrames(response);
   assert.ok(chunks.some(x=>x.includes("event: frame\\nid: ")));
   assert.ok(chunks.some(x=>x.includes("event: frame\\nid: ") && x.includes("\\ndata: ")));
-  const next=vision.setFrame(frame(Buffer.from([0xff,0xd8,0x01,0xff,0xd9]).toString("base64")));
+  const next=vision.setFrame(frame(Buffer.from([0xff,0xd8,0xff,0x01,0xd9]).toString("base64")));
   assert.equal(next.changed,true);
   assert.ok(chunks.length>=2);
   assert.ok(chunks.at(-1).includes('"sequence":'+next.sequence));

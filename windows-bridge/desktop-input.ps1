@@ -143,5 +143,5 @@ switch ($p.action) {
     [pscustomobject]@{ ok=$false; code='DESKTOP_ACTION_UNVERIFIED'; action='type_text'; dispatchAttempted=$true; dispatchComplete=$true; verified=$false; requestedEvents=$stats[0]; sentEvents=$stats[1]; error='Текст отправлен как Unicode-события SendInput. Результат не подтверждён; получи новый кадр экрана и проверь содержимое. Не повторяй ввод автоматически.' } | ConvertTo-Json -Compress
     exit 0
   }
-  default { throw 'Разрешены click, press_key и type_text.' }
+  default { throw 'Разрешены move, click, click_right, scroll, press_key и type_text.' }
 }
