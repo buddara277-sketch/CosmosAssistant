@@ -28,8 +28,8 @@ test("vision runtime streams the latest frame and subsequent changed frames", ()
     off(name){listeners.delete(name);return this}
   };
   const stop=vision.subscribeFrames(response);
-  assert.ok(chunks.some(x=>x.includes("event: frame\\nid: ")));
-  assert.ok(chunks.some(x=>x.includes("event: frame\\nid: ") && x.includes("\\ndata: ")));
+  assert.ok(chunks.some(x=>x.includes("event: frame\nid: ")));
+  assert.ok(chunks.some(x=>x.includes("event: frame\nid: ") && x.includes("\ndata: ")));
   const next=vision.setFrame(frame(Buffer.from([0xff,0xd8,0xff,0x01,0xff,0xd9]).toString("base64")));
   assert.equal(next.changed,true);
   assert.ok(chunks.length>=2);
