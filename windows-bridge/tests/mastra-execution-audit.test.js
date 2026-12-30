@@ -69,7 +69,7 @@ test("an actionable task with tool failures cannot return an unqualified success
   const task = { calls: 2, requiresExecution: true };
   recordToolFailure(task, "type_browser_control", "INPUT_READBACK_MISMATCH", { message: "Поле не вернуло введённое значение." });
   const answer = finalizeTaskAnswer("Поиск выполнен успешно.", task);
-  assert.match(answer, /^Действие не подтверждено\./);
+  assert.match(answer, /^В ходе выполнения зарегистрированы ошибки инструментов/);
   assert.match(answer, /INPUT_READBACK_MISMATCH/);
   assert.match(answer, /Поле не вернуло введённое значение/);
   assert.doesNotMatch(answer, /Поиск выполнен успешно/);
