@@ -69,6 +69,49 @@ function Stop-TrackedStaleMastra([string]$Token,[string]$ProcessList){
   if(-not $isMastraProcess){Fail "Порт 8091 занят PID $pidOnPort, но его командная строка не соответствует scripts/mastra-http.mjs. Процесс не остановлен."}
   Fail "На порту 8091 уже работает Mastra версии '$($health.mastra.version)' (PID $pidOnPort), но ожидается 0.1.6. Автоматическая остановка этой версии не предусмотрена."
 }
+function Stop-TrackedStaleBridge([string]$Token,[string]$ProcessList){
+  if(-not(Test-Port 47821)){return}
+  $health=$null
+  try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:47821/health' -Headers @{Authorization="Bearer $Token"} -TimeoutSec 4}catch{}
+  if($health -and $health.version -eq '0.7.16'){return}
+  $listener=Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 47821 -State Listen -ErrorAction SilentlyContinue|Select-Object -First 1
+  $pidOnPort=if($listener){[int]$listener.OwningProcess}else{0}
+  if($pidOnPort -le 0){return}
+  $proc=Get-CimInstance Win32_Process -Filter "ProcessId = $pidOnPort" -ErrorAction SilentlyContinue
+  $knownHealth=$health -and $health.ok -eq $true -and $health.version -eq '0.7.15'
+  $commandMatches=$proc -and $proc.CommandLine -match '(?i)(^|[\\/])server\.js([\s"'']|$)'
+  $isBridgeProcess=$proc -and $proc.Name -eq 'node.exe' -and ($commandMatches -or $knownHealth)
+  if($isBridgeProcess -and $knownHealth){
+    Write-Host "Обнаружен устаревший Cosmos Bridge 0.7.15 (PID $pidOnPort). Подтверждены локальный порт, авторизованный /health и node.exe; заменяю его версией 0.7.16." -ForegroundColor Yellow
+    try{Stop-Process -Id $pidOnPort -Force -ErrorAction Stop}catch{
+      $stopError=$_.Exception.Message
+      $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+      $principal=[Security.Principal.WindowsPrincipal]::new($identity)
+      $isAdmin=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+      if($stopError -match '(?i)access is denied|отказано в доступе' -and -not $isAdmin){
+        Write-Host "Windows запретила остановку PID $pidOnPort. Повторяю запуск с запросом прав администратора (UAC)." -ForegroundColor Yellow
+        $hostExe=(Get-Process -Id $PID).Path
+        $args=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + $PSCommandPath + '"'))
+        if($NoBrowser){$args+='-NoBrowser'}
+        try{Start-Process -FilePath $hostExe -Verb RunAs -ArgumentList $args|Out-Null;exit 0}
+        catch{Fail "Не удалось запросить права администратора для замены подтверждённого Cosmos Bridge PID $pidOnPort. Процесс не изменён. $($_.Exception.Message)"}
+      }
+      Fail "Не удалось остановить подтверждённый Cosmos Bridge PID $pidOnPort. Процесс не изменён. Причина: $stopError"
+    }
+    for($i=0;$i -lt 20 -and (Test-Port 47821);$i++){Start-Sleep -Milliseconds 250}
+    if(Test-Port 47821){Fail "Старый Bridge PID $pidOnPort не освободил порт 47821."}
+    if(Test-Path -LiteralPath $ProcessList){
+      try{
+        $remaining=@(Get-Content -Raw -LiteralPath $ProcessList|ConvertFrom-Json|Where-Object{$_.name -ne 'bridge'})
+        if($remaining.Count){$remaining|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $ProcessList -Encoding UTF8}else{Remove-Item -LiteralPath $ProcessList -Force -ErrorAction SilentlyContinue}
+      }catch{Write-Host "Не удалось обновить реестр процессов: $($_.Exception.Message)" -ForegroundColor Yellow}
+    }
+    return
+  }
+  if(-not $knownHealth){$reported=if($health){$health.version}else{'нет авторизованного ответа'};Fail "Порт 47821 занят неизвестным процессом (PID $pidOnPort, Bridge: $reported). Процесс не остановлен: проверка Cosmos Bridge не пройдена."}
+  if(-not $isBridgeProcess){Fail "Порт 47821 занят PID $pidOnPort, но процесс не подтверждён как Cosmos Bridge. Он не остановлен."}
+  Fail "На порту 47821 уже работает Bridge версии '$($health.version)' (PID $pidOnPort), ожидается 0.7.16. Автоматическая замена этой версии не предусмотрена."
+}
 function Start-LocalProcess([string]$Name,[string]$File,[string[]]$Arguments,[string]$WorkingDirectory){$out=Join-Path $LogDir "$Name.out.log";$err=Join-Path $LogDir "$Name.err.log";if($Arguments -and $Arguments.Count -gt 0){$p=Start-Process -FilePath $File -ArgumentList $Arguments -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru}else{$p=Start-Process -FilePath $File -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru};$script:Started += [pscustomobject]@{name=$Name;pid=$p.Id;startedAt=(Get-Date).ToString('o')};$script:Started|ConvertTo-Json|Set-Content -LiteralPath $ProcessFile -Encoding UTF8;Write-Host "  Запущен $Name (PID $($p.Id))"}
 Write-Host '';Write-Host 'COSMOS ASSISTANT — запуск полного стека' -ForegroundColor Cyan
 if(-not(Get-Command node -ErrorAction SilentlyContinue)){Fail 'Node.js не найден в PATH.'}
@@ -130,6 +173,9 @@ if(-not(Test-Port 8090)){Start-LocalProcess 'proxy' $pythonExe @() $ProxyDir}
 if(-not(Wait-Port 8090 'GigaChat Proxy')){Fail 'Proxy не запустился. Проверь credentials и launcher-logs\proxy.err.log.'}
 $tokenPath=Join-Path $env:USERPROFILE '.cosmos-pc-bridge\access-token';for($i=0;$i -lt 10 -and -not(Test-Path $tokenPath);$i++){Start-Sleep -Milliseconds 500}
 if(-not(Test-Path $tokenPath)){Fail "Не найден токен Bridge: $tokenPath"};$token=(Get-Content -Raw -LiteralPath $tokenPath).Trim();if(-not $token){Fail 'Файл токена Bridge пуст.'}
+Stop-TrackedStaleBridge $token $ProcessFile
+if(-not(Test-Port 47821)){Start-LocalProcess 'bridge' (Get-Command node).Source @('--use-system-ca','server.js') $BridgeDir}
+if(-not(Wait-Port 47821 'Windows Bridge')){Fail 'Bridge не запустился после безопасной замены. См. launcher-logs\\bridge.err.log.'}
 Stop-TrackedStaleMastra $token $ProcessFile
 if(-not(Test-Port 8091)){Start-LocalProcess 'mastra' (Get-Command node).Source @('--env-file=.env','scripts/mastra-http.mjs') $MastraDir}
 if(-not(Wait-Port 8091 'Mastra API')){Fail 'Mastra не запустился. См. launcher-logs\mastra.err.log.'}
