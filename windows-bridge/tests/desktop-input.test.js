@@ -10,7 +10,7 @@ const read = relative => readFile(path.join(root, relative), "utf8");
 test("desktop input uses SendInput for mouse, keyboard, and Unicode text", async () => {
   const script = await read("windows-bridge/desktop-input.ps1");
   assert.match(script, /DllImport\("user32\.dll", SetLastError=true\)\]\s*public static extern uint SendInput/);
-  assert.match(script, /ClickLeft\(\)/);
+  assert.match(script, /ClickLeft\(\)/);\n  assert.match(script, /ClickRight\(\)/);\n  assert.match(script, /ScrollWheel\(int delta\)/);\n  assert.match(script, /SetCursorPos\(int X, int Y\)/);
   assert.match(script, /PressVirtualKey\(ushort key\)/);
   assert.match(script, /PressChord\(ushort modifier, ushort key\)/);
   for (const key of ["ENTER", "BACKSPACE", "CTRL\\+A", "CTRL\\+V"]) assert.match(script, new RegExp(key));
