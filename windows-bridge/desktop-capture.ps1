@@ -37,7 +37,7 @@ try {
             }
 
             [Console]::Out.WriteLine('COSMOS_CAPTURE_SELFTEST_OK')
-            exit 0
+            return
         }
         finally {
             if ($testStream) { $testStream.Dispose() }
@@ -48,6 +48,7 @@ try {
     }
 }
 catch {
+    if ($SelfTest) { throw }
     [Console]::Error.WriteLine('COSMOS_CAPTURE_STARTUP_ERROR: ' + $_.ToString())
     [Console]::Error.Flush()
     exit 1
