@@ -173,7 +173,7 @@ test("Mastra attachment backend accepts bounded JSON payloads and uploads binary
   assert.match(mastra,/async function requestGigaChatAttachments/);
 });
 test("Mastra reserves the active task before reading history or uploading attachments",()=>{
-  const reservation=mastra.indexOf("const task={id:randomUUID(),calls:0,duplicateCalls:0,seen:new Set(),browserEpoch:0,images:[],toolFailures:[],requiresExecution:requiresToolExecution(fullPrompt)};");
+  const reservation=mastra.indexOf("const task={id:randomUUID(),calls:0,duplicateCalls:0,seen:new Set(),browserEpoch:0,images:[],toolFailures:[],failureStreak:null,abortRequested:null,userPrompt:fullPrompt,requiresExecution:requiresToolExecution(fullPrompt)};");
   const activation=mastra.indexOf("activeTask=task;",reservation);
   const history=mastra.indexOf("messages=await readHistory(id);",activation);
   const upload=mastra.indexOf("uploaded.push(await uploadAttachment(item))",history);
