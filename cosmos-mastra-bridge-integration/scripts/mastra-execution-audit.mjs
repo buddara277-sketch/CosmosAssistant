@@ -5,28 +5,38 @@ const DELEGATED_ACTION = /(?:нужно|надо|помоги|можешь|см�
 export function requiresToolExecution(prompt) {
   const value = String(prompt || "").trim();
   if (!value || !ACTION_TARGET.test(value)) return false;
-  if (/^(?:как|почему|зачем|что такое|объясни|расскажи)\s/i.test(value) && !ACTION_VERB.test(value)) return false;
+  // "Как открыть ВК?" asks for instructions, not permission to operate the PC.
+  if (/^(?:как|почему|зачем|что такое|объясни|расскажи)\s/i.test(value) && !DELEGATED_ACTION.test(value)) return false;
   return ACTION_VERB.test(value) || DELEGATED_ACTION.test(value);
 }
 
 export function isToolFailure(result) {
-  return Boolean(!result || typeof result !== "object" || (
-    result.ok === false || result.success === false || Boolean(result.error) ||
-    result.verified === false ||
-    (result.dispatchAttempted === true && result.verified !== true)
-  ));
+  if (!result || typeof result !== "object") return true;
+  const status = String(result.status || result.code || "").toUpperCase();
+  if (result.confirmationRequired === true || ["AWAITING_CONFIRMATION", "CONFIRMATION_REQUIRED"].includes(status)) return false;
+  return result.ok === false || result.success === false || Boolean(result.error) ||
+    (result.dispatchAttempted === true && result.verified !== true) ||
+    (result.actionSent === true && result.verified !== true);
 }
 
-export function recordToolFailure(task, tool, code) {
+export function recordToolFailure(task, tool, code, details = {}) {
   if (!task || typeof task !== "object") return;
   if (!Array.isArray(task.toolFailures)) task.toolFailures = [];
-  task.toolFailures.push({ tool: String(tool || "unknown_tool"), code: String(code || "TOOL_ERROR") });
+  const message = String(details?.message || details?.error || "").trim().slice(0, 1200);
+  task.toolFailures.push({
+    tool: String(tool || "unknown_tool"),
+    code: String(code || "TOOL_ERROR"),
+    ...(message ? { message } : {})
+  });
 }
 
 function failureSummary(task) {
   const failures = Array.isArray(task?.toolFailures) ? task.toolFailures : [];
-  return failures.map(item => "- " + String(item.tool || "unknown_tool") + ": " +
-    String(item.code || "TOOL_ERROR") + " — Bridge не подтвердил выполнение операции.").join("\n");
+  return failures.map(item => {
+    const code = String(item.code || "TOOL_ERROR");
+    const detail = String(item.message || "").trim();
+    return "- " + String(item.tool || "unknown_tool") + ": " + code + (detail ? " — " + detail : "");
+  }).join("\n");
 }
 
 export function appendToolAudit(answer, task) {
@@ -99,8 +109,8 @@ export function finalizeTaskAnswer(answer, task) {
   }
   const failures = Array.isArray(task?.toolFailures) ? task.toolFailures : [];
   if (task?.requiresExecution && failures.length) {
-    return "Действие не подтверждено. Во время выполнения инструменты сообщили об ошибках, поэтому результат нельзя считать выполненным.\n\nПричины:\n" +
-      failureSummary(task) + "\n\nТекстовый ответ модели не используется как доказательство успешного выполнения.";
+    return "В ходе выполнения зарегистрированы ошибки инструментов; результат задачи нельзя считать успешно выполненным.\n\nДиагностика:\n" +
+      failureSummary(task) + "\n\nТекстовый ответ модели не заменяет проверку результата.";
   }
   return appendToolAudit(text, task);
 }
