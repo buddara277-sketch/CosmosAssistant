@@ -143,6 +143,19 @@ try {
   for (const tool of ["search_pc_files", "read_pc_document", "search_internet", "fetch_web_page", "open_website", "read_browser_page", "get_browser_snapshot", "create_spreadsheet"]) {
     assert.ok(JSON.stringify(proxyRequests[2]).includes(tool), "Agent request must expose the Bridge tool: " + tool);
   }
+  const actionResponse = await fetch(api + "/api/chat", {
+    method: "POST",
+    headers: { authorization: "Bearer smoke-bridge-token", "content-type": "application/json" },
+    body: JSON.stringify({ conversationId: "execution-required-smoke", message: "Открой VK Музыка и найди трек Кино — Кукушка." }),
+  });
+  const actionResult = await actionResponse.json();
+  assert.equal(actionResponse.status, 200, JSON.stringify(actionResult));
+  assert.equal(actionResult.executionStatus, "blocked_no_tool_calls", JSON.stringify(actionResult));
+  assert.equal(actionResult.toolCalls, 0, "A mocked model response without tool calls must never be reported as executed");
+  assert.match(actionResult.text, /не вызвал ни одного инструмента/i);
+  assert.equal(proxyRequests.length, 4, "Expected the execution-required task to produce one additional agent request");
+  assert.equal(proxyRequests[3].tool_choice, "required",
+    "Mastra must require a tool call for requests classified as execution-required");
   for (let attempt = 0; attempt < 40 && fileDeleteCount < 1; attempt++) await delay(25);
   assert.equal(fileDeleteCount, 1, "Uploaded GigaChat files must be deleted after processing");
 
