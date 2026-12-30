@@ -59,7 +59,7 @@ public static class CosmosKeyboardInput {
   $desc=$window.Element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
   $all=New-Object System.Collections.Generic.List[object]
   for($i=0;$i-lt$desc.Count;$i++){try{$all.Add($desc.Item($i))}catch{}}
-  function Get-Value($el){try{$v=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);return [string]$v.Current.Value}catch{if($desktopMode){try{$t=$el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);return [string]$t.DocumentRange.GetText(12000)}catch{}};return ''}}
+  function Get-Value($el){try{$v=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);return [string]$v.Current.Value}catch{if($desktopMode -and $el.Current.ControlType -in @([System.Windows.Automation.ControlType]::Edit,[System.Windows.Automation.ControlType]::Document)){try{$t=$el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);return [string]$t.DocumentRange.GetText(12000)}catch{}};return ''}}
   function Get-Name($el){try{return ([string]$el.Current.Name -replace '\s+',' ').Trim()}catch{return ''}}
   function Get-Type($el){try{return [string]$el.Current.ControlType.ProgrammaticName}catch{return ''}}
   function Get-RuntimeId($el){try{return (@($el.GetRuntimeId()) -join '.') }catch{return ''}}
