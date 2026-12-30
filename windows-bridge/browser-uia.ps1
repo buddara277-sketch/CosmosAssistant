@@ -36,13 +36,22 @@ public static class CosmosKeyboardInput {
 '@
   $foregroundHwnd=[CosmosWindowProbe]::GetForegroundWindow();[uint32]$foregroundPid=0
   [void][CosmosWindowProbe]::GetWindowThreadProcessId($foregroundHwnd,[ref]$foregroundPid)
+  $desktopMode=($p.args.desktopMode -eq $true)
   $root=[System.Windows.Automation.AutomationElement]::RootElement
   $edgeIds=New-Object 'System.Collections.Generic.HashSet[int]'
   Get-Process -Name msedge -ErrorAction SilentlyContinue|ForEach-Object{[void]$edgeIds.Add([int]$_.Id)}
   $windows=New-Object System.Collections.Generic.List[object]
   $top=$root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
-  foreach($w in $top){try{$procId=[int]$w.Current.ProcessId;if($edgeIds.Contains($procId) -and -not $w.Current.IsOffscreen){$windows.Add([pscustomobject]@{Element=$w;Pid=$procId;Title=[string]$w.Current.Name;Hwnd=[IntPtr]$w.Current.NativeWindowHandle})}}catch{}}
-  if($windows.Count -eq 0){throw 'Не найдено видимое окно Microsoft Edge. Открой Edge и повтори команду.'}
+  foreach($w in $top){
+    try{
+      $procId=[int]$w.Current.ProcessId;$hwnd=[IntPtr]$w.Current.NativeWindowHandle;$title=[string]$w.Current.Name
+      $allowed=if($desktopMode){$true}else{$edgeIds.Contains($procId)}
+      if($allowed -and $hwnd -ne [IntPtr]::Zero -and -not $w.Current.IsOffscreen -and $title.Trim()){
+        $windows.Add([pscustomobject]@{Element=$w;Pid=$procId;Title=$title;Hwnd=$hwnd})
+      }
+    }catch{}
+  }
+  if($windows.Count -eq 0){if($desktopMode){throw 'Не найдено видимых окон рабочего стола Windows.'}else{throw 'Не найдено видимое окно Microsoft Edge. Открой Edge и повтори команду.'}}
   $wanted=[string]$p.args.windowTitle
   $window=$null
   if($wanted){$matches=@($windows|Where-Object{$_.Title.IndexOf($wanted,[StringComparison]::OrdinalIgnoreCase)-ge 0});if($matches.Count -ne 1){throw "Окно Edge по фрагменту '$wanted' не найдено однозначно."};$window=$matches[0]}
@@ -79,6 +88,15 @@ public static class CosmosKeyboardInput {
     return $matches[0]
   }
   switch([string]$p.action){
+    'list_windows' {
+      $items=New-Object System.Collections.Generic.List[object]
+      foreach($w in $windows){
+        $processName=''
+        try{$processName=(Get-Process -Id $w.Pid -ErrorAction Stop).ProcessName}catch{}
+        $items.Add([pscustomobject]@{title=$w.Title;processName=$processName;pid=$w.Pid;hwnd=[string]$w.Hwnd;foreground=($w.Hwnd -eq $foregroundHwnd -and $w.Pid -eq [int]$foregroundPid)})
+      }
+      @{ok=$true;desktopMode=$desktopMode;foregroundHwnd=[string]$foregroundHwnd;foregroundPid=[int]$foregroundPid;windows=@($items.ToArray());message='Видимые окна Windows перечислены через UI Automation. Для управления выбери foreground-окно или передай его заголовок.'}|ConvertTo-Json -Depth 5 -Compress
+    }
     'list_tabs' {
       $tabs=New-Object System.Collections.Generic.List[object];$windex=0
       $windowInfo=New-Object System.Collections.Generic.List[object]
