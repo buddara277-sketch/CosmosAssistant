@@ -47,3 +47,13 @@ test("desktop mutations preserve foreground, process ownership and readback chec
 test("Mastra treats desktop UIA operations as mutations and invalidates stale observations",()=>{
   assert.match(mastra,/click_desktop_control","type_desktop_control","press_desktop_key","scroll_desktop_control"/);
 });
+
+test("Mastra exposes screenshot inspection as a separate vision-only GigaChat request",()=>{
+  assert.match(mastra,/tools\.inspect_desktop_screen=createTool\(/);
+  assert.match(mastra,/bridge\("\/api\/vision\/frame\?timeoutMs=5000"\)/);
+  assert.match(mastra,/uploadAttachment\(\{name:"cosmos-desktop-frame\.jpg",dataUrl:frame\.dataUrl\}\)/);
+  assert.match(mastra,/requestGigaChatAttachments\(prompt,\[\],\[uploaded\],false\)/);
+  assert.match(mastra,/finally\{\s*if\(uploaded\?\.id\)\{try\{await deleteAttachment\(uploaded\.id\)/);
+  assert.match(mastra,/async function deleteAttachment\(id\)/);
+  assert.match(mastra,/Для визуального осмотра рабочего стола используй inspect_desktop_screen/);
+});
