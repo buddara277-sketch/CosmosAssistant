@@ -348,7 +348,7 @@ const LOCAL_FUNCTIONS = [
   { name: "create_spreadsheet", description: "Создать XLSX-книгу с листом, заголовками и строками данных. Проверить файл после создания. Для существующего файла создаёт резервную копию.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, sheetName: { type: "string" }, headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } }, required: ["path", "headers", "rows"] } },
   { name: "create_presentation", description: "Создать презентацию PPTX из заголовка и набора слайдов в рабочей папке. Для существующего файла создаёт резервную копию. Требуется установленный Microsoft PowerPoint.", parameters: { type: "object", properties: { path: { type: "string" }, title: { type: "string" }, slides: { type: "array", items: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } }, required: ["path", "title", "slides"] } },
   { name: "open_browser_url", description: "Открыть пользовательскую HTTP/HTTPS ссылку на публичный сайт в текущей вкладке Edge Cosmos. Новые вкладки не создаёт.", parameters: { type: "object", properties: { url: { type: "string", description: "Полная публичная ссылка" } }, required: ["url"] } },
-  { name: "open_website", description: "Открыть публичный HTTP/HTTPS сайт в профиле Microsoft Edge Cosmos. Если Edge Cosmos уже запущен, переиспользуй активную вкладку; не создавай новые окна или вкладки. Локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
+  { name: "open_website", description: "Открыть публичный HTTP/HTTPS URL в обычном профиле Microsoft Edge (Default) без DevTools/CDP и без Remote Debugging. Используй для открытия сайтов и ссылок; локальные и служебные адреса запрещены.", parameters: { type: "object", properties: { url: { type: "string", description: "Полный публичный HTTP/HTTPS адрес сайта" } }, required: ["url"] } },
   { name: "open_default_browser_url", description: "Открыть публичный URL в обычном профиле Microsoft Edge без DevTools/CDP и без создания отдельного профиля.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
   { name: "desktop_action", description: "Резервное визуальное управление рабочим столом Windows, когда нужного элемента нет в UI Automation. Сначала вызови inspect_desktop_screen и используй координаты x/y в пикселях именно свежего JPEG-кадра; Bridge масштабирует их к исходному экрану. action=click требует подтверждения пользователя; перед кликом однозначно определи видимую цель. action=type_text допустим только после подтверждения фокуса нужного поля, до 500 символов. action=press_key поддерживает только разрешённые навигационные клавиши. Инструмент сообщает только об отправке событий, не подтверждает изменение интерфейса: после вызова обязательно получи новый кадр и проверь фактический результат. Не используй старые координаты и не повторяй действие автоматически. Отправка форм и сообщений запрещена.", parameters: { type: "object", properties: { action: { type: "string", enum: ["click", "press_key", "type_text"] }, x: { type: "integer" }, y: { type: "integer" }, key: { type: "string" }, text: { type: "string" } }, required: ["action"] } },
   { name: "get_desktop_windows", description: "Посмотреть видимые окна Windows через системный UI Automation. Возвращает заголовок, процесс, PID, HWND и признак активного окна. Не использует CDP и не меняет состояние окон.", parameters: { type: "object", properties: {} } },
@@ -626,55 +626,21 @@ function findEdgeProcessesUsingDefaultProfile(processes) {
 }
 
 async function openBrowserSite(input) {
-  if (process.platform !== "win32") throw new Error("Управление Edge Default доступно только в Windows.");
+  if (process.platform !== "win32") throw new Error("Открытие Edge Default доступно только в Windows.");
   const targetUrl = await assertPublicBrowserUrl(input);
+  const executable = findEdgeExecutable();
+  if (!executable) throw new Error("Microsoft Edge не найден.");
 
-  // The supported way to expose CDP for the real Default profile is Edge's
-  // edge://inspect > Remote debugging > Allow remote debugging for this browser instance.
-  let existing = [];
-  let cdpError = null;
-  try { existing = await edgeTargets(); } catch (error) { cdpError = error; }
-  if (existing.length) {
-    const target = existing.find(item => item.id === activeBrowserTargetId) ||
-      existing.find(item => { try { return ["http:", "https:"].includes(new URL(item.url).protocol); } catch { return false; } }) || existing[0];
-    activeBrowserTargetId = target.id;
-    const previousUrl = target.url || "about:blank";
-    await edgeEvaluate(target, "location.assign(" + JSON.stringify(targetUrl) + ")");
-    const loaded = await waitForBrowserNavigation(target.id, targetUrl, previousUrl, 20000);
-    browserSnapshots.clear();
-    return {
-      success: true, tabId: target.id, url: loaded.url, title: loaded.title, readyState: loaded.readyState,
-      reusedTab: true, profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
-      message: "Переход выполнен в авторизованной вкладке обычного Edge (Default). Новое окно и новый профиль не создавались."
-    };
-  }
-
-  let running = [];
-  try { running = getRunningEdgeProcesses(); }
-  catch (error) {
-    error.details = { ...(error.details || {}), duplicateLaunchPrevented: true };
-    throw error;
-  }
-  const owners = findEdgeProcessesUsingDefaultProfile(running);
-  if (!owners.length) {
-    // Open the built-in setup page without command-line debugging switches.
-    // The user explicitly enables remote debugging for this Edge instance.
-    const edge = findEdgeExecutable();
-    await launchDetached(edge, ["edge://inspect"]);
-  }
-  const error = new Error(
-    "Для подключения к авторизованному профилю Edge Default включи удалённую отладку в самом браузере: открой edge://inspect, слева выбери Remote debugging и отметь Allow remote debugging for this browser instance. После появления DevToolsActivePort повтори команду. Bridge не закрывает Edge, не запускает второй профиль и не использует отдельный EdgeProfile."
-  );
-  error.code = "EDGE_REMOTE_DEBUGGING_SETUP_REQUIRED";
-  error.details = {
-    profile: EDGE_USER_DATA_DIR, profileDirectory: EDGE_PROFILE_DIRECTORY,
-    edgeRunning: owners.length > 0,
-    cdpError: String(cdpError && cdpError.message || cdpError || "").slice(0, 300),
-    setupUrl: "edge://inspect",
-    setupSteps: ["Open edge://inspect", "Select Remote debugging", "Enable Allow remote debugging for this browser instance"],
-    duplicateLaunchPrevented: owners.length > 0
+  // Opening a public URL must not depend on DevTools/CDP or Remote Debugging.
+  // Invoking Edge without profile/debugging switches uses the normal Default profile.
+  await launchDetached(executable, [targetUrl]);
+  return {
+    success: true,
+    url: targetUrl,
+    profile: "обычный профиль Microsoft Edge (Default)",
+    accessMode: "no-cdp",
+    message: "Ссылка передана обычному Microsoft Edge. Remote Debugging не требуется."
   };
-  throw error;
 }
 
 
@@ -1742,7 +1708,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/browser/status") {
       let profileExists = false;
       try { profileExists = (await fs.promises.stat(path.join(EDGE_USER_DATA_DIR, EDGE_PROFILE_DIRECTORY))).isDirectory(); } catch {}
-      return send(res, 200, { profileExists, profilePath: path.join(EDGE_USER_DATA_DIR, EDGE_PROFILE_DIRECTORY), quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https", debuggingSetupUrl: "edge://inspect" });
+      return send(res, 200, { profileExists, profilePath: path.join(EDGE_USER_DATA_DIR, EDGE_PROFILE_DIRECTORY), quickSites: Object.keys(BROWSER_SITES), accessMode: "public-http-https-no-cdp" });
     }
     if (req.method === "POST" && url.pathname === "/api/browser/open") {
       const body = await readJson(req, 4000);
