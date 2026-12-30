@@ -102,7 +102,7 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
  }})]));
  tools.inspect_desktop_screen=createTool({
   id:"inspect_desktop_screen",
-  description:"Только для явного запроса пользователя осмотреть экран. Получает свежий JPEG-кадр рабочего стола и возвращает текстовое описание через GigaChat Vision; сам JPEG не генерирует и не создаёт отдельную картинку. Только чтение: ничего не нажимает и не вводит. Не заменяй этот инструмент генерацией изображения. Для окон Windows сначала используй get_desktop_windows/get_desktop_controls.",
+  description:"Только для явного запроса пользователя осмотреть экран. Получает свежий JPEG-кадр рабочего стола, проверяет и сохраняет его в Downloads как .jpg, прикладывает сам снимок к ответу и возвращает текстовое описание через GigaChat Vision; это реальный снимок экрана, а не сгенерированная иллюстрация. Только чтение: ничего не нажимает и не вводит. Не заменяй этот инструмент генерацией изображения. Для окон Windows сначала используй get_desktop_windows/get_desktop_controls.",
   inputSchema:z.object({question:z.string().max(1000).optional()}),
   execute:async({question})=>{
    if(!activeTask)return{ok:false,code:"NO_ACTIVE_TASK",error:"Нет активной задачи."};
@@ -112,12 +112,19 @@ async function ensureAgent(){if(agent&&toolsReady)return agent;const catalog=(aw
    try{
     const frame=await bridge("/api/vision/frame?timeoutMs=5000");
     if(typeof frame.dataUrl!=="string"||!frame.dataUrl.startsWith("data:image/jpeg;base64,"))throw Object.assign(Error("Bridge не вернул свежий JPEG-кадр рабочего стола."),{code:"DESKTOP_FRAME_UNAVAILABLE"});
-    uploaded=await uploadAttachment({name:"cosmos-desktop-frame.jpg",dataUrl:frame.dataUrl});
+    const frameBytes=await ensureJpeg(Buffer.from(frame.dataUrl.slice("data:image/jpeg;base64,".length),"base64"));
+    if(!frameBytes.length||frameBytes.length>20*1024*1024||frameBytes[0]!==0xff||frameBytes[1]!==0xd8||frameBytes[2]!==0xff)throw Object.assign(Error("Кадр рабочего стола не прошёл проверку JPEG."),{code:"DESKTOP_FRAME_INVALID_JPEG"});
+    await mkdir(OUTPUT_DIR,{recursive:true});
+    const frameDigest=createHash("sha256").update(frameBytes).digest("hex"),frameName="cosmos-desktop-"+frameDigest.slice(0,24)+".jpg",framePath=path.join(OUTPUT_DIR,frameName);
+    let frameDuplicate=false;try{await writeFile(framePath,frameBytes,{flag:"wx"});}catch(error){if(error.code!=="EEXIST")throw error;frameDuplicate=true;}
+    const frameDataUrl="data:image/jpeg;base64,"+frameBytes.toString("base64");
+    if(!activeTask.images.some(item=>item.fileName===frameName))activeTask.images.push({id:randomUUID(),fileName:frameName,mimeType:"image/jpeg",dataUrl:frameDataUrl});
+    uploaded=await uploadAttachment({name:frameName,dataUrl:frameDataUrl});
     const prompt=String(question||"Осмотри скриншот рабочего стола Windows. Определи видимое активное окно и приложения. Перечисли читаемые подписи кнопок, полей, вкладок и других элементов. Для элементов, которые можно нажать мышью, укажи примерные координаты центра в пикселях именно показанного JPEG-кадра размером "+String(frame.width)+"×"+String(frame.height)+" (не исходного разрешения экрана). Разделяй наблюдаемые факты и предположения. Ничего не нажимай и не вводи.").trim();
     const description=String(await requestGigaChatAttachments(prompt,[],[uploaded],false)).slice(0,12000);
     await log("desktop_screen_inspection_success",{taskId:activeTask.id,durationMs:Date.now()-started,frameWidth:frame.width,frameHeight:frame.height,sourceWidth:frame.sourceWidth,sourceHeight:frame.sourceHeight,capturedAt:frame.capturedAt,uploadedBytes:uploaded.bytes});
     clearToolFailureStreak(activeTask);
-    return{ok:true,mode:"gigachat-vision-file-attachment",width:frame.width,height:frame.height,sourceWidth:frame.sourceWidth,sourceHeight:frame.sourceHeight,capturedAt:frame.capturedAt,description};
+    return{ok:true,mode:"gigachat-vision-file-attachment",screenshot:{saved:true,duplicate:frameDuplicate,fileName:frameName,path:framePath,bytes:frameBytes.length,mimeType:"image/jpeg",format:"JPEG"},width:frame.width,height:frame.height,sourceWidth:frame.sourceWidth,sourceHeight:frame.sourceHeight,capturedAt:frame.capturedAt,description};
    }catch(error){
     const failureCode=error.code||"DESKTOP_SCREEN_INSPECTION_FAILED";
     const shouldAbort=noteToolFailure(activeTask,"inspect_desktop_screen",failureCode);
