@@ -13,6 +13,7 @@ test("desktop input uses SendInput for mouse, keyboard, and Unicode text", async
   assert.match(script, /ClickLeft\(\)/);
   assert.match(script, /PressVirtualKey\(ushort key\)/);
   assert.match(script, /PressChord\(ushort modifier, ushort key\)/);
+  for (const key of ["ENTER", "BACKSPACE", "CTRL\\+A", "CTRL\\+V"]) assert.match(script, new RegExp(key));
   assert.match(script, /SendUnicodeText\(string value\)/);
   assert.doesNotMatch(script, /mouse_event|keybd_event|WScript\.Shell/);
   assert.match(script, /dispatchComplete=\$true/);
@@ -28,5 +29,6 @@ test("visual desktop fallback is explicitly documented for the agent", async () 
   assert.match(agent, /desktop_action type_text/);
   assert.match(agent, /Не используй координаты из старого кадра/);
   assert.match(bridge, /Резервное визуальное управление рабочим столом Windows/);
-  assert.match(bridge, /action=click требует подтверждения/);
+  assert.match(bridge, /action=click и клавиша ENTER требуют подтверждения/);
+  assert.match(bridge, /String\(args.key \|\| ""\)\.toUpperCase\(\) === "ENTER"/);
 });
