@@ -1,4 +1,4 @@
-# Windows Bridge 0.7.17
+# Windows Bridge 0.7.16
 
 Локальный компонент Windows-версии CosmosAssistant. Bridge предоставляет HTTP API и ограниченный набор инструментов для файлов, Office и Microsoft Edge. Диалог и планирование выполняет Mastra; модель подключается через GigaChat Proxy.
 
@@ -8,7 +8,7 @@
 
 | Компонент | Адрес | Версия |
 |---|---|---|
-| Windows Bridge | `127.0.0.1:47821` | `0.7.17` |
+| Windows Bridge | `127.0.0.1:47821` | `0.7.16` |
 | GigaChat Proxy | `127.0.0.1:8090` | `gpt2giga==0.3.3a1` |
 | Mastra HTTP API | `127.0.0.1:8091` | `0.1.5` |
 

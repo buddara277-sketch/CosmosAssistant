@@ -92,7 +92,7 @@ test("vision capture can restart after stop and exposes a bounded first-frame wa
   assert.match(vision, /function startCapture\(\)\{\s*if\(process\.platform!==\"win32\"\|\|captureProcess\)return status\(\);\s*if\(restartTimer\)clearTimeout\(restartTimer\);restartTimer=null;stopping=false;/);
   assert.match(vision, /async function waitForFrame\(timeoutMs=5000\)/);
   assert.match(vision, /Math\.min\(15000,Number\(timeoutMs\)\|\|5000\)/);
-  assert.match(vision, /module\.exports=\{setFrame,getFrame,waitForFrame,clearFrame,status,startCapture,stopCapture,performDesktopAction\}/);
+  assert.match(vision, /module\.exports=\{setFrame,getFrame,waitForFrame,clearFrame,status,startCapture,stopCapture,subscribeFrames,performDesktopAction\}/);
 });
 
 test("GigaChat images are always normalized to JPEG and saved under Downloads", () => {
