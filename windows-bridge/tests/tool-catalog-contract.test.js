@@ -158,6 +158,7 @@ test("Edge and desktop UIA tools have explicit non-overlapping window scopes", (
   assert.ok(desktopTool && desktopTool.includes("Блокнот") && desktopTool.includes("Не вызывай get_browser_controls"));
   assert.match(mastra, /для открытия обычного публичного сайта вызывай open_website/);
   assert.match(mastra, /get_browser_controls для них запрещён/);
+  assert.match(mastra, /только просит открыть приложение.*open_application один раз и заверши задачу/);
 });
 
 test("Mastra treats explicit awaiting-confirmation statuses as pending, not tool failures", () => {
