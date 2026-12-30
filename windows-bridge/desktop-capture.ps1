@@ -1,4 +1,3 @@
-$paramBlock = $null
 param([switch]$SelfTest)
 
 $ErrorActionPreference = 'Stop'
