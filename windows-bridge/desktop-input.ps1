@@ -4,9 +4,7 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class CosmosInput {
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
-  [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll", SetLastError=true)] public static extern bool SetCursorPos(int X, int Y);
   [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION U; }
   [StructLayout(LayoutKind.Explicit)] public struct INPUTUNION {
     [FieldOffset(0)] public KEYBDINPUT ki;
@@ -29,32 +27,78 @@ public static class CosmosInput {
     int error = sent == items.Length ? 0 : Marshal.GetLastWin32Error();
     return new int[] { items.Length, (int)sent, error };
   }
+  public static int[] ClickLeft() {
+    INPUT[] items = new INPUT[2];
+    items[0].type = 0; items[0].U.mi.dwFlags = 0x0002;
+    items[1].type = 0; items[1].U.mi.dwFlags = 0x0004;
+    uint sent = SendInput(2, items, Marshal.SizeOf(typeof(INPUT)));
+    int error = sent == 2 ? 0 : Marshal.GetLastWin32Error();
+    return new int[] { 2, (int)sent, error };
+  }
+  public static int[] PressVirtualKey(ushort key) {
+    INPUT[] items = new INPUT[2];
+    items[0].type = 1; items[0].U.ki.wVk = key;
+    items[1].type = 1; items[1].U.ki.wVk = key; items[1].U.ki.dwFlags = 0x0002;
+    uint sent = SendInput(2, items, Marshal.SizeOf(typeof(INPUT)));
+    int error = sent == 2 ? 0 : Marshal.GetLastWin32Error();
+    return new int[] { 2, (int)sent, error };
+  }
+  public static int[] PressChord(ushort modifier, ushort key) {
+    INPUT[] items = new INPUT[4];
+    items[0].type = 1; items[0].U.ki.wVk = modifier;
+    items[1].type = 1; items[1].U.ki.wVk = key;
+    items[2].type = 1; items[2].U.ki.wVk = key; items[2].U.ki.dwFlags = 0x0002;
+    items[3].type = 1; items[3].U.ki.wVk = modifier; items[3].U.ki.dwFlags = 0x0002;
+    uint sent = SendInput(4, items, Marshal.SizeOf(typeof(INPUT)));
+    int error = sent == 4 ? 0 : Marshal.GetLastWin32Error();
+    return new int[] { 4, (int)sent, error };
+  }
 }
 '@
-switch ($p.action) {
-  'click' {
-    if (-not [CosmosInput]::SetCursorPos([int]$p.x, [int]$p.y)) { throw 'Не удалось установить указатель мыши.' }
-    Start-Sleep -Milliseconds 60
-    [CosmosInput]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 70
-    [CosmosInput]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero)
-  }
-  'press_key' {
-    if ($p.key -like 'MEDIA_*') {
-      $vk = switch ($p.key) { 'MEDIA_PLAY_PAUSE' { 0xB3 } 'MEDIA_NEXT_TRACK' { 0xB0 } 'MEDIA_PREV_TRACK' { 0xB1 } }
-      [CosmosInput]::keybd_event([byte]$vk,0,0,[UIntPtr]::Zero)
-      Start-Sleep -Milliseconds 70
-      [CosmosInput]::keybd_event([byte]$vk,0,2,[UIntPtr]::Zero)
-    } else {
-      $shell = New-Object -ComObject WScript.Shell
-      $send = switch ($p.key) { 'SPACE' {' '} 'TAB' {'{TAB}'} 'ESC' {'{ESC}'} 'UP' {'{UP}'} 'DOWN' {'{DOWN}'} 'LEFT' {'{LEFT}'} 'RIGHT' {'{RIGHT}'} 'CTRL+L' {'^l'} 'CTRL+F' {'^f'} }
-      $shell.SendKeys($send)
-    }
-  }
-  'type_text' {
-    $stats = [CosmosInput]::SendUnicodeText([string]$p.text)
-    [pscustomobject]@{ ok=$false; code='DESKTOP_ACTION_UNVERIFIED'; action='type_text'; dispatchAttempted=$true; dispatchComplete=($stats[0] -eq $stats[1]); verified=$false; requestedEvents=$stats[0]; sentEvents=$stats[1]; win32LastError=$stats[2]; error='Клавиатурные события отправлены, но изменение целевого интерфейса не подтверждено. Получи новый кадр экрана и проверь результат; не повторяй ввод автоматически.' } | ConvertTo-Json -Compress
-    exit 0
+function Assert-Sent($stats, [string]$operation) {
+  if ($stats[0] -ne $stats[1]) {
+    throw "$operation: SendInput передал $($stats[1]) из $($stats[0]) событий; Win32 error=$($stats[2])."
   }
 }
-[pscustomobject]@{ok=$false;code='DESKTOP_ACTION_UNVERIFIED';action=[string]$p.action;dispatchAttempted=$true;verified=$false;error='Команда рабочего стола отправлена, но изменение интерфейса не подтверждено. Получи новый кадр экрана и проверь результат; не повторяй действие автоматически.'}|ConvertTo-Json -Compress
+switch ($p.action) {
+  'click' {
+    $x = [int]$p.x; $y = [int]$p.y
+    if ($x -lt 0 -or $y -lt 0 -or $x -gt 100000 -or $y -gt 100000) { throw 'Некорректные координаты мыши.' }
+    if (-not [CosmosInput]::SetCursorPos($x, $y)) { throw "Не удалось установить указатель мыши; Win32 error=$([Runtime.InteropServices.Marshal]::GetLastWin32Error())." }
+    Start-Sleep -Milliseconds 40
+    $stats = [CosmosInput]::ClickLeft()
+    Assert-Sent $stats 'Клик мышью'
+    [pscustomobject]@{ ok=$false; code='DESKTOP_ACTION_UNVERIFIED'; action='click'; dispatchAttempted=$true; dispatchComplete=$true; verified=$false; x=$x; y=$y; requestedEvents=$stats[0]; sentEvents=$stats[1]; error='Клик отправлен через SendInput. Результат не подтверждён; получи новый кадр экрана и проверь изменение. Не повторяй клик автоматически.' } | ConvertTo-Json -Compress
+    exit 0
+  }
+  'press_key' {
+    $key = [string]$p.key
+    $stats = switch ($key) {
+      'SPACE' { [CosmosInput]::PressVirtualKey(0x20) }
+      'TAB' { [CosmosInput]::PressVirtualKey(0x09) }
+      'ESC' { [CosmosInput]::PressVirtualKey(0x1B) }
+      'UP' { [CosmosInput]::PressVirtualKey(0x26) }
+      'DOWN' { [CosmosInput]::PressVirtualKey(0x28) }
+      'LEFT' { [CosmosInput]::PressVirtualKey(0x25) }
+      'RIGHT' { [CosmosInput]::PressVirtualKey(0x27) }
+      'CTRL+L' { [CosmosInput]::PressChord(0x11,0x4C) }
+      'CTRL+F' { [CosmosInput]::PressChord(0x11,0x46) }
+      'MEDIA_PLAY_PAUSE' { [CosmosInput]::PressVirtualKey(0xB3) }
+      'MEDIA_NEXT_TRACK' { [CosmosInput]::PressVirtualKey(0xB0) }
+      'MEDIA_PREV_TRACK' { [CosmosInput]::PressVirtualKey(0xB1) }
+      default { throw 'Клавиша не разрешена.' }
+    }
+    Assert-Sent $stats "Клавиша $key"
+    [pscustomobject]@{ ok=$false; code='DESKTOP_ACTION_UNVERIFIED'; action='press_key'; dispatchAttempted=$true; dispatchComplete=$true; verified=$false; key=$key; requestedEvents=$stats[0]; sentEvents=$stats[1]; error='Клавиша отправлена через SendInput. Результат не подтверждён; получи новый кадр экрана и проверь изменение. Не повторяй автоматически.' } | ConvertTo-Json -Compress
+    exit 0
+  }
+  'type_text' {
+    $value = [string]$p.text
+    if (-not $value -or $value.Length -gt 500) { throw 'Текст должен содержать от 1 до 500 символов.' }
+    $stats = [CosmosInput]::SendUnicodeText($value)
+    Assert-Sent $stats 'Ввод текста'
+    [pscustomobject]@{ ok=$false; code='DESKTOP_ACTION_UNVERIFIED'; action='type_text'; dispatchAttempted=$true; dispatchComplete=$true; verified=$false; requestedEvents=$stats[0]; sentEvents=$stats[1]; error='Текст отправлен как Unicode-события SendInput. Результат не подтверждён; получи новый кадр экрана и проверь содержимое. Не повторяй ввод автоматически.' } | ConvertTo-Json -Compress
+    exit 0
+  }
+  default { throw 'Разрешены click, press_key и type_text.' }
+}
