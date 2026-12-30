@@ -80,9 +80,9 @@ function Stop-TrackedStaleBridge([string]$Token,[string]$ProcessList){
   $proc=Get-CimInstance Win32_Process -Filter "ProcessId = $pidOnPort" -ErrorAction SilentlyContinue
   $knownHealth=$health -and $health.ok -eq $true -and $health.version -eq '0.7.15'
   $commandMatches=$proc -and $proc.CommandLine -match '(?i)(^|[\\/])server\.js([\s"'']|$)'
-  $isBridgeProcess=$proc -and $proc.Name -eq 'node.exe' -and ($commandMatches -or $knownHealth)
+  $isBridgeProcess=$proc -and $proc.Name -eq 'node.exe' -and $commandMatches
   if($isBridgeProcess -and $knownHealth){
-    Write-Host "Обнаружен устаревший Cosmos Bridge 0.7.15 (PID $pidOnPort). Подтверждены локальный порт, авторизованный /health и node.exe; заменяю его версией 0.7.16." -ForegroundColor Yellow
+    Write-Host "Обнаружен устаревший Cosmos Bridge 0.7.15 (PID $pidOnPort). Подтверждены локальный порт, авторизованный /api/status и командная строка server.js; заменяю его версией 0.7.16." -ForegroundColor Yellow
     try{Stop-Process -Id $pidOnPort -Force -ErrorAction Stop}catch{
       $stopError=$_.Exception.Message
       $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
