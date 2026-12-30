@@ -179,7 +179,10 @@ test("desktop screenshot failures cannot trigger image generation as a substitut
   assert.match(mastra, /function isExplicitImageRequest\(prompt\)/);
   assert.match(mastra, /IMAGE_GENERATION_NOT_REQUESTED/);
   assert.match(mastra, /«сделай скриншот» не является запросом на генерацию/);
-  assert.match(mastra, /сам JPEG не генерирует и не создаёт отдельную картинку/);
+  assert.match(mastra, /проверяет и сохраняет его в Downloads как \.jpg, прикладывает сам снимок к ответу/);
+  assert.match(mastra, /frameBytes\[0\]!==0xff\|\|frameBytes\[1\]!==0xd8\|\|frameBytes\[2\]!==0xff/);
+  assert.match(mastra, /activeTask\.images\.push\(\{id:randomUUID\(\),fileName:frameName,mimeType:"image\/jpeg",dataUrl:frameDataUrl\}\)/);
+  assert.match(mastra, /flag:"wx"/);
 });
 
 test("Notepad UIA routing failure is reported as an Edge-only tool limitation", () => {
