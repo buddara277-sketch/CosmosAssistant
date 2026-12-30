@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { isPendingDispatchResult } = require("../browser-uia.js");
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = relative => readFile(path.join(root, relative), "utf8");
@@ -38,14 +42,33 @@ test("browser text entry uses physical Unicode input, not ValuePattern.SetValue"
   assert.doesNotMatch(script, /\.SetValue\(/);
 });
 
-test("unverified browser actions cannot return an OK tool result", async () => {
+test("unverified browser dispatch is preserved for Mastra without becoming success", async () => {
   const script = await read("browser-uia.ps1");
-  for (const code of ["ACTION_SENT_UNVERIFIED", "KEY_DISPATCH_UNVERIFIED", "SCROLL_DISPATCH_UNVERIFIED"]) {
+  for (const code of ["ACTION_SENT_UNVERIFIED", "KEY_DISPATCH_UNVERIFIED", "SCROLL_DISPATCH_UNVERIFIED", "TAB_SWITCH_UNVERIFIED"]) {
     assert.match(script, new RegExp("code='"+code+"'"));
   }
   assert.match(script, /verified=\$false/);
   const wrapper = await read("browser-uia.js");
-  assert.match(wrapper, /result\.ok !== true/);
+  assert.match(wrapper, /PENDING_DISPATCH_CODES/);
+  assert.match(wrapper, /code !== 0/);
+  assert.doesNotMatch(wrapper, /code !== 0 \|\| result\.ok !== true/);
+
+  for (const [code, dispatchField] of [
+    ["ACTION_SENT_UNVERIFIED", "actionSent"],
+    ["KEY_DISPATCH_UNVERIFIED", "dispatchAttempted"],
+    ["SCROLL_DISPATCH_UNVERIFIED", "dispatchAttempted"],
+    ["TAB_SWITCH_UNVERIFIED", "dispatchAttempted"]
+  ]) {
+    const pending = { ok: false, code, verified: false, [dispatchField]: true };
+    assert.equal(isPendingDispatchResult(pending), true, code);
+    assert.equal(pending.ok, false, "pending dispatch must never be promoted to success");
+  }
+  assert.equal(isPendingDispatchResult({ ok: false, code: "ACTION_SENT_UNVERIFIED", verified: false }), false,
+    "a status code without dispatch evidence must remain an error");
+  assert.equal(isPendingDispatchResult({ ok: true, code: "ACTION_SENT_UNVERIFIED", verified: true, actionSent: true }), false,
+    "verified results are not pending");
+  assert.equal(isPendingDispatchResult({ ok: false, code: "ACCESS_DENIED", verified: false, dispatchAttempted: true }), false,
+    "genuine failures must not pass through");
 });
 
 test("Mastra verifies Enter search with fresh before and after result-container snapshots", async () => {
