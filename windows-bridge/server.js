@@ -67,6 +67,7 @@ const CONFIRMATION_TTL_MS = 3 * 60 * 1000;
 const CONFIRMATION_LABELS = {
   click_browser_ref: "нажать элемент страницы",
   click_browser_element: "нажать элемент страницы",
+  click_desktop_control: "нажать элемент окна Windows",
   press_browser_key: "отправить клавишу Enter",
   send_telegram_message: "отправить сообщение в Telegram",
   upload_browser_file: "прикрепить файл к сайту",
@@ -1723,7 +1724,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/vision/stop") return send(res, 200, visionRuntime.stopCapture());
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.15",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.16",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(), runtime: BRIDGE_RUNTIME_INFO,
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
