@@ -14,10 +14,12 @@ test("operational requests are marked as requiring tools", () => {
   assert.equal(requiresToolExecution("Выгрузи точные фрагменты исходного кода Windows Bridge."), true);
   assert.equal(requiresToolExecution("Сгенерируй картинку и сохрани её в Загрузки."), true);
   assert.equal(requiresToolExecution("Помоги найти файл проекта на компьютере."), true);
+  assert.equal(requiresToolExecution("Можешь открыть ВК?"), true);
 });
 
 test("informational and writing-only prompts do not require execution tools", () => {
   assert.equal(requiresToolExecution("Как устроен поиск элементов через UI Automation?"), false);
+  assert.equal(requiresToolExecution("Как открыть ВК?"), false);
   assert.equal(requiresToolExecution("Объясни, почему Edge не показывает поле ввода."), false);
   assert.equal(requiresToolExecution("Напиши короткое поздравление."), false);
 });
@@ -65,10 +67,11 @@ test("an actionable task with zero tool calls cannot return the model's success 
 
 test("an actionable task with tool failures cannot return an unqualified success claim", () => {
   const task = { calls: 2, requiresExecution: true };
-  recordToolFailure(task, "type_browser_control", "INPUT_READBACK_MISMATCH");
+  recordToolFailure(task, "type_browser_control", "INPUT_READBACK_MISMATCH", { message: "Поле не вернуло введённое значение." });
   const answer = finalizeTaskAnswer("Поиск выполнен успешно.", task);
   assert.match(answer, /^Действие не подтверждено\./);
   assert.match(answer, /INPUT_READBACK_MISMATCH/);
+  assert.match(answer, /Поле не вернуло введённое значение/);
   assert.doesNotMatch(answer, /Поиск выполнен успешно/);
 });
 
@@ -76,6 +79,9 @@ test("unverified dispatch is classified as a failure", () => {
   assert.equal(isToolFailure({ ok: false, code: "ACTION_SENT_UNVERIFIED", dispatchAttempted: true, verified: false }), true);
   assert.equal(isToolFailure({ ok: true, dispatchAttempted: true, verified: false }), true);
   assert.equal(isToolFailure({ ok: true, verified: true, value: "test" }), false);
+  assert.equal(isToolFailure({ ok: true, verified: false, result: "read-only snapshot" }), false);
+  assert.equal(isToolFailure({ ok: true, confirmationRequired: true, status: "awaiting_confirmation" }), false);
+  assert.equal(isToolFailure({ status: "AWAITING_CONFIRMATION", ok: false }), false);
   assert.equal(isToolFailure({ ok: true, result: "read-only snapshot" }), false);
   assert.equal(isToolFailure(null), true);
 });
@@ -87,6 +93,7 @@ test("failed Bridge actions are preserved in the final execution audit", () => {
   assert.match(answer, /Проверка исполнения по ответам Bridge/);
   assert.match(answer, /type_browser_control: INPUT_READBACK_MISMATCH/);
   assert.match(answer, /не подтверждает последующее состояние интерфейса/);
+  assert.doesNotMatch(answer, /Bridge не подтвердил выполнение операции/);
 });
 
 test("successful tasks do not receive a failure audit", () => {
