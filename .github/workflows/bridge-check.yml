@@ -76,6 +76,24 @@ jobs:
           }
           NODE
 
+  windows-powershell-capture-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run desktop capture bootstrap under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $script = Join-Path $PWD 'windows-bridge\desktop-capture.ps1'
+          $powershell = Join-Path $PSHOME 'powershell.exe'
+          $output = & $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -SelfTest 2>&1
+          $exitCode = $LASTEXITCODE
+          if ($exitCode -ne 0) {
+            throw ("Capture bootstrap self-test failed (exit {0}): {1}" -f $exitCode, ($output | Out-String))
+          }
+          if (($output -join "`n") -notmatch 'COSMOS_CAPTURE_SELFTEST_OK') {
+            throw ("Capture bootstrap self-test did not return its success marker: {0}" -f ($output | Out-String))
+          }
   mastra-runtime-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -96,7 +114,7 @@ jobs:
 
   source-archive:
     runs-on: ubuntu-latest
-    needs: [bridge-syntax, mastra-runtime-smoke]
+    needs: [bridge-syntax, windows-powershell-capture-smoke, mastra-runtime-smoke]
     steps:
       - uses: actions/checkout@v4
         with:
