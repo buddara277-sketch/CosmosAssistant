@@ -40,6 +40,9 @@ test("desktop mutations preserve foreground, process ownership and readback chec
   assert.match(type,/Find-CurrentElementByRuntimeId/);
   assert.match(type,/INPUT_READBACK_MISMATCH/);
   assert.match(type,/-not \$_.Current\.IsPassword/);
+  assert.match(uia,/\$editable=if\(\$desktopMode\)\{\$type -in @\('ControlType\.Edit','ControlType\.Document'\)\}/);
+  assert.match(uia,/\$textPattern=\$el\.GetCurrentPattern\(\[System\.Windows\.Automation\.TextPattern\]::Pattern\)/);
+  assert.match(type,/INPUT_READBACK_UNAVAILABLE/);
   assert.match(key,/Assert-TargetWindowForeground 'press_key'/);
   assert.match(key,/CONFIRMATION_REQUIRED/);
 });
