@@ -28,5 +28,5 @@ test("visual desktop fallback is explicitly documented for the agent", async () 
   assert.match(agent, /desktop_action type_text/);
   assert.match(agent, /Не используй координаты из старого кадра/);
   assert.match(bridge, /Резервное визуальное управление рабочим столом Windows/);
-  assert.match(bridge, /Клик требует подтверждения/);
+  assert.match(bridge, /action=click требует подтверждения/);
 });
