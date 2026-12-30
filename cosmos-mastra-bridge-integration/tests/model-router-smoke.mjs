@@ -59,7 +59,7 @@ const bridge = createServer(async (req, res) => {
       parameters: { type: "object", properties: {}, required: [] }
     })) });
   }
-  if (req.method === "GET" && req.url === "/api/status") return json(req, res, { version: "0.7.13" });
+  if (req.method === "GET" && req.url === "/api/status") return json(req, res, { version: "0.7.16" });
   return json(req, res, { error: "Unexpected Bridge route: " + req.method + " " + req.url }, 404);
 });
 let child;
@@ -99,7 +99,7 @@ try {
     await delay(250);
   }
   assert.ok(health, `Mastra HTTP API did not become ready.\n${stdout}\n${stderr}`);
-  assert.equal(health.mastra?.version, "0.1.5");
+  assert.equal(health.mastra?.version, "0.1.6");
   const response = await fetch(api + "/api/chat", {
     method: "POST",
     headers: { authorization: "Bearer smoke-bridge-token", "content-type": "application/json" },
