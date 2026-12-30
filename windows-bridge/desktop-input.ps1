@@ -76,6 +76,8 @@ switch ($p.action) {
     $stats = switch ($key) {
       'SPACE' { [CosmosInput]::PressVirtualKey(0x20) }
       'TAB' { [CosmosInput]::PressVirtualKey(0x09) }
+      'ENTER' { [CosmosInput]::PressVirtualKey(0x0D) }
+      'BACKSPACE' { [CosmosInput]::PressVirtualKey(0x08) }
       'ESC' { [CosmosInput]::PressVirtualKey(0x1B) }
       'UP' { [CosmosInput]::PressVirtualKey(0x26) }
       'DOWN' { [CosmosInput]::PressVirtualKey(0x28) }
@@ -83,6 +85,8 @@ switch ($p.action) {
       'RIGHT' { [CosmosInput]::PressVirtualKey(0x27) }
       'CTRL+L' { [CosmosInput]::PressChord(0x11,0x4C) }
       'CTRL+F' { [CosmosInput]::PressChord(0x11,0x46) }
+      'CTRL+A' { [CosmosInput]::PressChord(0x11,0x41) }
+      'CTRL+V' { [CosmosInput]::PressChord(0x11,0x56) }
       'MEDIA_PLAY_PAUSE' { [CosmosInput]::PressVirtualKey(0xB3) }
       'MEDIA_NEXT_TRACK' { [CosmosInput]::PressVirtualKey(0xB0) }
       'MEDIA_PREV_TRACK' { [CosmosInput]::PressVirtualKey(0xB1) }
