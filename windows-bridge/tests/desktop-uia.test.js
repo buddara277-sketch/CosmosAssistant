@@ -54,7 +54,10 @@ test("Mastra treats desktop UIA operations as mutations and invalidates stale ob
 test("Mastra exposes screenshot inspection as a separate vision-only GigaChat request",()=>{
   assert.match(mastra,/tools\.inspect_desktop_screen=createTool\(/);
   assert.match(mastra,/bridge\("\/api\/vision\/frame\?timeoutMs=5000"\)/);
-  assert.match(mastra,/uploadAttachment\(\{name:"cosmos-desktop-frame\.jpg",dataUrl:frame\.dataUrl\}\)/);
+  assert.match(mastra,/uploadAttachment\(\{name:frameName,dataUrl:frameDataUrl\}\)/);
+  assert.match(mastra,/frameBytes=await ensureJpeg\(Buffer\.from\(frame\.dataUrl\.slice\("data:image\/jpeg;base64,"\.length\),"base64"\)\)/);
+  assert.match(mastra,/framePath=path\.join\(OUTPUT_DIR,frameName\)/);
+  assert.match(mastra,/activeTask\.images\.push\(\{id:randomUUID\(\),fileName:frameName,mimeType:"image\/jpeg",dataUrl:frameDataUrl\}\)/);
   assert.match(mastra,/requestGigaChatAttachments\(prompt,\[\],\[uploaded\],false\)/);
   assert.match(mastra,/finally\{\s*if\(uploaded\?\.id\)\{try\{await deleteAttachment\(uploaded\.id\)/);
   assert.match(mastra,/async function deleteAttachment\(id\)/);
