@@ -18,11 +18,12 @@ test("STOP-COSMOS preserves PID records unless a process is confirmed absent or 
 
 test("launcher requires the pinned Bridge and Mastra runtime versions", async () => {
   const script = await read("scripts/start-cosmos.ps1");
-  assert.match(script, /health\.bridge\.version -notin/);
-  assert.match(script, /'0\.7\.15','0\.7\.16'/);
-  assert.match(script, /health\.mastra\.version -ne '0\.1\.6'/);
+  assert.match(script, /health\.bridge\.version -ne '0\.7\.18'/);
+  assert.match(script, /'0\.7\.15','0\.7\.16','0\.7\.17'/);
+  assert.match(script, /health\.mastra\.version -ne '0\.1\.7'/);
   assert.match(script, /\$commandMatches -or \$knownHealth/);
   assert.match(script, /authenticated[\s\S]*?private Bridge token/);
+  assert.match(script, /Stop-TrackedStaleBridge \$token/);
   assert.match(script, /Stop-Process -Id \$pidOnPort -Force -ErrorAction Stop/);
   assert.match(script, /Start-Process -FilePath \$hostExe -Verb RunAs/);
   assert.match(script, /access is denied/i);

@@ -121,8 +121,8 @@ test("coordinate desktop clicks prefer UI Automation before SendInput",()=>{
 test("Bridge package, reported version and launcher version guard agree",()=>{
   assert.equal(bridgePkg.version,"0.7.18");
   assert.match(bridge,/version: "0\.7\.18"/);
-  assert.match(launcher,/health\.bridge\.version -notin @\('0\.7\.15','0\.7\.16','0\.7\.17'\)/);
-  assert.match(launcher,/ожидалась 0\.7\.17/);
+  assert.match(launcher,/health\.bridge\.version -ne '0\.7\.18'/);
+  assert.match(launcher,/ожидалась 0\.7\.18/);
   assert.equal(mastraPkg.version,"0.1.7");
   assert.match(mastra,/APP_VERSION="0\.1\.7"/);
   assert.match(launcher,/health\.mastra\.version -ne '0.1.7'/);
