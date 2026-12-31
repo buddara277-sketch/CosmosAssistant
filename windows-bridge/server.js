@@ -1367,9 +1367,9 @@ async function executeConfirmedAgentTool(name, args) {
 
 function redactBridgeLogLine(value){
   return String(value||"")
-    .replace(/(Токен доступа[^:\\r\\n]*:\\s*)\\S+/giu,"$1[REDACTED]")
-    .replace(/(Bearer\\s+)[A-Za-z0-9._~+/=-]+/gi,"$1[REDACTED]")
-    .replace(/((?:api[_-]?key|token|secret|password|credential)\\s*[=:]\\s*)[^\\s,;]+/gi,"$1[REDACTED]");
+    .replace(/(Токен доступа[^:\r\n]*:\s*)\S+/giu,"$1[REDACTED]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi,"$1[REDACTED]")
+    .replace(/((?:api[_-]?key|token|secret|password|credential)\s*[=:]\s*)[^\s,;]+/gi,"$1[REDACTED]");
 }
 async function getBridgeLog(args={}){
   const maxLines=Math.max(10,Math.min(200,Number(args.lines)||80));
