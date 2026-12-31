@@ -184,6 +184,45 @@ public static class CosmosKeyboardInput {
       if(-not $pageText){@{ok=$false;code='UIA_PAGE_TEXT_UNAVAILABLE';error='Edge не предоставил текст страницы через UI Automation. Снимок доступных элементов можно получить через get_browser_controls.'}|ConvertTo-Json -Compress;exit 0}
       @{ok=$true;mode='uia';title=$window.Title;url=$activeUrl;text=$pageText;message='Доступный текст активной страницы прочитан через Windows UI Automation; DOM/CDP не использовались.'}|ConvertTo-Json -Depth 5 -Compress
     }
+    'click_at' {
+      Assert-TargetWindowForeground 'click_at'
+      $x=[int]$p.args.x;$y=[int]$p.args.y
+      if($x -lt 0 -or $y -lt 0 -or $x -gt 100000 -or $y -gt 100000){throw 'Некорректные координаты UIA-нажатия.'}
+      [System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point($x,$y)
+      $point=New-Object System.Windows.Point($x,$y)
+      $current=[System.Windows.Automation.AutomationElement]::FromPoint($point)
+      $candidate=$null;$chosenPattern=$null
+      for($depth=0;$depth -lt 10 -and $null -ne $current;$depth++){
+        try{
+          if([int]$current.Current.ProcessId -ne $window.Pid){break}
+          $type=Get-Type $current
+          if($type -in @('ControlType.Button','ControlType.Hyperlink','ControlType.TabItem','ControlType.MenuItem','ControlType.CheckBox','ControlType.RadioButton','ControlType.ComboBox','ControlType.ListItem')){
+            foreach($pattern in @([System.Windows.Automation.InvokePattern]::Pattern,[System.Windows.Automation.SelectionItemPattern]::Pattern,[System.Windows.Automation.ExpandCollapsePattern]::Pattern)){
+              try{$null=$current.GetCurrentPattern($pattern);$candidate=$current;$chosenPattern=$pattern;break}catch{}
+            }
+            if($null -ne $candidate){break}
+          }
+          $current=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($current)
+        }catch{break}
+      }
+      if($null -eq $candidate){
+        @{ok=$false;code='UIA_POINT_NOT_CLICKABLE';error='В точке нет доступного UI Automation элемента с Invoke/SelectionItem/ExpandCollapse. Можно использовать резервный координатный ввод.';x=$x;y=$y}|ConvertTo-Json -Compress
+        exit 0
+      }
+      Assert-TargetWindowForeground 'click_at invoke'
+      Assert-ElementBelongsToTarget $candidate
+      $label=Get-Name $candidate
+      $risky='(отправ|опубликов|публикац|удал|купить|оплат|плат[её]ж|заказ|оформ|отклик|подпис|лайк|сохран|добав|корзин|регист|войти|вход|авторизац|submit|send|publish|delete|remove|buy|pay|checkout|order|purchase|apply|subscribe|like|save|add|cart|register|login|sign\s?in|follow|invite|share)'
+      if($label -match $risky -and -not $p.confirmed){
+        @{ok=$false;code='CONFIRMATION_REQUIRED';error="Нажатие '$label' может выполнить внешнее действие и требует подтверждения."}|ConvertTo-Json -Compress
+        exit 0
+      }
+      if($chosenPattern-eq[System.Windows.Automation.InvokePattern]::Pattern){$candidate.GetCurrentPattern($chosenPattern).Invoke()}
+      elseif($chosenPattern-eq[System.Windows.Automation.SelectionItemPattern]::Pattern){$candidate.GetCurrentPattern($chosenPattern).Select()}
+      else{$candidate.GetCurrentPattern($chosenPattern).Expand()}
+      Assert-TargetWindowForeground 'click_at post-action'
+      @{ok=$false;code='ACTION_SENT_UNVERIFIED';actionSent=$true;verified=$false;dispatchMethod='uia-invoke';label=$label;controlType=(Get-Type $candidate);x=$x;y=$y;error="Команда нажатия '$label' отправлена через Windows UI Automation. Изменение интерфейса ещё не подтверждено; получи новый кадр и проверь результат."}|ConvertTo-Json -Compress
+    }
     'click' {
       $q=[string]$p.args.text;$runtimeId=[string]$p.args.runtimeId;if(-not$q -and -not$runtimeId){throw 'Укажи text или runtimeId из get_browser_controls.'};if($q.Length -gt 160){throw 'Подпись не должна превышать 160 символов.'}
       $typeFilter=[string]$p.args.controlType
