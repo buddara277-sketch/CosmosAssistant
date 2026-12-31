@@ -3,6 +3,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const browserUia = require("./browser-uia");
 let latestFrame=null,captureProcess=null,captureBuffer="",captureError=null,restartTimer=null,stopping=false;
 const frameSubscribers=new Set();
 let frameSequence=0,framesSeen=0,framesPublished=0,lastFrameHash=null;
@@ -70,6 +71,14 @@ async function performDesktopAction(args={}){
  else if(action==="press_key"){const key=String(args.key||"").toUpperCase();if(!new Set(["SPACE","TAB","ENTER","BACKSPACE","ESC","UP","DOWN","LEFT","RIGHT","CTRL+L","CTRL+F","CTRL+A","CTRL+V","MEDIA_PLAY_PAUSE","MEDIA_NEXT_TRACK","MEDIA_PREV_TRACK"]).has(key))throw Error("Клавиша не разрешена.");payload.action=action;payload.key=key}
  else if(action==="type_text"){const value=String(args.text||"");if(!value||value.length>500)throw Error("Текст должен содержать от 1 до 500 символов.");payload.action=action;payload.text=value}
  else throw Error("Разрешены move, click, click_right, scroll, press_key и type_text.");
+ if(action==="click"){
+  try{
+   return await browserUia.run("click_at",{x:payload.x,y:payload.y,desktopMode:true},{confirmed:true});
+  }catch(error){
+   if(error.code!=="UIA_POINT_NOT_CLICKABLE")throw error;
+   // Controls without a UIA invoke pattern continue through the native coordinate-input path.
+  }
+ }
  const script=(await fs.readFile(path.join(__dirname,"desktop-input.ps1"),"utf8")).replace("__PAYLOAD__",Buffer.from(JSON.stringify(payload),"utf8").toString("base64")),encoded=Buffer.from(script,"utf16le").toString("base64");
  return await new Promise((resolve,reject)=>{const c=spawn("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-STA","-EncodedCommand",encoded],{windowsHide:true});let out="",err="",done=false;const timer=setTimeout(()=>{if(done)return;done=true;c.kill();reject(Error("Операция Windows не завершилась за 8 секунд."))},8000);c.stdout.on("data",x=>out+=x.toString("utf8"));c.stderr.on("data",x=>err+=x.toString("utf8"));c.once("error",e=>{if(done)return;done=true;clearTimeout(timer);reject(e)});c.once("close",code=>{if(done)return;done=true;clearTimeout(timer);if(code!==0)reject(Error((err||out||"Ошибка Windows Input").trim().slice(0,1200)));else{let parsed=null;try{parsed=JSON.parse(out.trim())}catch{};if(parsed&&parsed.ok===false){const e=Error(parsed.error||"Действие рабочего стола отправлено, но результат не подтверждён. Проверь новый кадр экрана; не повторяй автоматически.");e.code=parsed.code||"DESKTOP_ACTION_UNVERIFIED";e.details=parsed;reject(e)}else resolve(parsed||{ok:false,action,verified:false,error:"Windows Input не вернул структурированное подтверждение."})}})});
 }
