@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 
 const bridge=readFileSync(new URL("../server.js",import.meta.url),"utf8");
 const uia=readFileSync(new URL("../browser-uia.ps1",import.meta.url),"utf8");
+const vision=readFileSync(new URL("../vision-runtime.js",import.meta.url),"utf8");
 const bridgePkg=JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8"));
 const mastra=readFileSync(new URL("../../cosmos-mastra-bridge-integration/scripts/mastra-http.mjs",import.meta.url),"utf8");
 const mastraPkg=JSON.parse(readFileSync(new URL("../../cosmos-mastra-bridge-integration/package.json",import.meta.url),"utf8"));
@@ -111,11 +112,17 @@ test("ordinary Edge opening uses the Default profile without CDP setup",()=>{
   assert.match(opener,/accessMode: "no-cdp"/);
   assert.doesNotMatch(opener,/edge:\/\/inspect|remote-debugging-port/i);
 });
+test("coordinate desktop clicks prefer UI Automation before SendInput",()=>{
+  assert.match(uia,/'click_at'\s*\{/);
+  assert.match(vision,/browserUia\.run\("click_at"/);
+  assert.match(bridge,/action=move[\s\S]*НИКОГДА click/);
+  assert.match(mastra,/action="move"[\s\S]*Никогда не подменяй move на click/);
+});
 test("Bridge package, reported version and launcher version guard agree",()=>{
-  assert.equal(bridgePkg.version,"0.7.16");
-  assert.match(bridge,/version: "0\.7\.16"/);
-  assert.match(launcher,/health\.bridge\.version -ne '0\.7\.16'/);
-  assert.match(launcher,/ожидалась 0\.7\.16/);
+  assert.equal(bridgePkg.version,"0.7.17");
+  assert.match(bridge,/version: "0\.7\.17"/);
+  assert.match(launcher,/health\.bridge\.version -notin @\('0\.7\.15','0\.7\.16','0\.7\.17'\)/);
+  assert.match(launcher,/ожидалась 0\.7\.17/);
   assert.equal(mastraPkg.version,"0.1.6");
   assert.match(mastra,/APP_VERSION="0\.1\.6"/);
   assert.match(launcher,/health\.mastra\.version -ne '0\.1\.6'/);
