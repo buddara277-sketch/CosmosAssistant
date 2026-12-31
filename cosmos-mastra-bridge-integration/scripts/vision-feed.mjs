@@ -33,7 +33,7 @@ export function createVisionFeed({url,getToken,reconnectMs=1500,maxFrameAgeMs=60
  function stop(){running=false;controller?.abort();for(const w of waiters){clearTimeout(w.timer);w.resolve(null);}waiters.clear();return status();}
  function waitForNext(afterSequence=0,timeoutMs=10000){
   const after=Math.max(0,Number(afterSequence)||0),current=getLatest();if(current&&current.sequence>after)return Promise.resolve(current);
-  return new Promise(resolve=>{const w={afterSequence:after,resolve,timer:null};w.timer=setTimeout(()=>{waiters.delete(w);resolve(getLatest());},Math.max(250,Math.min(15000,Number(timeoutMs)||10000)));w.timer.unref?.();waiters.add(w);});
+  return new Promise(resolve=>{const w={afterSequence:after,resolve,timer:null};w.timer=setTimeout(()=>{waiters.delete(w);resolve(getLatest());},Math.max(250,Math.min(15000,Number(timeoutMs)||10000)));waiters.add(w);});
  }
  function status(){const frame=getLatest();return{connected:running&&!lastError,running,hasFreshFrame:Boolean(frame),sequence:latest?.sequence||0,ageMs:frame?.ageMs??null,reconnects,waitingConsumers:waiters.size,lastError};}
  return{start,stop,getLatest,waitForNext,status};
