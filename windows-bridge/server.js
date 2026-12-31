@@ -329,6 +329,7 @@ const LOCAL_FUNCTIONS = [
   { name: "search_pc_folders", description: "Найти папки на локальных дисках Windows по точному имени.", parameters: { type: "object", properties: { name: { type: "string", description: "Имя папки, например 1" } }, required: ["name"] } },
   { name: "list_directory", description: "Показать содержимое указанной папки. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к папке Windows" } }, required: ["path"] } },
   { name: "read_text_file", description: "Прочитать текстовый файл размером до 1 МБ из рабочих папок Cosmos. Только чтение.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к текстовому файлу" } }, required: ["path"] } },
+  { name: "get_bridge_log", description: "Прочитать последние строки журналов Windows Bridge из launcher-logs. Только чтение: максимум 200 строк на поток, максимум 1 МБ на файл; секреты и токены маскируются. Используй для диагностики Bridge, не читай эти журналы через произвольный read_text_file.", parameters: { type: "object", properties: { lines: { type: "integer", minimum: 10, maximum: 200 }, stream: { type: "string", enum: ["out", "err", "both"] } } } },
   { name: "write_project_file", description: "Создать или изменить текстовый файл внутри существующего Git-проекта в рабочих папках Cosmos. Перед перезаписью создаёт резервную копию. Разрешены только JS/JSON/HTML/CSS/Markdown/TXT/BAT/PS1/YAML.", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "open_file", description: "Открыть найденный документ в приложении Windows по умолчанию. Только файлы из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к файлу из результатов поиска" } }, required: ["path"] } },
   { name: "open_folder", description: "Открыть найденную папку в Проводнике Windows. Только папки из рабочих папок Cosmos.", parameters: { type: "object", properties: { path: { type: "string", description: "Полный путь к найденной папке" } }, required: ["path"] } },
@@ -1364,6 +1365,31 @@ async function executeConfirmedAgentTool(name, args) {
   return await executeLocalFunction(name, args, { confirmed: true });
 }
 
+function redactBridgeLogLine(value){
+  return String(value||"")
+    .replace(/(Токен доступа[^:\\r\\n]*:\\s*)\\S+/giu,"$1[REDACTED]")
+    .replace(/(Bearer\\s+)[A-Za-z0-9._~+/=-]+/gi,"$1[REDACTED]")
+    .replace(/((?:api[_-]?key|token|secret|password|credential)\\s*[=:]\\s*)[^\\s,;]+/gi,"$1[REDACTED]");
+}
+async function getBridgeLog(args={}){
+  const maxLines=Math.max(10,Math.min(200,Number(args.lines)||80));
+  const requested=String(args.stream||"both").toLowerCase();
+  const streams=requested==="out"?["out"]:requested==="err"?["err"]:["out","err"];
+  const logDir=path.resolve(__dirname,"..","cosmos-mastra-bridge-integration","workspace","launcher-logs");
+  const files=[];
+  for(const stream of streams){
+    const name="bridge."+stream+".log",target=path.join(logDir,name);
+    let raw="";
+    try{raw=await fs.promises.readFile(target,"utf8");}
+    catch(error){if(error.code!=="ENOENT")throw error;}
+    const bounded=raw.length>1024*1024?raw.slice(-1024*1024):raw;
+    const all=bounded.split(/\\r?\\n/).filter(Boolean);
+    const selected=all.slice(-maxLines).map(redactBridgeLogLine);
+    files.push({name,lines:selected,truncated:all.length>selected.length||raw.length>bounded.length});
+  }
+  return {ok:true,stream:requested,limitPerFile:maxLines,files,totalLines:files.reduce((n,f)=>n+f.lines.length,0),message:files.some(f=>f.lines.length)?"Последние строки журналов Bridge прочитаны; секреты замаскированы.":"Журналы Bridge пока отсутствуют или пусты."};
+}
+
 async function executeLocalFunction(name, args, context = {}) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Некорректные аргументы инструмента.");
   if (name === "search_pc_files") {
@@ -1391,6 +1417,7 @@ async function executeLocalFunction(name, args, context = {}) {
   if (name === "search_internet") return await searchInternet(args.query);
   if (name === "fetch_web_page") return await fetchWebPage(args.url);
   if (name === "read_pc_document") return await readPcDocument(args.path);
+  if (name === "get_bridge_log") return await getBridgeLog(args);
   if (name === "create_or_edit_document") return await createOrEditDocument(args.path, args.title, args.content);
   if (name === "create_spreadsheet") return await createSpreadsheet(args.path,args.title,args.sheetName,args.headers,args.rows);
   if (name === "create_presentation") return await createPresentation(args.path, args.title, args.slides);

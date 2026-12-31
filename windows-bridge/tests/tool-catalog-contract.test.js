@@ -34,7 +34,18 @@ test("Mastra loads the live Bridge catalog and creates a callable tool for every
   assert.match(mastra, /requireApproval:true/);
 });
 
-test("native GigaChat v2 capabilities are registered separately from Bridge tools", () => {
+
+test("Bridge log diagnostics are bounded, read-only, and redact secrets", () => {
+  assert.match(bridge, /name: "get_bridge_log"/);
+  assert.match(bridge, /name === "get_bridge_log"\) return await getBridgeLog\(args\)/);
+  assert.match(bridge, /async function getBridgeLog\(args=\{\}\)/);
+  assert.match(bridge, /Math\.min\(200/);
+  assert.match(bridge, /1024\*1024/);
+  assert.match(bridge, /Токен доступа/);
+  assert.match(bridge, /\[REDACTED\]/);
+  assert.match(mastra, /get_bridge_log с lines=80 и stream="both"/);
+});
+\ntest("native GigaChat v2 capabilities are registered separately from Bridge tools", () => {
   for (const name of ["gigachat_web_search", "gigachat_extract_url", "gigachat_code_interpreter", "gigachat_image_generate"]) {
     assert.ok(mastra.includes(name), "Missing native GigaChat capability: " + name);
   }
