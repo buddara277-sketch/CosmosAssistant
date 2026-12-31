@@ -45,7 +45,8 @@ test("Bridge log diagnostics are bounded, read-only, and redact secrets", () => 
   assert.match(bridge, /\[REDACTED\]/);
   assert.match(mastra, /get_bridge_log с lines=80 и stream="both"/);
 });
-\ntest("native GigaChat v2 capabilities are registered separately from Bridge tools", () => {
+
+test("native GigaChat v2 capabilities are registered separately from Bridge tools", () => {
   for (const name of ["gigachat_web_search", "gigachat_extract_url", "gigachat_code_interpreter", "gigachat_image_generate"]) {
     assert.ok(mastra.includes(name), "Missing native GigaChat capability: " + name);
   }
