@@ -71,6 +71,30 @@ test("unverified browser dispatch is preserved for Mastra without becoming succe
     "genuine failures must not pass through");
 });
 
+
+test("Edge window targeting uses stable HWND/PID and normalizes invisible title characters", async () => {
+  const server = await read("server.js");
+  const script = await read("browser-uia.ps1");
+  assert.match(server, /processId: \{ type: "integer" \}, windowHwnd: \{ type: "string" \}/);
+  assert.match(server, /get_browser_controls[\s\S]*?windowHwnd: \{ type: "string" \}/);
+  assert.match(script, /UIA_WINDOW_IDENTITY_NOT_FOUND/);
+  assert.match(script, /Normalize-WindowText/);
+  assert.match(script, /\\u200B/);
+  assert.match(script, /windowHwnd=\[string\]\$w\.Hwnd/);
+  assert.match(script, /processId=\$w\.Pid;windowHwnd=\[string\]\$w\.Hwnd/);
+});
+
+test("UIA timeout and action failures retain typed diagnostics", async () => {
+  const wrapper = await read("browser-uia.js");
+  const script = await read("browser-uia.ps1");
+  assert.match(wrapper, /UIA_TIMEOUT/);
+  assert.match(wrapper, /Math\.min\(30000/);
+  assert.match(wrapper, /timeoutMs/);
+  assert.match(script, /code=\$code;error=\$message;details=/);
+  assert.match(script, /UIA_WINDOW_NOT_FOUND/);
+  assert.match(script, /UIA_WINDOW_AMBIGUOUS/);
+});
+
 test("Mastra verifies Enter search with fresh before and after result-container snapshots", async () => {
   const mastra = await readMastra();
   assert.match(mastra, /compareBrowserSearchSnapshots/);

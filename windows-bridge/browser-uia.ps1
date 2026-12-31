@@ -52,15 +52,37 @@ public static class CosmosKeyboardInput {
     }catch{}
   }
   if($windows.Count -eq 0){if($desktopMode){throw 'Не найдено видимых окон рабочего стола Windows.'}else{throw 'Не найдено видимое окно Microsoft Edge. Открой Edge и повтори команду.'}}
+  function Normalize-WindowText([string]$value){return (($value -replace '[\u200B\u200C\u200D\uFEFF\u2060]','' -replace '\u00A0',' ' -replace '\s+',' ').Trim())}
   $wanted=[string]$p.args.windowTitle
+  $wantedPid=0;if($null -ne $p.args.processId){$wantedPid=[int]$p.args.processId}
+  $wantedHwnd=[string]$p.args.windowHwnd
   $window=$null
-  if($wanted){$matches=@($windows|Where-Object{$_.Title.IndexOf($wanted,[StringComparison]::OrdinalIgnoreCase)-ge 0});if($matches.Count -ne 1){throw "Окно Edge по фрагменту '$wanted' не найдено однозначно."};$window=$matches[0]}
-  else{$foreground=@($windows|Where-Object{$_.Pid -eq [int]$foregroundPid -and $_.Hwnd -eq $foregroundHwnd});if($foreground.Count -eq 1){$window=$foreground[0]}elseif($windows.Count -eq 1){$window=$windows[0]}else{throw 'Не удалось однозначно определить активное окно Edge. Укажи windowTitle или переключись на нужное окно.'}}
+  if($wantedHwnd -or $wantedPid -gt 0){
+    $matches=@($windows|Where-Object{
+      $pidMatch=($wantedPid -le 0 -or $_.Pid -eq $wantedPid)
+      $hwndMatch=(!$wantedHwnd -or ([string]$_.Hwnd.ToInt64()) -eq $wantedHwnd)
+      $pidMatch -and $hwndMatch
+    })
+    if($matches.Count -ne 1){throw "UIA_WINDOW_IDENTITY_NOT_FOUND: окно Edge не найдено однозначно по processId=$wantedPid, windowHwnd='$wantedHwnd'. Обнови get_browser_tabs и передай processId вместе с windowHwnd."}
+    $window=$matches[0]
+  }
+  elseif($wanted){
+    $normalizedWanted=Normalize-WindowText $wanted
+    $matches=@($windows|Where-Object{(Normalize-WindowText $_.Title).IndexOf($normalizedWanted,[StringComparison]::OrdinalIgnoreCase)-ge 0})
+    if($matches.Count -ne 1){throw "UIA_WINDOW_TITLE_NOT_FOUND: окно Edge по нормализованному фрагменту '$normalizedWanted' не найдено однозначно."}
+    $window=$matches[0]
+  }
+  elseif($null -ne $p.args.windowIndex){
+    $idx=[int]$p.args.windowIndex
+    if($idx -lt 0 -or $idx -ge $windows.Count){throw "UIA_WINDOW_INDEX_INVALID: windowIndex=$idx вне списка из $($windows.Count) окон."}
+    $window=$windows[$idx]
+  }
+  else{$foreground=@($windows|Where-Object{$_.Pid -eq [int]$foregroundPid -and $_.Hwnd -eq $foregroundHwnd});if($foreground.Count -eq 1){$window=$foreground[0]}elseif($windows.Count -eq 1){$window=$windows[0]}else{throw 'UIA_WINDOW_AMBIGUOUS: не удалось однозначно определить активное окно Edge. Передай processId и windowHwnd из get_browser_tabs.'}}
   $desc=$window.Element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
   $all=New-Object System.Collections.Generic.List[object]
   for($i=0;$i-lt$desc.Count;$i++){try{$all.Add($desc.Item($i))}catch{}}
   function Get-Value($el){try{$v=$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);return [string]$v.Current.Value}catch{if($desktopMode -and $el.Current.ControlType -in @([System.Windows.Automation.ControlType]::Edit,[System.Windows.Automation.ControlType]::Document)){try{$t=$el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);return [string]$t.DocumentRange.GetText(12000)}catch{}};return ''}}
-  function Get-Name($el){try{return ([string]$el.Current.Name -replace '\s+',' ').Trim()}catch{return ''}}
+  function Get-Name($el){try{return (Normalize-WindowText ([string]$el.Current.Name))}catch{return ''}}
   function Get-Type($el){try{return [string]$el.Current.ControlType.ProgrammaticName}catch{return ''}}
   function Get-RuntimeId($el){try{return (@($el.GetRuntimeId()) -join '.') }catch{return ''}}
   function Get-PatternNames($el){$names=New-Object System.Collections.Generic.List[string];$checks=@(@('Invoke',[System.Windows.Automation.InvokePattern]::Pattern),@('Value',[System.Windows.Automation.ValuePattern]::Pattern),@('SelectionItem',[System.Windows.Automation.SelectionItemPattern]::Pattern),@('ExpandCollapse',[System.Windows.Automation.ExpandCollapsePattern]::Pattern),@('Scroll',[System.Windows.Automation.ScrollPattern]::Pattern),@('Text',[System.Windows.Automation.TextPattern]::Pattern));foreach($item in $checks){try{$null=$el.GetCurrentPattern($item[1]);$names.Add([string]$item[0])}catch{}};return @($names.ToArray())}
@@ -104,8 +126,8 @@ public static class CosmosKeyboardInput {
         $items=$w.Element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
         $n=0;$activeUrl=''
         for($i=0;$i -lt $items.Count;$i++){try{$e=$items.Item($i);if($e.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and $e.Current.AutomationId -eq 'addressEditBox'){$activeUrl=Get-Value $e;break}}catch{}}
-        for($i=0;$i -lt $items.Count;$i++){try{$e=$items.Item($i);if($e.Current.ControlType -eq [System.Windows.Automation.ControlType]::TabItem){$sel=$false;try{$sp=$e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$sel=[bool]$sp.Current.IsSelected}catch{};$tabs.Add([pscustomobject]@{windowIndex=$windex;windowTitle=$w.Title;processId=$w.Pid;tabIndex=$n;title=(Get-Name $e);selected=$sel;enabled=[bool]$e.Current.IsEnabled});$n++}}catch{}}
-        $windowInfo.Add([pscustomobject]@{title=$w.Title;processId=$w.Pid;activeUrl=$activeUrl});$windex++
+        for($i=0;$i -lt $items.Count;$i++){try{$e=$items.Item($i);if($e.Current.ControlType -eq [System.Windows.Automation.ControlType]::TabItem){$sel=$false;try{$sp=$e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$sel=[bool]$sp.Current.IsSelected}catch{};$tabs.Add([pscustomobject]@{windowIndex=$windex;windowTitle=(Normalize-WindowText $w.Title);processId=$w.Pid;windowHwnd=[string]$w.Hwnd;tabIndex=$n;title=(Get-Name $e);selected=$sel;enabled=[bool]$e.Current.IsEnabled});$n++}}catch{}}
+        $fg=Get-ForegroundIdentity;$windowInfo.Add([pscustomobject]@{title=(Normalize-WindowText $w.Title);processId=$w.Pid;windowHwnd=[string]$w.Hwnd;windowIndex=$windex;foreground=($w.Hwnd -eq $fg.Hwnd -and $w.Pid -eq $fg.Pid);activeUrl=$activeUrl});$windex++
       }
       @{ok=$true;windows=@($windowInfo.ToArray());tabs=@($tabs.ToArray());message='Список вкладок Edge получен через Windows UI Automation; URL доступен для активной вкладки каждого окна.'}|ConvertTo-Json -Depth 6 -Compress
     }
@@ -299,5 +321,13 @@ public static class CosmosKeyboardInput {
     default {throw 'Неизвестное действие UI Automation.'}
   }
 } catch {
-  @{ok=$false;error=$_.Exception.Message}|ConvertTo-Json -Compress
+  $message=$_.Exception.Message
+  $code='UIA_ACTION_FAILED'
+  if($message -match 'UIA_WINDOW_IDENTITY_NOT_FOUND'){$code='UIA_WINDOW_IDENTITY_NOT_FOUND'}
+  elseif($message -match 'UIA_WINDOW_TITLE_NOT_FOUND|Окно Edge.*не найдено однозначно|Не найдено видимое окно Microsoft Edge'){$code='UIA_WINDOW_NOT_FOUND'}
+  elseif($message -match 'UIA_WINDOW_INDEX_INVALID'){$code='UIA_WINDOW_INDEX_INVALID'}
+  elseif($message -match 'UIA_WINDOW_AMBIGUOUS'){$code='UIA_WINDOW_AMBIGUOUS'}
+  elseif($message -match 'TARGET_WINDOW_NOT_FOREGROUND'){$code='TARGET_WINDOW_NOT_FOREGROUND'}
+  elseif($message -match 'UIA_ELEMENT_STALE'){$code='UIA_ELEMENT_STALE'}
+  @{ok=$false;code=$code;error=$message;details=@{action=[string]$p.action;windowTitle=[string]$p.args.windowTitle;processId=$p.args.processId;windowHwnd=[string]$p.args.windowHwnd}}|ConvertTo-Json -Depth 5 -Compress
 }

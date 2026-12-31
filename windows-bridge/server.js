@@ -23,6 +23,11 @@ function sourceFingerprint(filePath) {
 }
 
 const BRIDGE_RUNTIME_INFO = Object.freeze({
+  pid: process.pid,
+  parentPid: process.ppid,
+  node: process.version,
+  sessionName: process.env.SESSIONNAME || null,
+  startedAt: new Date().toISOString(),
   entrypoint: __filename,
   workingDirectory: process.cwd(),
   sourceFiles: {
@@ -357,9 +362,9 @@ const LOCAL_FUNCTIONS = [
   { name: "type_desktop_control", description: "Ввести Unicode-текст в элемент Edit или Document выбранного окна Windows по runtimeId из свежего get_desktop_controls. Проверяются foreground HWND/PID, фокус, доступность записи и точное значение после повторного чтения UI Automation. Парольные поля запрещены.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, field: { type: "string" }, runtimeId: { type: "string" }, text: { type: "string" } }, required: ["text"] } },
   { name: "press_desktop_key", description: "Отправить разрешённую клавишу в foreground-окно Windows через UI Automation input. Перед действием проверяется целевое окно; Enter для отправки формы требует подтверждения. После нажатия результат нужно проверить новым снимком.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, key: { type: "string" }, purpose: { type: "string", enum: ["search", "submit", "navigation"] } }, required: ["key"] } },
   { name: "scroll_desktop_control", description: "Прокрутить выбранное окно Windows через UI Automation ScrollPattern с безопасным PageUp/PageDown fallback. После действия получи новый снимок элементов.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, direction: { type: "string", enum: ["up", "down"] } }, required: ["direction"] } },
-  { name: "get_browser_tabs", description: "Получить список открытых вкладок Microsoft Edge через Windows UI Automation, без CDP и без переключения вкладок. Возвращает заголовки и индексы вкладок, а также адрес активной вкладки каждого окна.", parameters: { type: "object", properties: { windowTitle: { type: "string" } } } },
-  { name: "switch_browser_tab", description: "Переключиться на открытую вкладку Edge по её точному/частичному заголовку или индексу из get_browser_tabs. Использует UI Automation, не CDP.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, tabTitle: { type: "string" }, tabIndex: { type: "integer", minimum: 0 } } } },
-  { name: "get_browser_controls", description: "ТОЛЬКО для интерфейса страницы в окне Microsoft Edge. Не используй для Блокнота, Проводника или других приложений Windows. Для произвольных окон используй get_desktop_windows, затем get_desktop_controls. Найти доступные элементы текущей страницы Edge через UI Automation: кнопки, ссылки, поля, вкладки, флажки и списки.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, query: { type: "string" }, controlTypes: { type: "array", items: { type: "string" } }, includeOffscreen: { type: "boolean" }, includeDisabled: { type: "boolean" }, maxNodes: { type: "integer", minimum: 100, maximum: 10000 }, maxResults: { type: "integer", minimum: 1, maximum: 1000 } } } },
+  { name: "get_browser_tabs", description: "Получить список открытых вкладок Microsoft Edge через Windows UI Automation, без CDP и без переключения вкладок. Для каждого окна возвращает processId и windowHwnd: сохраняй эту пару и используй её для следующих switch_browser_tab/get_browser_controls. Заголовок окна — только резервный способ адресации.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, processId: { type: "integer" }, windowHwnd: { type: "string" } } } },
+  { name: "switch_browser_tab", description: "Переключиться на открытую вкладку Edge по tabIndex из get_browser_tabs. Всегда передавай processId и windowHwnd той же строки get_browser_tabs; это стабильнее заголовка окна, который меняется после переключения вкладки. tabTitle/windowTitle — только резервный вариант. Использует UI Automation, не CDP.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, processId: { type: "integer" }, windowHwnd: { type: "string" }, windowIndex: { type: "integer", minimum: 0 }, tabTitle: { type: "string" }, tabIndex: { type: "integer", minimum: 0 } } } },
+  { name: "get_browser_controls", description: "ТОЛЬКО для интерфейса страницы в окне Microsoft Edge. Не используй для Блокнота, Проводника или других приложений Windows. Для произвольных окон используй get_desktop_windows/get_desktop_controls. Для стабильной адресации передавай processId и windowHwnd из get_browser_tabs; не полагайся на windowTitle после переключения вкладки. UIA возвращает кнопки, ссылки, поля, вкладки, флажки и списки; стандартный таймаут снимка 30 секунд, исходная причина ошибки возвращается отдельным code.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, processId: { type: "integer" }, windowHwnd: { type: "string" }, windowIndex: { type: "integer", minimum: 0 }, timeoutMs: { type: "integer", minimum: 5000, maximum: 30000 }, query: { type: "string" }, controlTypes: { type: "array", items: { type: "string" } }, includeOffscreen: { type: "boolean" }, includeDisabled: { type: "boolean" }, maxNodes: { type: "integer", minimum: 100, maximum: 10000 }, maxResults: { type: "integer", minimum: 1, maximum: 1000 } } } },
   { name: "click_browser_control", description: "Найти элемент Edge и отправить UIA Invoke. Сам факт Invoke не считается подтверждением изменения страницы: после вызова обязательно получи новый снимок UI Automation и проверь фактический результат. Внешние действия по-прежнему требуют подтверждения.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, text: { type: "string" }, runtimeId: { type: "string" }, controlType: { type: "string" } } } },
   { name: "type_browser_control", description: "Найти поле ввода Edge, проверить foreground HWND/PID и фокус, отправить текст реальными Unicode SendInput событиями и сверить значение повторным чтением UIA. Это подтверждает ввод в поле, но не отправку формы или выполнение поиска.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, field: { type: "string" }, runtimeId: { type: "string" }, text: { type: "string" } }, required: ["text"] } },
   { name: "press_browser_key_uia", description: "Передать клавишу только если целевое окно Edge действительно foreground. Отправка клавиши сама по себе не подтверждает изменение страницы: после неё получи свежий снимок UIA и сравни состояние. Enter вне распознанного поискового поля требует подтверждения.", parameters: { type: "object", properties: { windowTitle: { type: "string" }, key: { type: "string" }, purpose: { type: "string", enum: ["search", "submit", "other"] } }, required: ["key"] } },
@@ -1702,7 +1707,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/vision/stop") return send(res, 200, visionRuntime.stopCapture());
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.17",
+      return send(res, 200, { ok: true, name: "Cosmos PC Bridge", version: "0.7.18",
         platform: process.platform, node: process.version, access: "limited-tools", roots: localRoots(), runtime: BRIDGE_RUNTIME_INFO,
         model: { provider: modelConfig.provider, configured: Boolean(modelConfig.apiKey), model: modelConfig.model } });
     }
@@ -1814,7 +1819,7 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: "Маршрут не найден." });
   } catch (error) {
-    return send(res, 400, { error: error.message || "Ошибка операции.", code: error.code || "REQUEST_ERROR", ...(url.pathname === "/api/vision/frame" && error.details ? { details: error.details } : {}) });
+    return send(res, 400, { error: error.message || "Ошибка операции.", code: error.code || "REQUEST_ERROR", ...(error.details !== undefined ? { details: error.details } : {}) });
   }
 });
 

@@ -119,14 +119,23 @@ test("coordinate desktop clicks prefer UI Automation before SendInput",()=>{
   assert.match(mastra,/action="move"[\s\S]*Никогда не подменяй move на click/);
 });
 test("Bridge package, reported version and launcher version guard agree",()=>{
-  assert.equal(bridgePkg.version,"0.7.17");
-  assert.match(bridge,/version: "0\.7\.17"/);
+  assert.equal(bridgePkg.version,"0.7.18");
+  assert.match(bridge,/version: "0\.7\.18"/);
   assert.match(launcher,/health\.bridge\.version -notin @\('0\.7\.15','0\.7\.16','0\.7\.17'\)/);
   assert.match(launcher,/ожидалась 0\.7\.17/);
-  assert.equal(mastraPkg.version,"0.1.6");
-  assert.match(mastra,/APP_VERSION="0\.1\.6"/);
-  assert.match(launcher,/health\.mastra\.version -ne '0\.1\.6'/);
+  assert.equal(mastraPkg.version,"0.1.7");
+  assert.match(mastra,/APP_VERSION="0\.1\.7"/);
+  assert.match(launcher,/health\.mastra\.version -ne '0.1.7'/);
 });
+
+test("launcher restarts only authenticated stale Bridge and Mastra versions",()=>{
+  assert.match(launcher,/function Stop-TrackedStaleBridge/);
+  assert.match(launcher,/\/api\/status/);
+  assert.match(launcher,/0\.7\.18/);
+  assert.match(launcher,/0\.1\.7/);
+  assert.match(launcher,/Stop-TrackedStaleBridge \$token/);
+});
+
 test("Mastra approval is attached only to Bridge confirmation tool and shows stored operation details",()=>{
   assert.match(mastra,/tools\.confirm_bridge_action=createTool\(/);
   assert.match(mastra,/requireApproval:true/);
@@ -150,8 +159,8 @@ test("Mastra journal serialization tolerates cyclic details and Error objects",(
   assert.match(mastra,/const safe=safeLogValue\(data\)/);
 });
 test("Mastra API version and package version stay aligned",()=>{
-  assert.equal(mastraPkg.version,"0.1.6");
-  assert.match(mastra,/APP_VERSION="0\.1\.6"/);
+  assert.equal(mastraPkg.version,"0.1.7");
+  assert.match(mastra,/APP_VERSION="0\.1\.7"/);
 });
 
 test("chat UI restores file and photo attachments with bounded size and retry-safe state",()=>{
@@ -180,7 +189,7 @@ test("Mastra attachment backend accepts bounded JSON payloads and uploads binary
   assert.match(mastra,/async function requestGigaChatAttachments/);
 });
 test("Mastra reserves the active task before reading history or uploading attachments",()=>{
-  const reservation=mastra.indexOf("const task={id:randomUUID(),calls:0,duplicateCalls:0,seen:new Set(),browserEpoch:0,images:[],toolFailures:[],failureStreak:null,abortRequested:null,userPrompt:fullPrompt,requiresExecution:requiresToolExecution(fullPrompt)};");
+  const reservation=mastra.indexOf("const task={id:randomUUID(),calls:0,duplicateCalls:0,seen:new Set(),browserEpoch:0,images:[],toolFailures:[],toolFailureCounts:{},failureStreak:null,abortRequested:null,userPrompt:fullPrompt,requiresExecution:requiresToolExecution(fullPrompt)};");
   const activation=mastra.indexOf("activeTask=task;",reservation);
   const history=mastra.indexOf("messages=await readHistory(id);",activation);
   const upload=mastra.indexOf("uploaded.push(await uploadAttachment(item))",history);

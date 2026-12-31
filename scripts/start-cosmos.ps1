@@ -17,11 +17,33 @@ function Get-InstalledGpt2Giga([string]$Python){
   } catch { return '' }
 }
 function Wait-Port([int]$Port,[string]$Name){for($i=0;$i -lt 25;$i++){if(Test-Port $Port){Write-Host "  $($Name): порт $Port отвечает" -ForegroundColor Green;return $true};Start-Sleep -Seconds 1};Write-Host "  $($Name): порт $Port не открылся" -ForegroundColor Red;return $false}
+function Stop-TrackedStaleBridge([string]$Token){
+  if(-not(Test-Port 47821)){return}
+  $health=$null
+  try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:47821/api/status' -Headers @{Authorization="Bearer $Token"} -TimeoutSec 4}catch{}
+  if($health -and $health.version -eq '0.7.18'){return}
+  $listener=Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 47821 -State Listen -ErrorAction SilentlyContinue|Select-Object -First 1
+  $pidOnPort=if($listener){[int]$listener.OwningProcess}else{0}
+  if($pidOnPort -le 0){return}
+  $proc=Get-CimInstance Win32_Process -Filter "ProcessId = $pidOnPort" -ErrorAction SilentlyContinue
+  $knownHealth=$health -and $health.ok -eq $true -and $health.name -eq 'Cosmos PC Bridge' -and $health.version -in @('0.7.15','0.7.16','0.7.17')
+  $commandMatches=$proc -and $proc.CommandLine -match '(?i)(^|[\s\\/])server\.js([\s"'']|$)'
+  $isBridgeProcess=$proc -and $proc.Name -eq 'node.exe' -and ($commandMatches -or $knownHealth)
+  if($knownHealth -and $isBridgeProcess){
+    Write-Host "Обнаружен устаревший Cosmos PC Bridge версии $($health.version) (PID $pidOnPort). Версия подтверждена авторизованным /api/status и локальным процессом Node.js; останавливаю её перед запуском 0.7.18." -ForegroundColor Yellow
+    try{Stop-Process -Id $pidOnPort -Force -ErrorAction Stop}catch{Fail "Не удалось остановить подтверждённый Bridge PID $pidOnPort. Процесс не изменён. Причина: $($_.Exception.Message)"}
+    for($i=0;$i -lt 20 -and (Test-Port 47821);$i++){Start-Sleep -Milliseconds 250}
+    if(Test-Port 47821){Fail "Старый Bridge PID $pidOnPort не освободил порт 47821."}
+    return
+  }
+  $reported=if($health){$health.version}else{'нет авторизованного ответа'}
+  Fail "Порт 47821 занят неизвестным процессом (PID $pidOnPort, Bridge: $reported). Процесс не остановлен: проверка Cosmos Bridge не пройдена."
+}
 function Stop-TrackedStaleMastra([string]$Token,[string]$ProcessList){
   if(-not(Test-Port 8091)){return}
   $health=$null
   try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/health' -Headers @{Authorization="Bearer $Token"} -TimeoutSec 4}catch{}
-  if($health -and $health.mastra.version -eq '0.1.6'){return}
+  if($health -and $health.mastra.version -eq '0.1.7'){return}
 
   $listener=Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8091 -State Listen -ErrorAction SilentlyContinue|Select-Object -First 1
   $pidOnPort=if($listener){[int]$listener.OwningProcess}else{0}
@@ -35,8 +57,8 @@ function Stop-TrackedStaleMastra([string]$Token,[string]$ProcessList){
   $commandMatches=$proc -and $proc.CommandLine -match '(?i)(^|[\s\\/])scripts[\\/]mastra-http\.mjs([\s"'']|$)'
   $isMastraProcess=$proc -and $proc.Name -eq 'node.exe' -and ($commandMatches -or $knownHealth)
 
-  if($isMastraProcess -and $knownHealth -and $health.mastra.version -eq '0.1.4'){
-    Write-Host "Обнаружен устаревший Cosmos Mastra API версии 0.1.4 (PID $pidOnPort). Процесс подтверждён командной строкой, локальным портом и авторизованным /health; останавливаю его перед запуском версии 0.1.6." -ForegroundColor Yellow
+  if($isMastraProcess -and $knownHealth -and $health.mastra.version -in @('0.1.4','0.1.6')){
+    Write-Host "Обнаружен устаревший Cosmos Mastra API версии $($health.mastra.version) (PID $pidOnPort). Процесс подтверждён командной строкой, локальным портом и авторизованным /health; останавливаю его перед запуском версии 0.1.7." -ForegroundColor Yellow
     try {
       Stop-Process -Id $pidOnPort -Force -ErrorAction Stop
     } catch {
@@ -67,7 +89,7 @@ function Stop-TrackedStaleMastra([string]$Token,[string]$ProcessList){
 
   if(-not $knownHealth){$reported=if($health){$health.mastra.version}else{'нет авторизованного ответа'};Fail "Порт 8091 занят неизвестным процессом (PID $pidOnPort, Mastra: $reported). Процесс не остановлен: проверка Cosmos API не пройдена."}
   if(-not $isMastraProcess){Fail "Порт 8091 занят PID $pidOnPort, но его командная строка не соответствует scripts/mastra-http.mjs. Процесс не остановлен."}
-  Fail "На порту 8091 уже работает Mastra версии '$($health.mastra.version)' (PID $pidOnPort), но ожидается 0.1.6. Автоматическая остановка этой версии не предусмотрена."
+  Fail "На порту 8091 уже работает Mastra версии '$($health.mastra.version)' (PID $pidOnPort), но ожидается 0.1.7. Автоматическая остановка этой версии не предусмотрена."
 }
 function Start-LocalProcess([string]$Name,[string]$File,[string[]]$Arguments,[string]$WorkingDirectory){$out=Join-Path $LogDir "$Name.out.log";$err=Join-Path $LogDir "$Name.err.log";if($Arguments -and $Arguments.Count -gt 0){$p=Start-Process -FilePath $File -ArgumentList $Arguments -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru}else{$p=Start-Process -FilePath $File -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru};$script:Started += [pscustomobject]@{name=$Name;pid=$p.Id;startedAt=(Get-Date).ToString('o')};$script:Started|ConvertTo-Json|Set-Content -LiteralPath $ProcessFile -Encoding UTF8;Write-Host "  Запущен $Name (PID $($p.Id))"}
 Write-Host '';Write-Host 'COSMOS ASSISTANT — запуск полного стека' -ForegroundColor Cyan
@@ -130,15 +152,17 @@ if(-not(Test-Port 8090)){Start-LocalProcess 'proxy' $pythonExe @() $ProxyDir}
 if(-not(Wait-Port 8090 'GigaChat Proxy')){Fail 'Proxy не запустился. Проверь credentials и launcher-logs\proxy.err.log.'}
 $tokenPath=Join-Path $env:USERPROFILE '.cosmos-pc-bridge\access-token';for($i=0;$i -lt 10 -and -not(Test-Path $tokenPath);$i++){Start-Sleep -Milliseconds 500}
 if(-not(Test-Path $tokenPath)){Fail "Не найден токен Bridge: $tokenPath"};$token=(Get-Content -Raw -LiteralPath $tokenPath).Trim();if(-not $token){Fail 'Файл токена Bridge пуст.'}
+Stop-TrackedStaleBridge $token
+if(-not(Test-Port 47821)){Start-LocalProcess 'bridge' (Get-Command node).Source @('--use-system-ca','server.js') $BridgeDir}
+if(-not(Wait-Port 47821 'Windows Bridge')){Fail 'Bridge не перезапустился. См. launcher-logs\bridge.err.log.'}
 Stop-TrackedStaleMastra $token $ProcessFile
 if(-not(Test-Port 8091)){Start-LocalProcess 'mastra' (Get-Command node).Source @('--env-file=.env','scripts/mastra-http.mjs') $MastraDir}
 if(-not(Wait-Port 8091 'Mastra API')){Fail 'Mastra не запустился. См. launcher-logs\mastra.err.log.'}
 $headers=@{Authorization="Bearer $token"};$health=$null
 for($i=0;$i -lt 15;$i++){try{$health=Invoke-RestMethod -Uri 'http://127.0.0.1:8091/health' -Headers $headers -TimeoutSec 4;break}catch{Start-Sleep -Seconds 1}}
 if(-not $health){Fail 'Mastra API не прошёл авторизованную проверку /health.'}
-# The former strict check was: health.bridge.version -ne '0.7.16'; accept the installed 0.7.15 too.
-if($health.bridge.version -notin @('0.7.15','0.7.16','0.7.17')){Fail "На порту 47821 обнаружен неподдерживаемый Bridge версии '$($health.bridge.version)'. ожидалась 0.7.17 или совместимая 0.7.16/0.7.15; процесс не остановлен."}
-if($health.mastra.version -ne '0.1.6'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.6. Останови старый процесс и запусти этот комплект заново."}
+if($health.bridge.version -ne '0.7.18'){Fail "На порту 47821 обнаружен Bridge версии '$($health.bridge.version)', ожидалась 0.7.18. Запуск остановлен: активный процесс не соответствует исходникам этого комплекта."}
+if($health.mastra.version -ne '0.1.7'){Fail "На порту 8091 обнаружен Mastra версии '$($health.mastra.version)', ожидалась 0.1.7. Останови старый процесс и запусти этот комплект заново."}
 $bo=[bool]$health.bridge.online;$po=[bool]$health.proxy.online
 Write-Host '';Write-Host 'Проверка соединений:' -ForegroundColor Cyan
 Write-Host "  Bridge: $(if($bo){'ONLINE'}else{'OFFLINE'})";Write-Host "  Proxy:  $(if($po){'ONLINE'}else{'OFFLINE'})";Write-Host "  Mastra: $(if($health.mastra.online){'ONLINE'}else{'OFFLINE'})"

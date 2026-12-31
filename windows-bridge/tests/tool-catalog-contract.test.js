@@ -168,11 +168,21 @@ test("Mastra treats explicit awaiting-confirmation statuses as pending, not tool
   assert.match(mastra, /Статус awaiting_confirmation \/ confirmationRequired \/ AWAITING_CONFIRMATION означает/);
 });
 
-test("Mastra aborts after two consecutive identical tool failures", () => {
+test("Mastra aborts after two failures of the same tool regardless of changed arguments or error codes", () => {
   assert.match(mastra, /function noteToolFailure\(task,tool,code,message\)/);
-  assert.match(mastra, /task\.failureStreak\.count>=2/);
+  assert.match(mastra, /task\.toolFailureCounts\[key\]=count/);
+  assert.match(mastra, /return count>=2/);
+  assert.match(mastra, /function clearToolFailureStreak\(task,tool\)/);
   assert.match(mastra, /code:"AGENT_TOOL_ABORT"/);
-  assert.match(mastra, /Задача остановлена автоматически после двух одинаковых отказов инструмента/);
+  assert.match(mastra, /двух отказов одного инструмента \(аргументы и коды ошибок могли отличаться/);
+});
+
+
+test("browser window identity and runtime fingerprints are passed through Mastra diagnostics", () => {
+  assert.match(mastra, /windowHwnd и processId выбранного окна/);
+  assert.match(mastra, /bridgeRuntime:runtimeStatus\.runtime/);
+  assert.match(mastra, /mastraRuntime:\{pid:process\.pid,entrypoint:import\.meta\.url/);
+  assert.match(mastra, /runtime:status\.runtime\|\|null/);
 });
 
 test("desktop screenshot failures cannot trigger image generation as a substitute", () => {
