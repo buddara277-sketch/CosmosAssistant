@@ -9,9 +9,10 @@
   },
   "scripts": {
     "start": "node --env-file=.env scripts/mastra-http.mjs",
-    "check": "node --check scripts/mastra-http.mjs && node --check scripts/bridge-agent.mjs",
+    "check": "node --check scripts/mastra-http.mjs && node --check scripts/bridge-agent.mjs && node --check scripts/vision-feed.mjs",
     "cli": "node --env-file=.env scripts/bridge-agent.mjs",
-    "smoke-test": "node tests/model-router-smoke.mjs"
+    "smoke-test": "node tests/model-router-smoke.mjs",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@mastra/core": "1.89.0",

@@ -41,3 +41,8 @@ HTTP API слушает `127.0.0.1:8091`; интерфейс Bridge — `http://
 - Runtime DB Mastra: `mastra-runtime.db`.
 
 История и журналы не включаются в Git. API-ключ Proxy не передаётся в браузер; секреты и авторизационные значения редактируются в событиях.
+
+
+## Continuous desktop vision feed
+
+Mastra maintains an authenticated Server-Sent Events (SSE) subscription to the Windows Bridge `/api/vision/stream` endpoint. The feed keeps the newest changed JPEG frame in memory and reconnects after stream interruption. `wait_for_desktop_change` waits for a frame sequence newer than the caller's last sequence; `inspect_desktop_screen` analyzes the latest fresh frame through GigaChat Vision. This is continuous local observation with on-demand model analysis, not full-duplex video injection into a running model response. The feed is read-only; mouse and keyboard actions remain separate Bridge tools and must be verified with a fresh frame.
