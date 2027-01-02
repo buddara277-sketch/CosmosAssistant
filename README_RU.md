@@ -1,5 +1,7 @@
 # CosmosAssistant — Windows-ассистент
 
+> **Миграция на нативный Windows runtime AISH в работе.** Целевая схема: существующий Cosmos UI + GigaChat Proxy + Windows-адаптированное headless-ядро AISH. WSL2 не требуется. Текущие `START-COSMOS*.cmd` пока запускают прежний Bridge/Mastra-стек и остаются резервным вариантом; они ещё не запускают AISH. Совместимость и план переноса: [аудит](docs/AISH_WINDOWS_COMPATIBILITY_AUDIT.md) · [план](docs/AISH_WINDOWS_PORT_PLAN.md).
+
 **Назначение:** настольный AI-ассистент для Windows с облачной моделью GigaChat, управлением браузером Edge, локальными инструментами ПК и обработкой документов.
 
 > Android-приложение с локальными моделями на телефоне — отдельный проект и не входит в этот репозиторий.
