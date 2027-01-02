@@ -1,0 +1,18 @@
+{
+  "name": "cosmos-openclaw-integration",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenClaw Gateway adapter for the CosmosAssistant Windows UI",
+  "engines": {
+    "node": ">=24.16.0"
+  },
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "check": "node --check src/gateway.mjs && node --check src/cli.mjs && node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@openclaw/gateway-client": "2026.12.27",
+    "@openclaw/gateway-protocol": "2026.12.27"
+  }
+}
