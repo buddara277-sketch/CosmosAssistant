@@ -1,0 +1,29 @@
+name: OpenClaw adapter checks
+
+on:
+  push:
+    branches: [main, 'integration/**', 'work/**', 'дип27']
+    paths:
+      - 'cosmos-openclaw-integration/**'
+      - '.github/workflows/openclaw-adapter-check.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'cosmos-openclaw-integration/**'
+      - '.github/workflows/openclaw-adapter-check.yml'
+
+jobs:
+  adapter-check:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Install pinned Gateway client packages
+        working-directory: cosmos-openclaw-integration
+        run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+      - name: Check adapter syntax and identity persistence
+        working-directory: cosmos-openclaw-integration
+        run: npm run check
