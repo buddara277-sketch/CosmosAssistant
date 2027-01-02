@@ -43,7 +43,7 @@ jobs:
           node --check cosmos-mastra-bridge-integration/scripts/mastra-http.mjs
           node --check cosmos-mastra-bridge-integration/scripts/bridge-agent.mjs
           node --check cosmos-aish-windows/tests/gigachat-toolcall-roundtrip.mjs
-          node -e "JSON.parse(require('fs').readFileSync('windows-bridge/package.json','utf8')); JSON.parse(require('fs').readFileSync('cosmos-mastra-bridge-integration/package.json','utf8'))"
+          node -e "JSON.parse(require('fs').readFileSync('windows-bridge/package.json','utf8')); JSON.parse(require('fs').readFileSync('cosmos-mastra-bridge-integration/package.json','utf8')); JSON.parse(require('fs').readFileSync('cosmos-aish-windows/AISH_SOURCE.json','utf8'))"
       - name: Run Bridge regression tests
         run: npm test --prefix windows-bridge
       - name: Exercise Bridge confirmation security boundary
