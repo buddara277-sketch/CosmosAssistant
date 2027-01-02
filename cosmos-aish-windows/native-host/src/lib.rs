@@ -16,6 +16,23 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::time::timeout;
 
+#[cfg(windows)]
+use std::mem::{size_of, zeroed};
+#[cfg(windows)]
+use std::ptr::null;
+#[cfg(windows)]
+use windows_sys::Win32::Foundation::CloseHandle;
+#[cfg(windows)]
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
+    JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
+#[cfg(windows)]
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+};
+
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 const MAX_TIMEOUT_SECS: u64 = 300;
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 64 * 1024;
@@ -129,6 +146,21 @@ pub async fn execute_powershell(
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
             .spawn()?;
 
+        // Attach the child to a Job Object so closing this handle also terminates
+        // descendants that would otherwise outlive a cancelled/timed-out command.
+        // Assignment happens immediately after spawn; this is process-tree
+        // supervision, not a security sandbox or a pre-execution containment boundary.
+        let job = match assign_process_to_kill_job(child.id().ok_or_else(|| ExecutionError::JobAssignment(
+            "PowerShell did not expose a process id".to_string()
+        ))?) {
+            Ok(job) => job,
+            Err(error) => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err(error);
+            }
+        };
+
         // Drain both pipes concurrently while retaining only the configured
         // byte budget. This avoids both pipe deadlocks and unbounded output
         // accumulation from verbose or hostile commands.
@@ -151,6 +183,9 @@ pub async fn execute_powershell(
             }
         };
 
+        // Closing the job kills any surviving descendants and releases inherited
+        // pipe handles before we wait for the reader tasks.
+        drop(job);
         let stdout = collect_reader(stdout_task).await;
         let stderr = collect_reader(stderr_task).await;
         Ok(PowerShellResult {
@@ -161,6 +196,64 @@ pub async fn execute_powershell(
             stdout_truncated: stdout.1,
             stderr_truncated: stderr.1,
         })
+    }
+}
+
+#[cfg(windows)]
+struct WindowsKillJob(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for WindowsKillJob {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.0.is_null() {
+                // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: dropping the final job
+                // handle terminates every process still assigned to this job.
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn assign_process_to_kill_job(pid: u32) -> Result<WindowsKillJob, ExecutionError> {
+    use windows_sys::Win32::System::JobObjects::JOBOBJECT_EXTENDED_LIMIT_INFORMATION;
+    use windows_sys::Win32::System::Threading::OpenProcess;
+
+    unsafe {
+        let job = CreateJobObjectW(null(), null());
+        if job.is_null() {
+            return Err(ExecutionError::JobAssignment(std::io::Error::last_os_error().to_string()));
+        }
+
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let configured = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &limits as *const _ as *const core::ffi::c_void,
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if configured == 0 {
+            let error = std::io::Error::last_os_error().to_string();
+            let _ = CloseHandle(job);
+            return Err(ExecutionError::JobAssignment(error));
+        }
+
+        let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+        if process.is_null() {
+            let error = std::io::Error::last_os_error().to_string();
+            let _ = CloseHandle(job);
+            return Err(ExecutionError::JobAssignment(error));
+        }
+        let assigned = AssignProcessToJobObject(job, process);
+        let _ = CloseHandle(process);
+        if assigned == 0 {
+            let error = std::io::Error::last_os_error().to_string();
+            let _ = CloseHandle(job);
+            return Err(ExecutionError::JobAssignment(error));
+        }
+        Ok(WindowsKillJob(job))
     }
 }
 
