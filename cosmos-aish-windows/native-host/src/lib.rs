@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -81,8 +82,6 @@ pub enum ExecutionError {
     InvalidOutputLimit,
     #[error("failed to start PowerShell: {0}")]
     Spawn(#[from] std::io::Error),
-    #[error("execution timed out")]
-    Timeout,
 }
 
 /// Run PowerShell after a separate explicit approval decision.
@@ -129,14 +128,70 @@ pub async fn execute_powershell(
             .kill_on_drop(true)
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
             .spawn()?;
-        let output = timeout(Duration::from_secs(request.timeout_seconds), child.wait_with_output())
-            .await.map_err(|_| ExecutionError::Timeout)??;
-        let (stdout, stdout_truncated) = bounded_text(&output.stdout, request.max_output_bytes);
-        let (stderr, stderr_truncated) = bounded_text(&output.stderr, request.max_output_bytes);
+
+        // Drain both pipes concurrently while retaining only the configured
+        // byte budget. This avoids both pipe deadlocks and unbounded output
+        // accumulation from verbose or hostile commands.
+        let stdout_pipe = child.stdout.take().expect("stdout was piped");
+        let stderr_pipe = child.stderr.take().expect("stderr was piped");
+        let stdout_task = tokio::spawn(read_bounded(stdout_pipe, request.max_output_bytes));
+        let stderr_task = tokio::spawn(read_bounded(stderr_pipe, request.max_output_bytes));
+
+        let (status, timed_out) = match timeout(
+            Duration::from_secs(request.timeout_seconds),
+            child.wait(),
+        ).await {
+            Ok(wait_result) => (Some(wait_result?), false),
+            Err(_) => {
+                // kill_on_drop is a final safeguard; explicitly kill and reap
+                // the direct child before collecting its output.
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                (None, true)
+            }
+        };
+
+        let stdout = collect_reader(stdout_task).await;
+        let stderr = collect_reader(stderr_task).await;
         Ok(PowerShellResult {
-            exit_code: output.status.code(), stdout, stderr, timed_out: false,
-            stdout_truncated, stderr_truncated,
+            exit_code: status.and_then(|value| value.code()),
+            stdout: stdout.0,
+            stderr: stderr.0,
+            timed_out,
+            stdout_truncated: stdout.1,
+            stderr_truncated: stderr.1,
         })
+    }
+}
+
+async fn read_bounded<R>(mut reader: R, limit: usize) -> (String, bool)
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let mut kept = Vec::with_capacity(limit.min(64 * 1024));
+    let mut buffer = [0u8; 8192];
+    let mut truncated = false;
+    loop {
+        match reader.read(&mut buffer).await {
+            Ok(0) => break,
+            Ok(count) => {
+                let remaining = limit.saturating_sub(kept.len());
+                let take = remaining.min(count);
+                kept.extend_from_slice(&buffer[..take]);
+                if take < count { truncated = true; }
+            }
+            Err(_) => break,
+        }
+    }
+    (String::from_utf8_lossy(&kept).into_owned(), truncated)
+}
+
+async fn collect_reader(
+    task: tokio::task::JoinHandle<(String, bool)>,
+) -> (String, bool) {
+    match timeout(Duration::from_secs(2), task).await {
+        Ok(Ok(value)) => value,
+        _ => (String::new(), true),
     }
 }
 
