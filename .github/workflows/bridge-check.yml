@@ -2,7 +2,7 @@ name: Windows Bridge checks
 
 on:
   push:
-    branches: [main, 'integration/**', 'work/**']
+    branches: [main, 'integration/**', 'work/**', 'дип27']
     paths:
       - 'windows-bridge/**'
       - 'cosmos-mastra-bridge-integration/**'
@@ -10,6 +10,7 @@ on:
       - 'docs/**'
       - 'scripts/**'
       - 'START-COSMOS.cmd'
+      - 'START-COSMOS-DEEPIN27.cmd'
       - 'STOP-COSMOS.cmd'
       - '.github/workflows/bridge-check.yml'
   pull_request:
