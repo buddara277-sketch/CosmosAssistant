@@ -1,6 +1,6 @@
 # CosmosAssistant — Windows-ассистент
 
-> **Миграция на нативный Windows runtime AISH в работе.** Целевая схема: существующий Cosmos UI + GigaChat Proxy + Windows-адаптированное headless-ядро AISH. WSL2 не требуется. Текущие `START-COSMOS*.cmd` пока запускают прежний Bridge/Mastra-стек и остаются резервным вариантом; они ещё не запускают AISH. Совместимость и план переноса: [аудит](docs/AISH_WINDOWS_COMPATIBILITY_AUDIT.md) · [план](docs/AISH_WINDOWS_PORT_PLAN.md).
+> **Переход на готовое агентное ядро в работе.** Выбран первый пилот — OpenClaw Gateway: существующий Cosmos UI + OpenClaw Gateway + GigaChat Proxy + Windows Bridge. Целевой запуск — нативный Windows без обязательного WSL2. Ветка содержит отдельный адаптер Gateway Client, но он пока не подключён к чату и не заменяет текущий Bridge/Mastra запуск. До прохождения GigaChat v2 и Windows acceptance-тестов старый стек остаётся резервом. Сравнение кандидатов: [аудит готовых ассистентов](docs/READY_ASSISTANTS_AUDIT.md) · [адаптер OpenClaw](cosmos-openclaw-integration/README.md).
 
 **Назначение:** настольный AI-ассистент для Windows с облачной моделью GigaChat, управлением браузером Edge, локальными инструментами ПК и обработкой документов.
 
