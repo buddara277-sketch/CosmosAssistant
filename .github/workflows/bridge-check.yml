@@ -1,8 +1,9 @@
 name: Windows Bridge checks
+# Includes UIA-only Edge and Mastra runtime regression contracts.
 
 on:
   push:
-    branches: [main, 'integration/**', 'work/**']
+    branches: [main, 'integration/**', 'work/**', 'fix/**']
     paths:
       - 'windows-bridge/**'
       - 'cosmos-mastra-bridge-integration/**'
@@ -13,7 +14,7 @@ on:
       - 'STOP-COSMOS.cmd'
       - '.github/workflows/bridge-check.yml'
   pull_request:
-    branches: [main]
+    branches: [main, 'work/**']
     paths:
       - 'windows-bridge/**'
       - 'cosmos-mastra-bridge-integration/**'
