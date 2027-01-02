@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - work/cosmosassistant-changes
+      - дип27
     paths:
       - '**'
   workflow_dispatch:
