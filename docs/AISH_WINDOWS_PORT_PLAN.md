@@ -90,3 +90,19 @@ Qt/QML UI, Linux TUI, Mastra runtime и прежний Bridge не являют�
 ## Ограничение текущего этапа
 
 Этот документ фиксирует план порта, а не утверждает, что Windows runtime уже реализован. До успешного Windows build/test старый запускаемый стек должен оставаться нетронутым как резервный вариант.
+
+## Реализованный первый Windows host slice (2027-01-02)
+
+В `cosmos-aish-windows/native-host/` добавлен отдельный Rust crate `cosmos-aish-windows-host`:
+
+- Windows-native PowerShell launch через SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe;
+- явное allow-once approval value как обязательный параметр execution API;
+- canonical workspace/cwd containment check;
+- timeout 1–300 секунд;
+- bounded stdout/stderr (до 1 MiB на поток) с конкурентным draining;
+- отмена future/kill_on_drop и попытка завершить/reap прямой процесс по timeout;
+- Windows-specific build/test job в GitHub Actions.
+
+Это host primitive, а не завершённый AISH tool adapter: он пока не подключён к `aish-chat`, policy engine или UI approval event. Windows Job Objects и гарантированное завершение дерева дочерних процессов ещё не реализованы. Не публиковать этот primitive как открытый HTTP endpoint.
+
+CI должен выполнить `cargo test` и `cargo check --target x86_64-pc-windows-msvc` на `windows-latest`; до результата нельзя заявлять, что crate проверен компилятором Windows.
