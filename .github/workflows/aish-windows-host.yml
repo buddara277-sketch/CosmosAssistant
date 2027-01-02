@@ -1,0 +1,31 @@
+name: AISH Windows native host
+
+on:
+  push:
+    branches:
+      - "дип27"
+    paths:
+      - "cosmos-aish-windows/native-host/**"
+      - ".github/workflows/aish-windows-host.yml"
+  pull_request:
+    paths:
+      - "cosmos-aish-windows/native-host/**"
+      - ".github/workflows/aish-windows-host.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
+      - name: Check formatting
+        run: cargo fmt --manifest-path cosmos-aish-windows/native-host/Cargo.toml -- --check
+      - name: Run native host tests
+        run: cargo test --manifest-path cosmos-aish-windows/native-host/Cargo.toml --target x86_64-pc-windows-msvc --verbose

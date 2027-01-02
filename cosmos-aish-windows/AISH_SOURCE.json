@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "source_repository": "https://github.com/LFRon/aish-enhanced",
+  "source_commit": "e91ef12de8d4aac06923a7d9a17390fc12bdae0",
+  "provenance_repository": "https://github.com/Fedora-Remix-DDE/UOS-AI-Libre",
+  "provenance_path": "vendor/aish/VENDORED_FROM",
+  "provenance_commit_file": "vendor/aish/VENDORED_COMMIT",
+  "workspace_version": "1.1.0",
+  "rust_version_minimum": "1.89",
+  "edition": "2021",
+  "headless_api_crate": "crates/aish-chat",
+  "license": "Apache-2.0",
+  "status": "source-pinned-not-yet-vendored-or-windows-buildable",
+  "notes": [
+    "UOS-AI-Libre adds aish-chat and related bridge integration around the pinned AISH source; compare its vendor tree before treating the upstream fork as byte-identical.",
+    "The selected source graph currently has Unix-only dependencies and requires a native Windows port.",
+    "Do not replace the pinned source with AI-Shell-Team/aish main without a fresh API and source comparison."
+  ]
+}
