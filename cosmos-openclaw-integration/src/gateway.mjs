@@ -7,7 +7,9 @@ import { GatewayClient } from "@openclaw/gateway-client";
 import { PROTOCOL_VERSION } from "@openclaw/gateway-protocol/version";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_STATE_DIR = process.env.LOCALAPPDATA\n  ? path.join(process.env.LOCALAPPDATA, "CosmosAssistant", "openclaw-state")\n  : path.join(os.homedir(), ".cosmosassistant", "openclaw-state");
+const DEFAULT_STATE_DIR = process.env.LOCALAPPDATA
+  ? path.join(process.env.LOCALAPPDATA, "CosmosAssistant", "openclaw-state")
+  : path.join(os.homedir(), ".cosmosassistant", "openclaw-state");
 
 function ensurePrivateDir(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
