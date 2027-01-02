@@ -100,9 +100,9 @@ Qt/QML UI, Linux TUI, Mastra runtime и прежний Bridge не являют�
 - canonical workspace/cwd containment check;
 - timeout 1–300 секунд;
 - bounded stdout/stderr (до 1 MiB на поток) с конкурентным draining;
-- отмена future/kill_on_drop и попытка завершить/reap прямой процесс по timeout;
+- отмена future/kill_on_drop, явное завершение/reap прямого процесса по timeout и Windows Job Object для завершения оставшихся дочерних процессов;
 - Windows-specific build/test job в GitHub Actions.
 
-Это host primitive, а не завершённый AISH tool adapter: он пока не подключён к `aish-chat`, policy engine или UI approval event. Windows Job Objects и гарантированное завершение дерева дочерних процессов ещё не реализованы. Не публиковать этот primitive как открытый HTTP endpoint.
+Это host primitive, а не завершённый AISH tool adapter: он пока не подключён к `aish-chat`, policy engine или UI approval event. Job Object закрывает оставшиеся процессы дерева после завершения/отмены команды. Назначение процесса в Job Object происходит сразу после создания, поэтому это надзор за временем жизни процессов, а не pre-execution sandbox. Не публиковать этот primitive как открытый HTTP endpoint.
 
 CI должен выполнить `cargo test` и `cargo check --target x86_64-pc-windows-msvc` на `windows-latest`; до результата нельзя заявлять, что crate проверен компилятором Windows.

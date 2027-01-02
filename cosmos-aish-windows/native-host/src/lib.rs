@@ -24,14 +24,12 @@ use std::ptr::null;
 use windows_sys::Win32::Foundation::CloseHandle;
 #[cfg(windows)]
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
-    JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 #[cfg(windows)]
-use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
-};
+use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
 
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 const MAX_TIMEOUT_SECS: u64 = 300;
@@ -50,16 +48,25 @@ pub struct PowerShellRequest {
     pub max_output_bytes: usize,
 }
 
-fn default_timeout() -> u64 { DEFAULT_TIMEOUT_SECS }
-fn default_output_limit() -> usize { DEFAULT_MAX_OUTPUT_BYTES }
+fn default_timeout() -> u64 {
+    DEFAULT_TIMEOUT_SECS
+}
+fn default_output_limit() -> usize {
+    DEFAULT_MAX_OUTPUT_BYTES
+}
 
 /// Constructed only after the host has received an explicit allow-once
 /// decision from its approval UI. It is intentionally not deserializable.
 #[derive(Debug)]
-pub struct ApprovedCommand { _private: () }
+pub struct ApprovedCommand {
+    _private: (),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ApprovalDecision { AllowOnce, Deny }
+pub enum ApprovalDecision {
+    AllowOnce,
+    Deny,
+}
 
 #[derive(Debug, Default)]
 pub struct ApprovalAuthority;
@@ -99,6 +106,8 @@ pub enum ExecutionError {
     InvalidOutputLimit,
     #[error("failed to start PowerShell: {0}")]
     Spawn(#[from] std::io::Error),
+    #[error("failed to assign PowerShell process to a Windows Job Object: {0}")]
+    JobAssignment(String),
 }
 
 /// Run PowerShell after a separate explicit approval decision.
@@ -109,7 +118,9 @@ pub async fn execute_powershell(
     workspace_root: &Path,
     _approval: ApprovedCommand,
 ) -> Result<PowerShellResult, ExecutionError> {
-    if request.script.trim().is_empty() { return Err(ExecutionError::EmptyScript); }
+    if request.script.trim().is_empty() {
+        return Err(ExecutionError::EmptyScript);
+    }
     if !(1..=MAX_TIMEOUT_SECS).contains(&request.timeout_seconds) {
         return Err(ExecutionError::InvalidTimeout);
     }
@@ -117,10 +128,19 @@ pub async fn execute_powershell(
         return Err(ExecutionError::InvalidOutputLimit);
     }
 
-    let root = workspace_root.canonicalize().map_err(|_| ExecutionError::InvalidWorkingDirectory)?;
-    let cwd = request.working_directory.canonicalize().map_err(|_| ExecutionError::InvalidWorkingDirectory)?;
-    if !cwd.is_dir() { return Err(ExecutionError::InvalidWorkingDirectory); }
-    if !cwd.starts_with(&root) { return Err(ExecutionError::WorkspaceEscape); }
+    let root = workspace_root
+        .canonicalize()
+        .map_err(|_| ExecutionError::InvalidWorkingDirectory)?;
+    let cwd = request
+        .working_directory
+        .canonicalize()
+        .map_err(|_| ExecutionError::InvalidWorkingDirectory)?;
+    if !cwd.is_dir() {
+        return Err(ExecutionError::InvalidWorkingDirectory);
+    }
+    if !cwd.starts_with(&root) {
+        return Err(ExecutionError::WorkspaceEscape);
+    }
 
     #[cfg(not(windows))]
     {
@@ -133,26 +153,39 @@ pub async fn execute_powershell(
 
     #[cfg(windows)]
     {
-        let system_root = std::env::var_os("SystemRoot").ok_or_else(|| ExecutionError::Spawn(
-            std::io::Error::new(std::io::ErrorKind::NotFound, "SystemRoot is not defined")
-        ))?;
+        let system_root = std::env::var_os("SystemRoot").ok_or_else(|| {
+            ExecutionError::Spawn(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "SystemRoot is not defined",
+            ))
+        })?;
         let powershell = PathBuf::from(system_root)
-            .join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
         let mut child = Command::new(powershell)
-            .arg("-NoLogo").arg("-NoProfile").arg("-NonInteractive")
-            .arg("-ExecutionPolicy").arg("RemoteSigned").arg("-Command").arg(&request.script)
-            .current_dir(&cwd).env("COSMOS_AISH_WORKSPACE", &root)
+            .arg("-NoLogo")
+            .arg("-NoProfile")
+            .arg("-NonInteractive")
+            .arg("-ExecutionPolicy")
+            .arg("RemoteSigned")
+            .arg("-Command")
+            .arg(&request.script)
+            .current_dir(&cwd)
+            .env("COSMOS_AISH_WORKSPACE", &root)
             .kill_on_drop(true)
-            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .spawn()?;
 
         // Attach the child to a Job Object so closing this handle also terminates
         // descendants that would otherwise outlive a cancelled/timed-out command.
         // Assignment happens immediately after spawn; this is process-tree
         // supervision, not a security sandbox or a pre-execution containment boundary.
-        let job = match assign_process_to_kill_job(child.id().ok_or_else(|| ExecutionError::JobAssignment(
-            "PowerShell did not expose a process id".to_string()
-        ))?) {
+        let job = match assign_process_to_kill_job(child.id().ok_or_else(|| {
+            ExecutionError::JobAssignment("PowerShell did not expose a process id".to_string())
+        })?) {
             Ok(job) => job,
             Err(error) => {
                 let _ = child.kill().await;
@@ -169,19 +202,17 @@ pub async fn execute_powershell(
         let stdout_task = tokio::spawn(read_bounded(stdout_pipe, request.max_output_bytes));
         let stderr_task = tokio::spawn(read_bounded(stderr_pipe, request.max_output_bytes));
 
-        let (status, timed_out) = match timeout(
-            Duration::from_secs(request.timeout_seconds),
-            child.wait(),
-        ).await {
-            Ok(wait_result) => (Some(wait_result?), false),
-            Err(_) => {
+        let (status, timed_out) =
+            match timeout(Duration::from_secs(request.timeout_seconds), child.wait()).await {
+                Ok(wait_result) => (Some(wait_result?), false),
+                Err(_) => {
                 // kill_on_drop is a final safeguard; explicitly kill and reap
                 // the direct child before collecting its output.
                 let _ = child.kill().await;
                 let _ = child.wait().await;
-                (None, true)
-            }
-        };
+                    (None, true)
+                }
+            };
 
         // Closing the job kills any surviving descendants and releases inherited
         // pipe handles before we wait for the reader tasks.
@@ -223,7 +254,9 @@ fn assign_process_to_kill_job(pid: u32) -> Result<WindowsKillJob, ExecutionError
     unsafe {
         let job = CreateJobObjectW(null(), null());
         if job.is_null() {
-            return Err(ExecutionError::JobAssignment(std::io::Error::last_os_error().to_string()));
+            return Err(ExecutionError::JobAssignment(
+                std::io::Error::last_os_error().to_string(),
+            ));
         }
 
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
@@ -271,7 +304,9 @@ where
                 let remaining = limit.saturating_sub(kept.len());
                 let take = remaining.min(count);
                 kept.extend_from_slice(&buffer[..take]);
-                if take < count { truncated = true; }
+                if take < count {
+                    truncated = true;
+                }
             }
             Err(_) => break,
         }
@@ -279,9 +314,7 @@ where
     (String::from_utf8_lossy(&kept).into_owned(), truncated)
 }
 
-async fn collect_reader(
-    task: tokio::task::JoinHandle<(String, bool)>,
-) -> (String, bool) {
+async fn collect_reader(task: tokio::task::JoinHandle<(String, bool)>) -> (String, bool) {
     match timeout(Duration::from_secs(2), task).await {
         Ok(Ok(value)) => value,
         _ => (String::new(), true),
@@ -290,7 +323,10 @@ async fn collect_reader(
 
 fn bounded_text(bytes: &[u8], limit: usize) -> (String, bool) {
     let truncated = bytes.len() > limit;
-    (String::from_utf8_lossy(&bytes[..bytes.len().min(limit)]).into_owned(), truncated)
+    (
+        String::from_utf8_lossy(&bytes[..bytes.len().min(limit)]).into_owned(),
+        truncated,
+    )
 }
 
 #[cfg(test)]
@@ -299,12 +335,17 @@ mod tests {
 
     #[test]
     fn approval_denial_is_rejected() {
-        assert!(matches!(ApprovalAuthority::default().decide(ApprovalDecision::Deny), Err(ExecutionError::ApprovalDenied)));
+        assert!(matches!(
+            ApprovalAuthority::default().decide(ApprovalDecision::Deny),
+            Err(ExecutionError::ApprovalDenied)
+        ));
     }
 
     #[test]
     fn approval_requires_explicit_allow_once() {
-        assert!(ApprovalAuthority::default().decide(ApprovalDecision::AllowOnce).is_ok());
+        assert!(ApprovalAuthority::default()
+            .decide(ApprovalDecision::AllowOnce)
+            .is_ok());
     }
 
     #[test]
@@ -316,7 +357,9 @@ mod tests {
 
     #[test]
     fn request_defaults_are_bounded() {
-        let request: PowerShellRequest = serde_json::from_str(r#"{"script":"Get-Date","working_directory":"."}"#).expect("valid request");
+        let request: PowerShellRequest =
+            serde_json::from_str(r#"{"script":"Get-Date","working_directory":"."}"#)
+                .expect("valid request");
         assert_eq!(request.timeout_seconds, DEFAULT_TIMEOUT_SECS);
         assert_eq!(request.max_output_bytes, DEFAULT_MAX_OUTPUT_BYTES);
     }

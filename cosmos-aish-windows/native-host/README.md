@@ -9,13 +9,13 @@ This crate is the first native-Windows port layer. It is **not yet wired into AI
 - Explicit allow-once approval value required by the execution API.
 - Workspace-root canonicalization and working-directory boundary check.
 - Bounded timeout (1–300 seconds) and output (up to 1 MiB).
-- Child process is configured with kill_on_drop.
+- Child process is configured with `kill_on_drop`.
+- Windows Job Object process-tree supervision with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
 - PowerShell is resolved from %SystemRoot%\\System32, not from PATH.
 
 ## Not implemented yet
 
 - AISH policy engine integration and UI approval event round-trip.
-- Windows Job Object process-tree termination (kill_on_drop alone does not guarantee descendants are terminated).
 - Constrained Language Mode / AppContainer / Windows Sandbox isolation.
 - AISH file, grep/glob, Python, MCP stdio and persistent session adapters.
 - Native HTTP/SSE adapter to the existing Cosmos web UI.

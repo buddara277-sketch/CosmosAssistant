@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "дип27"
+      - "work/cosmosassistant-changes"
     paths:
       - "cosmos-aish-windows/native-host/**"
       - ".github/workflows/aish-windows-host.yml"
@@ -29,3 +30,5 @@ jobs:
         run: cargo fmt --manifest-path cosmos-aish-windows/native-host/Cargo.toml -- --check
       - name: Run native host tests
         run: cargo test --manifest-path cosmos-aish-windows/native-host/Cargo.toml --target x86_64-pc-windows-msvc --verbose
+      - name: Check Windows target
+        run: cargo check --manifest-path cosmos-aish-windows/native-host/Cargo.toml --target x86_64-pc-windows-msvc
