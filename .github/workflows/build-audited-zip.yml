@@ -20,6 +20,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned Mastra dependencies
+        working-directory: cosmos-mastra-bridge-integration
+        run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+      - name: Check Mastra integration and Deepin 27 runtime
+        working-directory: cosmos-mastra-bridge-integration
+        run: |
+          node --check scripts/deepin27-runtime.mjs
+          node --check scripts/mastra-http.mjs
+          npm run check
+          npm run smoke-test
       - name: Create complete tracked-source ZIP
         shell: bash
         run: |
